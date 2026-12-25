@@ -53,7 +53,7 @@ function replyCard(found: OFMessage): ReplyTo {
   let card = replyCards.get(found);
   if (!card) {
     card = {
-      id: Number(found.id),
+      id: found.id,
       text: found.text,
       fromUser: found.fromUser,
       createdAt: found.createdAt,

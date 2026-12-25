@@ -505,13 +505,14 @@ async def _claim_toasts(account_id: str | None, event: dict, persistable: dict) 
     if new:
         from db.repo import claim_events
         rows = ed.toast_rows(account_id, {**persistable, "toasts": [t for t, k in zip(items, keys) if k in new]})
+        claimed = None
         try:
             claimed = await asyncio.wait_for(claim_events(rows), CLAIM_TIMEOUT_S)
+        except TimeoutError:
+            log.warning("toast claim exceeded %.2fs, delivering unclaimed", CLAIM_TIMEOUT_S)
         except Exception:
             log.warning("toast claim failed, delivering unclaimed", exc_info=True)
-            claimed = None
-    failed = claimed is None
-    fresh, store = ed.toast_claim_plan(items, keys, new if failed else claimed, failed)
+    fresh, store = ed.toast_claim_plan(items, keys, new if claimed is None else claimed, claimed is None)
     if not fresh:
         return None, None
     return ({**event, "toasts": fresh} if len(fresh) < len(items) else event), ({**persistable, "toasts": store} if store else None)

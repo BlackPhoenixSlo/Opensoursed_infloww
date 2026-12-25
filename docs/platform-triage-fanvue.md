@@ -6,7 +6,7 @@ Labels: measured = seen in fetched HTML/JS/docs; inferred = reasoning.
 
 ## Verdict
 
-Fanvue has an official public API that covers chats, mass messages, media, earnings and subscribers (measured, docs). Use the API client route (open question in `platform-triage.md`: API client behind the Backend contract), not capture. Eligibility is unchanged: accounts possible is U.
+Fanvue has an official public API that covers chats, mass messages, media, earnings and subscribers (measured, docs). Use the API client route, not capture. Closed 2026-12-25: built as `service/fanvue_backend.py`; current state in `docs/fanvue-read-surface.md`.
 
 ## Evidence per column
 
@@ -49,9 +49,6 @@ Fanvue has an official public API that covers chats, mass messages, media, earni
 - Payments (fan checkout): `sdk.primer.io`, `sdk.production.primer.io`, `eu-prod.oppwa.com`, `js.stripe.com`, `www.paypal.com`, `applepay.cdn-apple.com`, `pay.google.com`
 - Other: `fonts.googleapis.com`, `www.fanvueaicreatoracademy.com`
 
-## Step 1: what the owner provides
+## Step 1
 
-Owner decision needed first: API route or capture route (recommend API).
-- API route: one Fanvue creator account that has passed KYC (government ID + selfie, owner-side), a developer profile + app at `https://www.fanvue.com/dev` (type API only; Client ID, Client Secret, redirect URI on our relay), then the creator authorises the app with the scopes above (consent click, logged in as the creator). Optional: an agency account for the agency endpoints. Webhook endpoint must be public HTTPS.
-- Capture route (only if the API lacks something): creator + fan accounts on two Chrome profiles per recipe step 1, and a pass through AWS WAF/Turnstile at login by the owner.
-- OC cells still needed for eligibility: accounts possible (OC), roster demand (OC). Both remain U.
+Done: the API route was chosen and the Creator links through OAuth (`service/fanvue_link_api.py`).

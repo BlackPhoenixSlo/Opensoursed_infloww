@@ -165,28 +165,30 @@ def case_a_fanvue_error_with_a_cached_snapshot_serves_it_like_fanslys():
 
 def case_a_fanvue_404_and_5xx_on_the_list_members_read_answer_the_house_shape():
     key, alias = _list(1)
-    for status, body, want in ((404, {"error": "not_found"}, (404, "not_found")),
-                               (500, {"error": "Server_Exploded"}, (502, "upstream_error"))):
+    for status, body, want in ((404, {"error": "not_found"}, (404, "not_found", "Not found on Fanvue")),
+                               (500, {"error": "Server_Exploded"}, (502, "upstream_error", "Fanvue returned an error"))):
         FAKE.fail(status, body, path=f"/v1/chats/lists/custom/{key}")
         n = len(FAKE.requests)
         r = HTTP.get(f"/api/of/v2/lists/{alias}/users", headers={"X-Account-Id": A}, params={"limit": 20})
         FAKE._fails.clear()
         assert (r.status_code, r.json()) == (want[0], {"detail": {"upstream_status": status,
-                                                                  "upstream_body": want[1]}}), (status, r.text)
+                                                                  "upstream_body": want[1],
+                                                                  "message": want[2]}}), (status, r.text)
         assert FAKE.requests[n]["path"] == f"/v1/chats/lists/custom/{key}", FAKE.requests[n:]
 
 
 def case_a_fanvue_404_and_5xx_on_a_real_write_route_answer_the_house_shape_after_the_upstream_call():
     chats = HTTP.get("/api/of/v2/chats", headers={"X-Account-Id": A}, params={"limit": 10}).json()["list"]
     fan = chats[0]["withUser"]["id"]
-    for status, body, want in ((404, {"error": "not_found"}, (404, "not_found")),
-                               (500, {"error": "Server_Exploded"}, (502, "upstream_error"))):
+    for status, body, want in ((404, {"error": "not_found"}, (404, "not_found", "Not found on Fanvue")),
+                               (500, {"error": "Server_Exploded"}, (502, "upstream_error", "Fanvue returned an error"))):
         FAKE.fail(status, body)
         n = len(FAKE.requests)
         r = HTTP.post(f"/api/of/v2/chats/{fan}/mark-as-read", headers={"X-Account-Id": A})
         FAKE._fails.clear()
         assert (r.status_code, r.json()) == (want[0], {"detail": {"upstream_status": status,
-                                                                  "upstream_body": want[1]}}), (status, r.text)
+                                                                  "upstream_body": want[1],
+                                                                  "message": want[2]}}), (status, r.text)
         sent = [(q["method"], q["path"]) for q in FAKE.requests[n:]]
         assert sent == [("PATCH", f"/v1/chats/{fanvue_ids.to_uuid(A, 'fan', fan)}")], sent
 

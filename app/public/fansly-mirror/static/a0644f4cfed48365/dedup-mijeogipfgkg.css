@@ -1,0 +1,157 @@
+@charset "UTF-8";
+
+[_nghost-ng-c3528578350] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  container-name: media-lock;
+}
+
+.lock-card[_ngcontent-ng-c3528578350] {
+  pointer-events: all;
+  cursor: pointer;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
+.lock-label[_ngcontent-ng-c3528578350] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.lock-icon-lock[_ngcontent-ng-c3528578350], 
+.lock-label-full[_ngcontent-ng-c3528578350], 
+.lock-label-long[_ngcontent-ng-c3528578350] {
+  display: none;
+}
+
+.lock-card[_ngcontent-ng-c3528578350]   .lock-action[_ngcontent-ng-c3528578350] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 0.85em;
+  border-radius: 999px;
+  font-size: 0.8125em;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lock-meta[_ngcontent-ng-c3528578350] {
+  display: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.lock-meta[_ngcontent-ng-c3528578350]::before {
+}
+
+.lock-part[_ngcontent-ng-c3528578350] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35em;
+  white-space: nowrap;
+}
+
+.lock-item[_ngcontent-ng-c3528578350] {
+  display: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35em;
+  margin-top: 0.4rem;
+  padding: 0 0.25rem;
+  color: var(--v2-pure-white);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-shadow: 0 0 4px var(--v2-scrim-heavy);
+}
+
+@container media-lock (min-width: 154px) and (min-height: 44px) {
+  .lock-label-short[_ngcontent-ng-c3528578350] {
+    display: none;
+  }
+
+  .lock-label-full[_ngcontent-ng-c3528578350] {
+    display: inline-flex;
+  }
+}
+
+@container media-lock (min-width: 204px) and (min-height: 44px) {
+  .lock-meta[_ngcontent-ng-c3528578350] {
+    display: inline-flex;
+  }
+}
+
+@container media-lock (min-width: 264px) and (min-height: 44px) {
+  .lock-card.has-long[_ngcontent-ng-c3528578350]   .lock-label-full[_ngcontent-ng-c3528578350] {
+    display: none;
+  }
+
+  .lock-card.has-long[_ngcontent-ng-c3528578350]   .lock-label-long[_ngcontent-ng-c3528578350] {
+    display: inline-flex;
+  }
+}
+
+@container media-lock (min-width: 224px) and (min-height: 154px) {
+  .lock-card[_ngcontent-ng-c3528578350]   .lock-action[_ngcontent-ng-c3528578350] {
+    min-height: 36px;
+    padding: 0 1.25em;
+    font-size: 0.9375em;
+  }
+}
+
+@container media-lock (min-width: 154px) and (min-height: 264px) {
+  .lock-card.over-preview.over-video[_ngcontent-ng-c3528578350] {
+    margin-top: calc(6rem + 36px);
+  }
+}
+
+@container media-lock (max-width: 83px) or (max-height: 43px) {
+  .lock-label[_ngcontent-ng-c3528578350], 
+   .lock-meta[_ngcontent-ng-c3528578350], 
+   .lock-icon-type[_ngcontent-ng-c3528578350] {
+    display: none;
+  }
+
+  .lock-icon-lock[_ngcontent-ng-c3528578350] {
+    display: inline-flex;
+  }
+
+  .lock-card[_ngcontent-ng-c3528578350]   .lock-action[_ngcontent-ng-c3528578350] {
+    min-height: 28px;
+    padding: 0 0.6em;
+  }
+}

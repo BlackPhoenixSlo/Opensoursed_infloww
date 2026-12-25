@@ -1,0 +1,455 @@
+[_nghost-ng-c2517632949] {
+  --vault-media-size: 220px;
+  --vault-media-margin: 5px;
+  --vault-album-size: 200px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0.25em 0.75em;
+  line-height: 1.6;
+  box-sizing: border-box;
+  color: var(--v2-font-1);
+}
+
+.transparent-dropdown[_ngcontent-ng-c2517632949] {
+  position: relative;
+}
+
+.transparent-dropdown[_ngcontent-ng-c2517632949]   .dropdown-list[_ngcontent-ng-c2517632949] {
+  width: 260px;
+  max-width: calc(100vw - 48px);
+  top: calc(100% + 4px);
+  z-index: 30;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  background-color: var(--v2-dropdown-bg-color);
+  border: 1px solid var(--v2-border-color);
+  box-shadow: var(--box-shadow-4);
+}
+
+.transparent-dropdown[_ngcontent-ng-c2517632949]   .dropdown-list[_ngcontent-ng-c2517632949]    > *[_ngcontent-ng-c2517632949] {
+  flex-shrink: 0;
+}
+
+.transparent-dropdown[_ngcontent-ng-c2517632949]   .dropdown-list[_ngcontent-ng-c2517632949]   .dropdown-item[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  padding: 0.55em 0.8em;
+  box-sizing: border-box;
+  line-height: 1.3;
+  white-space: normal;
+  background-color: transparent;
+  color: var(--v2-font-1);
+}
+
+@media (hover: hover) {
+  .transparent-dropdown[_ngcontent-ng-c2517632949]   .dropdown-item[_ngcontent-ng-c2517632949]:hover {
+    background-color: var(--v2-dropdown-bg-color-hover);
+  }
+}
+
+.dropdown-list.albums[_ngcontent-ng-c2517632949] {
+  max-width: 18em;
+}
+
+.dropdown-list.albums[_ngcontent-ng-c2517632949]   .fansly-count-badge[_ngcontent-ng-c2517632949] {
+  margin-left: auto;
+}
+
+.dropdown-separator[_ngcontent-ng-c2517632949] {
+  height: 1px;
+  margin: 0.25em 0;
+  background-color: var(--v2-border-color);
+}
+
+.dropdown-item.active[_ngcontent-ng-c2517632949] {
+  color: var(--v2-blue-1);
+}
+
+.dropdown-item-label[_ngcontent-ng-c2517632949] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.close-btn[_ngcontent-ng-c2517632949] {
+  display: none;
+  color: var(--v2-dark-blue-1);
+  cursor: pointer;
+}
+
+.dropdown-item.active[_ngcontent-ng-c2517632949]   .close-btn[_ngcontent-ng-c2517632949] {
+  display: inline-flex;
+}
+
+@media (hover: hover) {
+  .close-btn[_ngcontent-ng-c2517632949]:hover {
+    color: var(--v2-blue-1);
+  }
+}
+
+.clear-date-trash[_ngcontent-ng-c2517632949] {
+  margin-left: auto;
+  color: var(--v2-red-1);
+  cursor: pointer;
+}
+
+.transparent-dropdown[_ngcontent-ng-c2517632949]   app-icon[_ngcontent-ng-c2517632949]:has(> .fa-chevron-up) {
+  display: none;
+}
+
+.transparent-dropdown.dropdown-open[_ngcontent-ng-c2517632949]   app-icon[_ngcontent-ng-c2517632949]:has(> .fa-chevron-up) {
+  display: inline-flex;
+}
+
+.transparent-dropdown.dropdown-open[_ngcontent-ng-c2517632949]   app-icon[_ngcontent-ng-c2517632949]:has(> .fa-chevron-down) {
+  display: none;
+}
+
+app-media[_ngcontent-ng-c2517632949]     .video-controls {
+  display: none !important;
+}
+
+app-media[_ngcontent-ng-c2517632949]     app-video-element-wrapper {
+  pointer-events: none;
+}
+
+app-media.image[_ngcontent-ng-c2517632949] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.vault-header[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25em;
+  flex: 0 0 auto;
+  padding: 0.35em 0 0.25em 0;
+}
+
+.vault-title[_ngcontent-ng-c2517632949] {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.25em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+
+.vault-actions[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+.vault-title-wrap[_ngcontent-ng-c2517632949] {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+}
+
+.vault-title-dropdown[_ngcontent-ng-c2517632949] {
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 0.25em;
+  cursor: pointer;
+}
+
+.vault-title-btn[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.3em;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1.2em;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vault-title-btn[_ngcontent-ng-c2517632949]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.vault-title-text[_ngcontent-ng-c2517632949] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vault-title-btn[_ngcontent-ng-c2517632949]   app-icon[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  font-size: 0.7em;
+  color: var(--v2-dark-blue-1);
+}
+
+.vault-subtitle[_ngcontent-ng-c2517632949] {
+  min-height: 1.2em;
+  font-size: 0.75em;
+  line-height: 1.2;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vault-album-search[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  margin: 0.25em 0 0.6em 0;
+}
+
+.vault-media-search[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  margin: 0.25em 0;
+}
+
+app-media-upload-input[_ngcontent-ng-c2517632949] {
+  width: 100%;
+  display: flex;
+  flex: 0 0 auto;
+}
+
+app-media-upload-input[_ngcontent-ng-c2517632949]     .media-wrapper-container {
+  margin: 0.5em 0;
+}
+
+.vault-wrapper[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  margin-top: 0.25em;
+  box-sizing: border-box;
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  isolation: isolate;
+}
+
+.vault-wrapper.select-mode[_ngcontent-ng-c2517632949]   .fansly-media-tile[_ngcontent-ng-c2517632949] {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.vault-content[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: column;
+}
+
+.vault-row[_ngcontent-ng-c2517632949] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.vault-row-grid[_ngcontent-ng-c2517632949] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--vault-media-size), 1fr));
+  gap: calc(var(--vault-media-margin) * 2);
+  padding: var(--vault-media-margin) 0;
+}
+
+.skeleton-tile[_ngcontent-ng-c2517632949] {
+  aspect-ratio: 1/1;
+  border-radius: var(--button-radius);
+}
+
+.fansly-album-card[_ngcontent-ng-c2517632949]   .skeleton-album-title[_ngcontent-ng-c2517632949] {
+  width: 70%;
+  margin-top: 0.6em;
+}
+
+.fansly-album-card[_ngcontent-ng-c2517632949]   .skeleton-album-meta[_ngcontent-ng-c2517632949] {
+  width: 30%;
+  margin-bottom: 0;
+}
+
+.vault-empty[_ngcontent-ng-c2517632949] {
+  flex: 1;
+}
+
+.vault-albums-container[_ngcontent-ng-c2517632949] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 1;
+  box-sizing: border-box;
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vault-albums[_ngcontent-ng-c2517632949] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--vault-album-size), 1fr));
+  gap: 10px;
+  padding-bottom: 0.5em;
+}
+
+.vault-album[_ngcontent-ng-c2517632949] {
+  position: relative;
+  overflow: hidden;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.xd-dragging-placeholder[_ngcontent-ng-c2517632949] {
+  border-radius: var(--button-radius);
+  background-color: var(--v2-dark-2);
+  opacity: 0.5;
+}
+
+.vault-album-footer[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  min-width: 0;
+  line-height: 1.3;
+  padding-bottom: 0.2em;
+}
+
+.xd-drag-active[_ngcontent-ng-c2517632949]   .vault-album-media[_ngcontent-ng-c2517632949] {
+  cursor: move !important;
+}
+
+.xd-drag-active[_ngcontent-ng-c2517632949]   .vault-album-media[_ngcontent-ng-c2517632949]     * {
+  cursor: move !important;
+}
+
+.xd-drag-active[_ngcontent-ng-c2517632949]   .vault-album[_ngcontent-ng-c2517632949]:nth-child(2n) {
+  animation-name: _ngcontent-ng-c2517632949_keyframes1;
+  animation-iteration-count: infinite;
+  transform-origin: 50% 10%;
+  animation-duration: 0.3s;
+  animation-delay: 0.1s;
+}
+
+.xd-drag-active[_ngcontent-ng-c2517632949]   .vault-album[_ngcontent-ng-c2517632949]:nth-child(2n-1) {
+  animation-name: _ngcontent-ng-c2517632949_keyframes2;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  transform-origin: 30% 5%;
+  animation-duration: 0.28s;
+}
+
+@keyframes _ngcontent-ng-c2517632949_keyframes1 {
+  0% {
+    transform: rotate(-0.5deg);
+    animation-timing-function: ease-in;
+  }
+
+  50% {
+    transform: rotate(0.75deg);
+    animation-timing-function: ease-out;
+  }
+}
+
+@keyframes _ngcontent-ng-c2517632949_keyframes2 {
+  0% {
+    transform: rotate(0.5deg);
+    animation-timing-function: ease-in;
+  }
+
+  50% {
+    transform: rotate(-0.75deg);
+    animation-timing-function: ease-out;
+  }
+}
+
+.xd-dragging[_ngcontent-ng-c2517632949] {
+  margin-top: 0;
+  margin-left: 0;
+  z-index: 5;
+}
+
+.vault-selection-bar[_ngcontent-ng-c2517632949] {
+  flex: 0 0 auto;
+  margin: 0.25em -0.75em 0 -0.75em;
+}
+
+@media only screen and (max-width: 1200px) {
+  [_nghost-ng-c2517632949] {
+    --vault-media-size: 180px;
+    --vault-album-size: 170px;
+  }
+
+  .fansly-media-tile-select[_ngcontent-ng-c2517632949] {
+    padding: 8px;
+  }
+}
+
+@media only screen and (max-width: 800px), only screen and (max-height: 900px) and (max-width: 1000px), only screen and (max-height: 480px) {
+  [_nghost-ng-c2517632949] {
+    --vault-media-size: 140px;
+    --vault-media-margin: 4px;
+    --vault-album-size: 150px;
+  }
+
+  .fansly-media-tile-select[_ngcontent-ng-c2517632949] {
+    padding: 7px;
+  }
+}
+
+@media only screen and (max-width: 500px) {
+  [_nghost-ng-c2517632949] {
+    --vault-media-size: 104px;
+    --vault-media-margin: 2px;
+    --vault-album-size: 150px;
+    padding: 0.25em 0.5em;
+  }
+
+  .fansly-media-tile-select[_ngcontent-ng-c2517632949] {
+    padding: 6px;
+    font-size: 1.3em;
+  }
+
+  .fansly-media-tile-badges[_ngcontent-ng-c2517632949] {
+    padding: 5px;
+  }
+
+  .fansly-media-badge[_ngcontent-ng-c2517632949] {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+
+  .fansly-media-badge.action[_ngcontent-ng-c2517632949] {
+    padding: 2px 6px;
+  }
+
+  .fansly-media-tile-caption[_ngcontent-ng-c2517632949] {
+    padding: 10px 6px 4px 6px;
+    font-size: 10px;
+  }
+
+  .vault-selection-bar[_ngcontent-ng-c2517632949]   .btn[_ngcontent-ng-c2517632949] {
+    padding-left: 0.8em;
+    padding-right: 0.8em;
+  }
+}

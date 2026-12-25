@@ -1,0 +1,100 @@
+{
+  "id": "settings--streaming-block-username",
+  "control": "Block a username / unblock / blocked list",
+  "page": "settings/streaming/blocked",
+  "tickets": [
+    73
+  ],
+  "ledger": [
+    "P4 track B"
+  ],
+  "mode": "js",
+  "requests": [
+    {
+      "role": "write",
+      "method": "POST",
+      "path": "/api2/v2/streams/users/{username}/block",
+      "path_params": {
+        "username": "string (login, ≤24, REG_EXP_LOGIN_ALLOWED)"
+      },
+      "query": {},
+      "body": {},
+      "response_shape": "{success:boolean}",
+      "source": {
+        "file": "app.js",
+        "offset": 41960,
+        "symbol": "565144 wo blockStreamViewerByName",
+        "evidence": "blockStreamViewerByName: username is not defined\");return p.Ay.post(`${p.XV}/streams/users/${e}/block`).then(e=>e.data)},B=({userId:e})=>{if(!e)throw new Error(\"unblockStreamViewer"
+      },
+      "confidence": "measured-in-js",
+      "note": "no body; username goes straight in the path — no client-side id lookup before block"
+    },
+    {
+      "role": "read-back",
+      "method": "GET",
+      "path": "/api2/v2/users/{username}",
+      "path_params": {
+        "username": "string"
+      },
+      "query": {},
+      "body": {},
+      "response_shape": "user {id,...}",
+      "source": {
+        "file": "settings-streaming.js",
+        "offset": 13444,
+        "symbol": "fetchUser({id:username}) after success",
+        "evidence": "d.wo)({username:e})).success){const t=await this.fetchUser({id:e});if(null!=t&&t.id){const e=this.getUser(t.id);this.blockedUsers.items[e.id]||(this.$set(this.blockedUsers.items,e."
+      },
+      "confidence": "inferred",
+      "note": "adds the row; endpoint of users/fetchUser inferred"
+    },
+    {
+      "role": "undo",
+      "method": "DELETE",
+      "path": "/api2/v2/streams/users/{userId}/block",
+      "path_params": {
+        "userId": "int (row id)"
+      },
+      "query": {},
+      "body": {},
+      "response_shape": "{success:boolean}",
+      "source": {
+        "file": "app.js",
+        "offset": 42123,
+        "symbol": "565144 iT unblockStreamViewerByUserId",
+        "evidence": "s not defined\");return p.Ay.delete(`${p.XV}/streams/users/${e}/block`).then(e=>e.data)},F=({limit:e=p.Jg,offset:t=0,query:s=\"\"}={})=>{const r={limit:e};return t&&(r.offset=t),s&&(r"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "read",
+      "method": "GET",
+      "path": "/api2/v2/streams/users/blocked",
+      "path_params": {},
+      "query": {
+        "limit": "int (always)",
+        "offset": "int (if >0)",
+        "query": "string (if set)"
+      },
+      "body": {},
+      "response_shape": "{list:user[],hasMore:boolean}",
+      "source": {
+        "file": "app.js",
+        "offset": 42290,
+        "symbol": "565144 MV",
+        "evidence": ")=>{const r={limit:e};return t&&(r.offset=t),s&&(r.query=s),p.Ay.get(`${p.XV}/streams/users/blocked${(0,p.Zq)(r)}`).then(e=>e.data)},H=({streamId:e,limit:t=p.Jg,offset:s=0,query:r="
+      },
+      "confidence": "measured-in-js",
+      "note": "matches existing service/of_reads.py:974 stream_blocked_users (route of_stats_api.py:119)"
+    }
+  ],
+  "undo": {
+    "method": "DELETE",
+    "path": "/api2/v2/streams/users/{userId}/block"
+  },
+  "client_side_only": false,
+  "verdict_for_ticket": "73: block by username in path (POST), unblock by user id (DELETE); id comes from GET /users/{username} read-back (inferred) or the list row. List read already in repo.",
+  "live_capture": "pending — {creator} session dead 2026-11-20 (Wrong user); needs owner re-login",
+  "captured_at": "2026-11-20",
+  "bundle_build": "202611201129-df73dce944"
+}

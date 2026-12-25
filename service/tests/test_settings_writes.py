@@ -375,7 +375,7 @@ def case_profile_images_save_and_the_upload_route_refuses_before_of():
 def case_social_buttons_add_and_remove_send_the_captured_requests():
     import json
 
-    record = json.loads((Path(__file__).resolve().parents[2] / ".scratch/ofm-not-yet/captures"
+    record = json.loads((Path(__file__).resolve().parent / "fixtures/ofm_captures"
                          / "settings--social-media-buttons.json").read_text())
     by_role = {(r["role"], r["method"], r["path"]) for r in record["requests"]}
     assert ("write", "PUT", "/api2/v2/users/social/buttons") in by_role
@@ -439,7 +439,7 @@ def case_social_buttons_add_and_remove_send_the_captured_requests():
 def case_things_i_like_links_create_and_delete_send_the_captured_requests():
     import json
 
-    record = json.loads((Path(__file__).resolve().parents[2] / ".scratch/ofm-not-yet/captures"
+    record = json.loads((Path(__file__).resolve().parent / "fixtures/ofm_captures"
                          / "settings--things-i-like-links.json").read_text())
     by_role = {(r["role"], r["method"], r["path"]) for r in record["requests"]}
     assert ("read", "GET", "/api2/v2/users/links") in by_role

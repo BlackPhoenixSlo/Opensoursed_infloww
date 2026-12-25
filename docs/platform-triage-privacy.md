@@ -4,6 +4,8 @@ Run: curl with a browser-like UA at nice 10, logged out, plus public help/legal 
 
 Labels: measured = seen in fetched HTML/JS/docs; inferred = reasoning.
 
+Logged-out run. Later logged-in captures replace its websocket and chat rows: realtime is socket.io (`privacy/privacy_ws.py`), and the platform is built (`privacy/PRIVACY_PARITY_STATUS.md`, `privacy/RECIPES.md`).
+
 ## Verdict
 
 Creator DMs and mass messages exist (D, help article). No official API found. No challenge fired on any logged-out page (curl 200; Turnstile is loaded on demand in the auth form, and only fires at submit, inferred). Accounts: the terms define a non-Brazil creator track ("Pessoas Fisicas Internacional": nationality, ID document, face liveness; no CPF, no phone) and pay-out in USD for "other countries" (D terms). But the help center says withdrawals go by Pix only to a bank account with the same CPF/CNPJ as registered (D), and the Pix balance help line is Brazil-only. So how a foreigner is actually paid is contradictory in public text: unknown, needs the owner to try. Accounts possible stays U (needs OC). Surface is pt-BR, Brazilian legal entities (BVI + Lisbon), BRL.
@@ -41,10 +43,6 @@ Looked: `privacy.com.br/{developers,developer,api,docs,api-docs,openapi.json}` (
 - Payments: none loaded logged out (checkout providers unseen)
 - Other: `fonts.googleapis.com`, social links `www.instagram.com`, `www.facebook.com`, `twitter.com`, `www.youtube.com`
 
-## Step 1: what the owner provides
+## Step 1
 
-Owner decision first: is a non-Brazil creator pay-out route acceptable (Pix-only withdrawal is documented; USD pay-out only in terms)? Needed:
-- One creator account (International track if the owner is outside Brazil): email, ID document, face liveness (owner-side), then a withdrawal route confirmed with Privacy support. This settles accounts possible (OC).
-- Creator + fan accounts on two Chrome profiles per recipe step 1 (fan card cap R$ 200; Pix needs a CPF, crypto top-up abroad), and a pass through Turnstile at login by the owner.
-- Chat/mass-message and earnings routes need a capture: no API.
-- OC cells still needed: accounts possible, roster demand. Both U.
+Done: the sandbox Creator and fan exist and chat was captured (`privacy/RECIPES.md`). Still open: how a creator outside Brazil is paid (Pix-only withdrawal is documented; USD pay-out only in the terms).

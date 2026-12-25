@@ -129,6 +129,14 @@ describe("privacy.com.br paste card", () => {
     expect(out).toHaveTextContent(detail);
   });
 
+  it("a refused Creator reads a plain sentence, not the refusal's code", async () => {
+    rejectWith(new RelayError(409, { detail: { error: "purge_running", account_id: "1234567" } }));
+    renderCard();
+    paste(BLOB);
+    expect(await screen.findByText(/still being deleted/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("purge_running");
+  });
+
   it("a transport failure shows fixed copy, not a status", async () => {
     rejectWith(new TypeError("Failed to fetch"));
     renderCard();

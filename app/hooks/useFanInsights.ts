@@ -10,6 +10,7 @@ import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 
 export interface FanInsights {
+  platform?: string;
   spending_power: {
     label: string;
     spend_30d_cents: number;
@@ -42,10 +43,12 @@ export function fanInsightsQueryOptions(accountId: string | null, fanId: FanId |
   };
 }
 
-export function fanInsightsCellsQueryOptions(accountId: string | null, fanId: FanId | null, currency: string | null | undefined) {
+export function fanInsightsCellsQueryOptions(accountId: string | null, fanId: FanId | null, local: FanInsights | undefined) {
+  const currency = local?.chargeback_risk?.currency ?? null;
+  const platform = local?.platform;
   return {
-    queryKey: ["fan-insights", accountId, fanId, "cells", currency ?? null] as const,
-    queryFn: () => readFanInsightsCells(fanId!, currency!),
+    queryKey: ["fan-insights", accountId, fanId, "cells", currency, platform ?? null] as const,
+    queryFn: () => readFanInsightsCells(fanId!, currency!, platform),
     staleTime: 60 * 1000,
     retry: false,
   };
@@ -53,8 +56,8 @@ export function fanInsightsCellsQueryOptions(accountId: string | null, fanId: Fa
 
 export async function prefetchFanInsights(qc: QueryClient, accountId: string, fanId: FanId): Promise<void> {
   await qc.prefetchQuery(fanInsightsQueryOptions(accountId, fanId));
-  const currency = qc.getQueryData<FanInsights>(["fan-insights", accountId, fanId])?.chargeback_risk?.currency;
-  if (currency && cellMode()) void qc.prefetchQuery(fanInsightsCellsQueryOptions(accountId, fanId, currency));
+  const local = qc.getQueryData<FanInsights>(["fan-insights", accountId, fanId]);
+  if (local?.chargeback_risk?.currency && cellMode()) void qc.prefetchQuery(fanInsightsCellsQueryOptions(accountId, fanId, local));
 }
 
 export function useFanInsights(accountId: string | null, fanId: FanId | null, enabled = true) {
@@ -64,10 +67,9 @@ export function useFanInsights(accountId: string | null, fanId: FanId | null, en
     enabled: on,
     refetchOnWindowFocus: true,
   }).data;
-  const currency = local?.chargeback_risk?.currency;
   const cells = useQuery({
-    ...fanInsightsCellsQueryOptions(accountId, fanId, currency),
-    enabled: on && !!currency && cellMode(),
+    ...fanInsightsCellsQueryOptions(accountId, fanId, local),
+    enabled: on && !!local?.chargeback_risk?.currency && cellMode(),
     refetchOnWindowFocus: true,
   }).data;
   return { data: useMemo(() => local && mergeFanInsights(local, cells), [local, cells]) };

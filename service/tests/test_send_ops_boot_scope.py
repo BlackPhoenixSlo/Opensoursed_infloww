@@ -99,6 +99,12 @@ def _ledger(tmp: Path):
         send_ops._path = keep
 
 
+def test_ddl_alone_carries_the_boot_scope_columns():
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.execute(send_ops.DDL)
+        assert {"boot_id", "claimed_at"} <= {c[1] for c in db.execute("PRAGMA table_info(send_ops)")}
+
+
 def test_a_live_siblings_claim_stays_claimed_and_lands(tmp_path):
     with _ledger(tmp_path) as db:
         a = Sibling(db)

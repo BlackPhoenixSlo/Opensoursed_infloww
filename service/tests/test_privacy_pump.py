@@ -441,6 +441,21 @@ async def case_an_evict_between_load_and_ws_still_rebuilds_on_the_pooled_client(
             await _end_pump(task)
 
 
+async def case_a_never_pooled_client_backs_off_instead_of_rebuilding_in_a_loop() -> None:
+    conn, listeners = _Connect(), []
+    stub = tw.client()
+    with _linked_on_disk(_token("live"), conn, listeners, {}), \
+            patch.object(privacy_backend, "get_client", lambda aid: stub):
+        task = asyncio.create_task(server._ws_pump_for_account(AID))
+        try:
+            await asyncio.sleep(0.3)
+            assert not task.done(), "the pump exited"
+            assert listeners == [], f"the pump built {len(listeners)} sockets on a client the pool never held"
+            assert conn.opened == 0, conn.opened
+        finally:
+            await _end_pump(task)
+
+
 async def case_a_retired_sockets_late_401_neither_parks_nor_evicts_the_replacement() -> None:
     old, new = _token("old"), _token("new")
     conn, listeners = _Connect(), []

@@ -1,3 +1,5 @@
+import { refusalOrRaw } from "@/components/setup/connectRefusal";
+
 export const PRIVACY_T = {
   notJson: "That isn't valid JSON. Paste the whole blob the extension copied (starts with `{`).",
   wrongPlatform:
@@ -51,7 +53,6 @@ export function buildPayload(blob: PrivacySessionBlob, nickname: string): Privac
 }
 
 export function failureText(status: number, body: unknown, token: string): string {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  const said = typeof body === "string" ? body : typeof detail === "string" ? detail : JSON.stringify(body ?? null, null, 2);
+  const said = refusalOrRaw(status, body);
   return `${PRIVACY_T.failed}\n\n${status} FAILED\n\n${said.split(token).join("[token hidden]")}`;
 }

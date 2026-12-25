@@ -217,7 +217,8 @@ def case_a_rate_limit_answers_503_with_a_clamped_retry_after_and_flags_nothing()
         CLOCK.skipped += 10**6
         assert r.status_code == 503, (sent, r.status_code, r.text)
         assert lo <= int(r.headers["retry-after"]) <= hi, (sent, r.headers.get("retry-after"))
-        assert r.json() == {"detail": {"upstream_status": 429, "upstream_body": "rate_limited"}}, r.text
+        assert r.json() == {"detail": {"upstream_status": 429, "upstream_body": "rate_limited",
+                                       "message": "Fanvue is busy, try again in a minute"}}, r.text
     _untouched(before)
 
 
@@ -225,16 +226,17 @@ def case_not_found_answers_404():
     before = fanvue_backend.get_client(A)
     FAKE.fail(404, {"error": "not_found", "message": _RAW})
     r = _messages()
-    assert (r.status_code, r.json()) == (404, {"detail": {"upstream_status": 404, "upstream_body": "not_found"}}), \
-        (r.status_code, r.text)
+    assert (r.status_code, r.json()) == (404, {"detail": {"upstream_status": 404, "upstream_body": "not_found",
+                                                          "message": "Not found on Fanvue"}}), (r.status_code, r.text)
     _untouched(before)
 
 
 def case_an_unknown_alias_and_a_known_alias_of_another_kind_answer_404():
     before = fanvue_backend.get_client(A)
     r = _messages(fan=123456789012345)
-    assert (r.status_code, r.json()) == (404, {"detail": {"upstream_status": 404,
-                                                          "upstream_body": "unknown_alias"}}), (r.status_code, r.text)
+    assert (r.status_code, r.json()) == (404, {"detail": {"upstream_status": 404, "upstream_body": "unknown_alias",
+                                                          "message": "Fan not found on Fanvue"}}), \
+        (r.status_code, r.text)
     mass = _get("/api/of/v2/schedules").json()["list"][0]["id"]
     r = _messages(fan=mass)
     assert r.status_code == 404, (r.status_code, r.text)
@@ -254,9 +256,23 @@ def case_any_other_error_answers_502_with_fanvues_status_and_a_safe_code_only():
                        ("<html>oops</html>", "upstream_error")):
         FAKE.fail(500, body)
         r = _messages()
-        assert (r.status_code, r.json()) == (502, {"detail": {"upstream_status": 500, "upstream_body": code}}), \
+        assert (r.status_code, r.json()) == (502, {"detail": {"upstream_status": 500, "upstream_body": code,
+                                                              "message": "Fanvue returned an error"}}), \
             (body, r.status_code, r.text)
     _untouched(before)
+
+
+def case_every_upstream_code_carries_a_plain_message():
+    from fanvue_notes import NOTES_PATH
+    for exc, want in ((fanvue_backend.FanvueUnavailable("PUT", NOTES_PATH, None, "note_moving"),
+                       "The fan's note keeps changing on Fanvue, try again"),
+                      (fanvue_backend.FanvueMediaNotReady("GET", "/v1/media/{uuid}", 200, "media_processing"),
+                       "Fanvue is still processing this media, try again in a minute"),
+                      (fanvue_backend.FanvueUnavailable("GET", "/v1/users/me", 503, None),
+                       "Fanvue is unavailable right now, try again soon"),
+                      (fanvue_backend.FanvueUnavailable("GET", "/v1/users/me", 503, "dynamic_list_unavailable"),
+                       "Fanvue is unavailable right now, try again soon")):
+        assert fanvue_backend.http_error(exc)[1]["detail"]["message"] == want, (exc, want)
 
 
 def case_a_transport_error_answers_502_fanvue_unreachable_and_flags_nothing():
@@ -295,7 +311,8 @@ def case_a_rate_limit_inside_the_bundle_maps_per_read_and_flags_nothing():
     FAKE.fail(429, {"error": "slow_down", "message": _RAW}, path="/v1/users/me", times=2)
     r = HTTP_A.get("/admin/screens/dashboard", params={"accounts": A})
     profile = next(a for a in r.json()["answers"] if a.get("read") == "profile" and a.get("accountId") == A)
-    assert (profile["status"], profile["detail"]) == (503, {"upstream_status": 429, "upstream_body": "rate_limited"}), \
+    assert (profile["status"], profile["detail"]) == (503, {"upstream_status": 429, "upstream_body": "rate_limited",
+                                                            "message": "Fanvue is busy, try again in a minute"}), \
         profile
     _untouched(before)
 

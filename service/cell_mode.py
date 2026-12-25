@@ -469,8 +469,12 @@ async def route_guard(conn: HTTPConnection) -> None:
         raise refusal(409, "stale_cell_gen", cell_gen=_data_gen)
 
 
+NO_PROXY_MESSAGE = "This Creator needs a proxy before it can connect here. Ask the owner to assign one in Proxies."
+
+
 async def no_proxy_refused(request, exc) -> JSONResponse:  # noqa: ANN001
-    return JSONResponse({"detail": {"error": "no_proxy_refused", "account_id": exc.account_id}}, status_code=409)
+    return JSONResponse({"detail": {"error": "no_proxy_refused", "account_id": exc.account_id,
+                                    "message": NO_PROXY_MESSAGE}}, status_code=409)
 
 
 class CellGenHeader:

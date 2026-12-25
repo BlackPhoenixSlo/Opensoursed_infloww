@@ -6,7 +6,7 @@ export const CAPABILITIES = [
   "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "locked_text", "tagged_users",
   "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories",
   "online_subscribers", "notifications", "mark_read", "fan_profile", "send", "accept_consent", "renewal_state",
-  "reply_to_message_id",
+  "reply_to_message_id", "media_files",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -66,7 +66,7 @@ export const PLATFORMS = [
     "rich_text", "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "locked_text",
     "tagged_users", "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories",
     "online_subscribers", "notifications", "mark_read", "fan_profile", "accept_consent", "renewal_state",
-    "reply_to_message_id",
+    "reply_to_message_id", "media_files",
   ],
     unproven: [
       "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",

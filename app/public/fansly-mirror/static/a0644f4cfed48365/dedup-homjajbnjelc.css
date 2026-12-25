@@ -1,0 +1,108 @@
+[_nghost-ng-c4106399232] {
+  display: block;
+  min-width: 0;
+}
+
+.chart-legend[_ngcontent-ng-c4106399232] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.35em 1em;
+  margin-bottom: 0.5em;
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+}
+
+.legend-item[_ngcontent-ng-c4106399232] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.legend-swatch[_ngcontent-ng-c4106399232] {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 2px;
+}
+
+.legend-label[_ngcontent-ng-c4106399232] {
+  font-weight: 600;
+  color: var(--v2-font-1);
+}
+
+.legend-value[_ngcontent-ng-c4106399232] {
+  color: var(--v2-dark-blue-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.legend-value[_ngcontent-ng-c4106399232]   app-balance-display[_ngcontent-ng-c4106399232] {
+  display: inline;
+}
+
+.legend-item.toggle[_ngcontent-ng-c4106399232] {
+  margin: -0.2em -0.5em;
+  padding: 0.2em 0.5em;
+  border-radius: 999px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .legend-item.toggle[_ngcontent-ng-c4106399232]:hover {
+    background-color: var(--v2-hover-alpha);
+  }
+}
+
+.legend-item.toggle[_ngcontent-ng-c4106399232]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+  outline-offset: 1px;
+}
+
+.legend-item.is-hidden[_ngcontent-ng-c4106399232] {
+  opacity: 0.45;
+}
+
+.legend-item.is-hidden[_ngcontent-ng-c4106399232]   .legend-label[_ngcontent-ng-c4106399232] {
+  text-decoration: line-through;
+}
+
+@media (hover: none) {
+  .legend-item.toggle[_ngcontent-ng-c4106399232] {
+    position: relative;
+  }
+
+  .legend-item.toggle[_ngcontent-ng-c4106399232]::before {
+    content: "";
+    position: absolute;
+    inset: -0.4em 0;
+  }
+}
+
+.chart-empty[_ngcontent-ng-c4106399232] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 16em;
+  font-size: 0.875em;
+  color: var(--v2-dark-blue-1);
+}
+
+app-xd-chart[_ngcontent-ng-c4106399232] {
+  display: flex;
+  position: relative;
+  width: 100%;
+  height: 16em;
+  overflow: hidden;
+}
+
+@media only screen and (max-width: 800px) {
+  .chart-empty[_ngcontent-ng-c4106399232] {
+    min-height: 12em;
+  }
+
+  app-xd-chart[_ngcontent-ng-c4106399232] {
+    height: 12em;
+  }
+}

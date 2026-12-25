@@ -87,3 +87,14 @@ describe("the drawer's gif loop", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("a photo's full frame", () => {
+  it("asks the mirror for a Fansly snowflake id exactly, inline and zoomed", () => {
+    const photo = { id: "900715634200489987", type: "photo" } as unknown as VaultMedia;
+    const { container } = mount(photo);
+    expect(container.querySelector("img")?.getAttribute("src")).toContain("media_id=900715634200489987");
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    const zoomed = screen.getByRole("dialog", { name: "Image" }).querySelector("img");
+    expect(zoomed?.getAttribute("src")).toContain("media_id=900715634200489987");
+  });
+});

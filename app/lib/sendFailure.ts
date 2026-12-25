@@ -16,6 +16,8 @@ export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
 export const notYetReason = (platform = "this platform") => `Not available on ${platform} yet`;
 export const lacksReason = (platform = "This platform") => `${platform} doesn't support this`;
 export const NOT_YET_REASON = notYetReason();
+export const cellModeReason = (platform = "This platform") => `${platform} mass messages are off on this server for now. Ask the owner.`;
+export const isCellMode = (text: string | undefined): boolean => /(?:^|: )platform_lacks:[^:]+:cell_mode$/.test(text ?? "");
 export const UNREACHABLE_REASON = "Can't reach the platform right now.";
 export const TIMED_OUT_REASON = "The platform timed out.";
 const TRANSPORT_REASON = new Map<unknown, string>([
@@ -23,6 +25,7 @@ const TRANSPORT_REASON = new Map<unknown, string>([
 ]);
 
 export function plainReason(reason: string | undefined, status?: number, platform?: string): string | undefined {
+  if (isCellMode(reason)) return cellModeReason(platform);
   if (reason?.startsWith("platform_lacks:")) return lacksReason(platform);
   if (reason?.startsWith("not_built:") || (!reason && status === 501)) return notYetReason(platform);
   return reason ?? (status ? `HTTP ${status}` : undefined);

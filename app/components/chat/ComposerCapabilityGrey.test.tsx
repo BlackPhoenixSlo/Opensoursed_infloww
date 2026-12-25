@@ -173,3 +173,39 @@ describe("Composer GIF picker by Platform", () => {
     expect(onSend.mock.calls.map(([a]) => a)).toEqual([{ text: "", giphyId: "gif-a", clickedAt: expect.any(Number) }, { text: "", giphyId: "gif-b" }]);
   });
 });
+
+const ppvButton = () => within(screen.getByRole("toolbar", { name: "Composer buttons" })).getByRole("button", { name: "PPV" });
+const mediaButtons = () => {
+  const bar = within(screen.getByRole("toolbar", { name: "Composer toolbar" }));
+  return [ppvButton(), bar.getByRole("button", { name: "Upload" }), bar.getByRole("button", { name: "Vault" })];
+};
+
+describe("Composer PPV, upload and vault by Platform", () => {
+  const off = "privacy.com.br has no photo, video or PPV messages";
+
+  it("privacy: PPV, upload and vault grey with the reason and open nothing", async () => {
+    const user = userEvent.setup();
+    await renderComposer({}, clientOn("privacy"));
+
+    for (const control of mediaButtons()) {
+      expect(control).toHaveAttribute("aria-disabled", "true");
+      expect(control).toHaveAttribute("title", off);
+      await user.click(control);
+      expect(screen.getByText(off)).toHaveAttribute("role", "status");
+    }
+    expect(screen.queryByRole("group", { name: "PPV row" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Vault picker stub" })).not.toBeInTheDocument();
+  });
+
+  it.each(["onlyfans", "fansly", "fanvue"])("%s: PPV, upload and vault stay live", async (platform) => {
+    const user = userEvent.setup();
+    await renderComposer({}, clientOn(platform));
+
+    for (const control of mediaButtons()) {
+      expect(control).toBeEnabled();
+      expect(control).not.toHaveAttribute("aria-disabled");
+    }
+    await user.click(ppvButton());
+    expect(await screen.findByRole("group", { name: "PPV row" })).toBeInTheDocument();
+  });
+});

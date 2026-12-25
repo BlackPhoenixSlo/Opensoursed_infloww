@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { ppvSectionMod } from "./chatSurfaceChunks";
 import { MENU_PANEL } from "./MenuParts";
+import { NotWiredNote, useGreyTap } from "./NotWired";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 
 export const PILL = cn(
@@ -43,11 +44,13 @@ export interface ComposerButtonRowProps {
   ppvHeld: boolean;
   disabled?: boolean;
   onTogglePpv: () => void;
+  ppvOffReason?: string;
 }
 
 export const ComposerButtonRow = memo(function ComposerButtonRow({
-  emoji, favourites, quick, ai, scripts, timed, ppvOpen, ppvHeld, disabled, onTogglePpv,
+  emoji, favourites, quick, ai, scripts, timed, ppvOpen, ppvHeld, disabled, onTogglePpv, ppvOffReason,
 }: ComposerButtonRowProps) {
+  const offTap = useGreyTap(ppvOffReason);
   return (
     <div
       role="toolbar"
@@ -60,24 +63,29 @@ export const ComposerButtonRow = memo(function ComposerButtonRow({
       <div className={cn(MP.composer.buttonRowEnd, "ml-auto flex flex-nowrap items-center")}>
         {ai}
         {scripts}
-        <button
-          type="button"
-          onPointerEnter={() => preloadQuietly(ppvSectionMod)}
-          onFocus={() => preloadQuietly(ppvSectionMod)}
-          onPointerDown={() => preloadQuietly(ppvSectionMod)}
-          onClick={ppvHeld ? undefined : onTogglePpv}
-          data-track="ppv"
-          disabled={disabled}
-          // aria-disabled, not disabled: hover and focus still show why.
-          aria-disabled={ppvHeld || undefined}
-          aria-pressed={ppvOpen}
-          title={ppvHeld
-            ? "The PPV row stays open while it holds something; Clear empties and closes it"
-            : "Price, lock text, attachments and send time for this message"}
-          className={cn(PILL, "text-[var(--inf-accent-text,var(--color-accent))]", ppvOpen && "bg-accent/25")}
-        >
-          <CircleDollarSign {...PILL_ICON} /><span className={PILL_LABEL}>PPV</span>
-        </button>
+        <span className="relative inline-flex">
+          <button
+            type="button"
+            onPointerEnter={() => preloadQuietly(ppvSectionMod)}
+            onFocus={() => preloadQuietly(ppvSectionMod)}
+            onPointerDown={() => preloadQuietly(ppvSectionMod)}
+            onClick={ppvHeld ? undefined : onTogglePpv}
+            data-track="ppv"
+            disabled={disabled && !ppvOffReason}
+            // aria-disabled, not disabled: hover and focus still show why.
+            aria-disabled={ppvHeld || undefined}
+            aria-pressed={ppvOpen}
+            title={ppvHeld
+              ? "The PPV row stays open while it holds something; Clear empties and closes it"
+              : "Price, lock text, attachments and send time for this message"}
+            {...offTap.props}
+            className={cn(PILL, "text-[var(--inf-accent-text,var(--color-accent))]", ppvOpen && "bg-accent/25",
+              ppvOffReason && "opacity-40 cursor-not-allowed")}
+          >
+            <CircleDollarSign {...PILL_ICON} /><span className={PILL_LABEL}>PPV</span>
+          </button>
+          <NotWiredNote open={offTap.open} className="bottom-full right-0 mb-1">{ppvOffReason}</NotWiredNote>
+        </span>
         <div className={cn(MP.composer.timed, "flex")}>{timed}</div>
       </div>
     </div>
@@ -108,34 +116,42 @@ export interface ComposerToolbarProps {
   onToggleOutbound?: () => void;
   outboundOpen?: boolean;
   aa?: { on: boolean; onToggle: () => void } | null;
+  mediaOffReason?: string;
 }
 
 export const ComposerToolbar = memo(function ComposerToolbar({
   gif, tag,
   vaultOn, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, inflight, disabled,
-  onUploadFiles, onVault, onVaultPointerDown, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa,
+  onUploadFiles, onVault, onVaultPointerDown, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa, mediaOffReason,
 }: ComposerToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const uploadTap = useGreyTap(mediaOffReason);
+  const vaultTap = useGreyTap(mediaOffReason);
+  const mediaOffClass = mediaOffReason && "opacity-40 cursor-not-allowed";
   return (
     <div
       role="toolbar"
       aria-label="Composer toolbar"
       className={cn(MP.composer.toolbar, "flex flex-wrap items-center")}
     >
-      <button
-        type="button"
-        onPointerEnter={() => preloadQuietly(ppvSectionMod)}
-        onFocus={() => preloadQuietly(ppvSectionMod)}
-        onPointerDown={() => preloadQuietly(ppvSectionMod)}
-        onClick={() => fileRef.current?.click()}
-        data-track="upload"
-        disabled={vaultDisabled}
-        aria-label="Upload"
-        title="Upload from computer"
-        className={cn(TOOLBAR_ICON, "text-fg-dim hover:text-fg")}
-      >
-        <Briefcase aria-hidden className={MP.composer.toolbarIcon} />
-      </button>
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          onPointerEnter={() => preloadQuietly(ppvSectionMod)}
+          onFocus={() => preloadQuietly(ppvSectionMod)}
+          onPointerDown={() => preloadQuietly(ppvSectionMod)}
+          onClick={() => fileRef.current?.click()}
+          data-track="upload"
+          disabled={vaultDisabled && !mediaOffReason}
+          aria-label="Upload"
+          title="Upload from computer"
+          {...uploadTap.props}
+          className={cn(TOOLBAR_ICON, "text-fg-dim hover:text-fg", mediaOffClass)}
+        >
+          <Briefcase aria-hidden className={MP.composer.toolbarIcon} />
+        </button>
+        <NotWiredNote open={uploadTap.open} className="bottom-full left-0 mb-1">{mediaOffReason}</NotWiredNote>
+      </span>
       <input
         ref={fileRef}
         type="file"
@@ -151,20 +167,24 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         }}
       />
       <div className="hidden md:contents">{gif}</div>
-      <button
-        type="button"
-        onPointerEnter={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
-        onFocus={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
-        onPointerDown={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); onVaultPointerDown?.(); }}
-        onClick={onVault}
-        data-track="vault"
-        disabled={vaultDisabled}
-        aria-label="Vault"
-        title="Pick from vault"
-        className={cn(TOOLBAR_ICON, vaultOn ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg")}
-      >
-        <ImageIcon aria-hidden className={MP.composer.toolbarIcon} />
-      </button>
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          onPointerEnter={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
+          onFocus={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
+          onPointerDown={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); onVaultPointerDown?.(); }}
+          onClick={onVault}
+          data-track="vault"
+          disabled={vaultDisabled && !mediaOffReason}
+          aria-label="Vault"
+          title="Pick from vault"
+          {...vaultTap.props}
+          className={cn(TOOLBAR_ICON, vaultOn ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg", mediaOffClass)}
+        >
+          <ImageIcon aria-hidden className={MP.composer.toolbarIcon} />
+        </button>
+        <NotWiredNote open={vaultTap.open} className="bottom-full left-1/2 -translate-x-1/2 mb-1">{mediaOffReason}</NotWiredNote>
+      </span>
       <button
         type="button"
         onPointerEnter={() => preloadQuietly(ppvSectionMod)}

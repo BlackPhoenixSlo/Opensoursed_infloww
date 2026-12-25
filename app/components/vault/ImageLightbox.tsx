@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useStillLadder } from "@/hooks/useStillLadder";
+import { isValidFanId, type FanId } from "@/lib/fanId";
 import { mirrorFullSrc } from "@/lib/mediaUrl";
 
 export default function ImageLightbox({
@@ -16,12 +17,12 @@ export default function ImageLightbox({
   onClose,
 }: {
   accountId: string;
-  mediaId: number;
+  mediaId: FanId;
   fallbacks?: (string | null | undefined)[];
   onClose: () => void;
 }) {
   // Always the aspect-preserving full frame, never the 300x300 crop: the crop hides waistbands/genitalia at the edge of a portrait.
-  const still = useStillLadder([accountId && mediaId > 0 ? mirrorFullSrc(accountId, mediaId) : null, ...fallbacks]);
+  const still = useStillLadder([accountId && isValidFanId(mediaId) ? mirrorFullSrc(accountId, mediaId) : null, ...fallbacks]);
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, onClose);
   useBodyScrollLock();

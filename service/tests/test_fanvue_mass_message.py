@@ -515,7 +515,8 @@ def case_admission_giving_up_on_a_first_attempt_lands_the_op_not_sent_and_reclai
     env, start = _grant(key, FAN), len(FAKE.requests)
     with patch.object(fanvue_client, "RECHECK_FRESH_S", -1.0):
         assert _post(_route(key, text="gave up"), env, "op-gave-up") == (
-            503, {"upstream_status": None, "upstream_body": "admission"})
+            503, {"upstream_status": None, "upstream_body": "admission",
+                  "message": "Fanvue is busy, try again in a minute"})
     assert _posts(start) == [] and _deliveries("gave up") == 0 and _ledger()[-1][1] == "refused", _ledger()[-1]
     assert _post(_route(key, text="gave up"), env, "op-gave-up")[0] == 200
     assert len(_posts(start)) == 1 and _deliveries("gave up") == 1
@@ -745,7 +746,8 @@ async def case_an_unknown_list_alias_answers_404_on_the_route_and_fails_the_runn
     key = _list(FAN)
     env, start, ledger = _grant(key, FAN), len(FAKE.requests), len(_ledger())
     status, detail = _post({"text": "hey all", "user_lists": ["999999"]}, env, "op-unknown-alias")
-    assert (status, detail) == (404, {"upstream_status": 404, "upstream_body": "unknown_alias"}), (status, detail)
+    assert (status, detail) == (404, {"upstream_status": 404, "upstream_body": "unknown_alias",
+                                        "message": "Fan not found on Fanvue"}), (status, detail)
     _no_side_effects(start, ledger)
     outcome = await _run({**_listed(key), "user_lists": ["999999"]}, env)
     assert outcome == ("error", None), outcome

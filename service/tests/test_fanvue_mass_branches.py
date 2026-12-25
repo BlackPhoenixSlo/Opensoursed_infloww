@@ -149,7 +149,8 @@ async def case_granted_paid_media_reaches_the_fake_and_media_not_ready_refuses_b
     got = await _run(_listed(key, text="hey raw", price=5, media_files=[_alias("media", raw)]), env)
     status, _out = _post(_route(key, text="hey raw", price=5, media_files=[_alias("media", raw)]), env, "op-raw")
     assert (got, status, _out) == (("error", None), 502, {"upstream_status": None,
-                                                          "upstream_body": "preparation_failed"}), (got, status, _out)
+                                                          "upstream_body": "preparation_failed",
+                                                          "message": "Fanvue returned an error"}), (got, status, _out)
     assert _posts(start) == [] and [st for _op, st in _ledger()[-2:]] == ["refused", "refused"]
 
 

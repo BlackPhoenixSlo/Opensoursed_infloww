@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useReducer, useRef } from "react";
 
 import { consentLine } from "@/components/setup/BrowserbaseLoginCard";
+import { connectRefusal } from "@/components/setup/connectRefusal";
 import { toast } from "@/components/setup/creatorFlow";
 import {
   canStart, errorText, initialConnect, markConsentWindow, NOT_CONFIGURED, POLL_TIMEOUT_MS, pollDelay, pollTimeout, reduce, saveLinkContext,
@@ -22,7 +23,8 @@ const linkPath = (id: string) => `/admin/fanvue/link/${encodeURIComponent(id)}`;
 function startReason(e: unknown): string {
   const detail = e instanceof RelayError ? (e.body as { detail?: unknown } | null)?.detail : null;
   if (detail && typeof detail === "object" && (detail as { state?: unknown }).state === NOT_CONFIGURED) return NOT_CONFIGURED;
-  return (e as Error)?.message || "start_failed";
+  const said = e instanceof RelayError ? connectRefusal(e.status, e.body) : null;
+  return said ?? ((e as Error)?.message || "start_failed");
 }
 
 export default function FanvueConnectCard({ onLinked, expectedAccountId, onBusy, resume, context, onResumeUsed }: {

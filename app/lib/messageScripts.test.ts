@@ -37,6 +37,15 @@ describe("scriptDraftFromMessage (Save as script, roadmap W4 4.2)", () => {
     expect(d.media![0].files).toBeNull();
   });
 
+  it("keeps Fansly snowflake media ids exact, previews matched as strings", () => {
+    const d = scriptDraftFromMessage(sent({
+      price: 10, previews: ["900715634200489991" as unknown as number],
+      media: [{ id: "900715634200489987", type: "photo" }, { id: "900715634200489991", type: "video" }],
+    }));
+    expect(d.media!.map((m) => m.id)).toEqual(["900715634200489991", "900715634200489987"]);
+    expect(d.previews).toEqual(["900715634200489991"]);
+  });
+
   it("a free message saves free: no price, no locked text, no previews; a GIF rides along", () => {
     const d = scriptDraftFromMessage(sent({ text: "hey", lockedText: true, previews: [5], giphyId: "abc" }));
     expect(d).toMatchObject({ price: 0, lockedText: false, previews: [], gifId: "abc" });

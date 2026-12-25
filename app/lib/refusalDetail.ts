@@ -1,11 +1,12 @@
 import { capabilityPresentation, capForRefusal, UNKNOWN_PLATFORM_REASON } from "@/lib/capabilityPresentation";
 import { DEFAULT_PLATFORM, platformRow, type AccountPlatform } from "@/lib/platformTable";
+import { cellModeReason, isCellMode } from "@/lib/sendFailure";
 
 export const WHOLE_VAULT = "Ask the owner: this needs access to the whole vault.";
 
 const ROUTE_PROSE = /^(.+): not on this platform$/;
 const LACKS = /^platform_lacks:([^:]+)/;
-const CODE = /^(platform_lacks|not_built|platform_unknown):([^:]+)/;
+const CODE = /(?:^|: )(platform_lacks|not_built|platform_unknown):([^:]+)/;
 
 const LACK_NOUN: Readonly<Record<string, string>> = {
   renewal_state: "Subscription renewal",
@@ -39,6 +40,7 @@ export function namesPlatform(platform: AccountPlatform | null | undefined): pla
 
 export function platformRefusalText(detail: string, platform: AccountPlatform | null | undefined): string {
   const row = namesPlatform(platform) ? platformRow(platform) : undefined;
+  if (isCellMode(detail)) return cellModeReason(row?.label);
   if (!row) return detail;
   const prose = ROUTE_PROSE.exec(detail)?.[1];
   if (prose) return `${prose}: not on ${row.label}`;
@@ -65,7 +67,12 @@ export function plainRefusal(err: unknown, platform?: AccountPlatform | null): {
   if (text === null) return null;
   const detail = detailOf(err);
   const code = typeof detail === "string" && CODE.test(detail) ? detail : null;
+  return { text: codeText(text) ?? text, code };
+}
+
+export function codeText(text: string): string | null {
+  if (isCellMode(text)) return cellModeReason();
   const raw = CODE.exec(text);
-  if (!raw) return { text, code };
-  return { text: raw[1] === "platform_unknown" ? UNKNOWN_PLATFORM_REASON : `${lackNoun(raw[2])}: not on this platform`, code };
+  if (!raw) return null;
+  return raw[1] === "platform_unknown" ? UNKNOWN_PLATFORM_REASON : `${lackNoun(raw[2])}: not on this platform`;
 }

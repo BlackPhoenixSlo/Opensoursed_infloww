@@ -53,7 +53,7 @@ from fake_fanvue import API_VERSION, FakeFanvue  # noqa: E402
 from fanvue_grant import GrantStore  # noqa: E402
 
 GOLDEN = _ROOT / "app" / "lib" / "__fixtures__" / "fanvue-insights.json"
-CAPTURED_SUMMARY = _ROOT / ".scratch" / "fanvue-relay" / "capture" / "fixtures" / "insights_earnings_summary.json"
+CAPTURED_SUMMARY = Path(__file__).resolve().parent / "fixtures" / "fanvue" / "insights_earnings_summary.json"
 WRITE = "--write-golden" in sys.argv
 
 FAKE = FakeFanvue.seeded()

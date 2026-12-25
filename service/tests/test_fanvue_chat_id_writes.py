@@ -79,7 +79,8 @@ FAN_UUID = _uuid(0xF, 1)
 FAN = fanvue_ids.to_alias(A, "fan", FAN_UUID)
 MESSAGE = fanvue_ids.to_alias(A, "message", _uuid(0xE, 1), sent_at_ms=1_764_000_000_000)
 
-UNKNOWN = (404, {"detail": {"upstream_status": 404, "upstream_body": "unknown_alias"}})
+UNKNOWN = (404, {"detail": {"upstream_status": 404, "upstream_body": "unknown_alias",
+                            "message": "Fan not found on Fanvue"}})
 
 
 def _lacks(what: str) -> tuple[int, dict]:

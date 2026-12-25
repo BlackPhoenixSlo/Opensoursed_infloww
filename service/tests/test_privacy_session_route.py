@@ -420,6 +420,52 @@ def case_fansly_driver_refuses_an_id_a_privacy_job_reserved_before_any_proxy_or_
     jobs[0].set_state(rl.STATE_ERROR)
 
 
+class _Unauthorized:
+    status_code, text = 401, '{"message":"Unauthorized"}'
+
+    def json(self):
+        return json.loads(self.text)
+
+
+def case_a_401_on_a_relay_read_flags_the_session_dead_and_says_reconnect():
+    import account_health
+    from db.models import Account, AccountHealth, UserAccount
+    _wipe()
+    aid = "10900001"
+    assert _post(_blob(aid), hooks=lambda a: None).status_code == 200
+
+    async def _link():
+        async with get_session() as s:
+            await s.merge(Account(id=aid))
+        async with get_session() as s:
+            await s.merge(UserAccount(user_id=OWNER_ID, account_id=aid))
+    asyncio.run(_link())
+    calls: list[str] = []
+
+    def _unauthorized(self, method, url, *a, **k):
+        calls.append(f"{method} {url}")
+        return _Unauthorized()
+
+    with _patched(_cc.Session, request=_unauthorized):
+        r = _owner().get("/api/of/v2/users/me", headers={"X-Account-Id": aid})
+    assert calls, "the read never reached privacy.com.br"
+    assert (r.status_code, r.json()) == (401, {"detail": {"error": "reauth_required",
+                                                          "message": "Reconnect privacy.com.br"}}), r.text
+
+    async def _row():
+        async with get_session() as s:
+            return await s.get(AccountHealth, aid)
+    row = asyncio.run(_row())
+    try:
+        assert row is not None and row.session_dead_at is not None and row.session_dead_reason == "session_expired", \
+            row and (row.session_dead_at, row.session_dead_reason)
+    finally:
+        asyncio.run(account_health.clear_session_dead(aid))
+    busy = privacy_backend.PrivacyAPIError("GET /profile/Users: HTTP 503", status_code=503)
+    assert account_health.is_session_dead_error(busy) is None
+    assert privacy_backend.http_error(busy) == (503, {"ok": False, "error": "privacy", "detail": str(busy)}, {})
+
+
 def case_token_scrubbed_from_audit_logs_and_every_body():
     _wipe()
     bodies: list[str] = []

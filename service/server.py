@@ -1754,6 +1754,11 @@ async def _boot_db(b: _Boot) -> None:
 async def _boot_recover(b: _Boot) -> None:
     replay_before = datetime.utcnow()
     try:
+        if n := proxy_registry.recover_interrupted_bindings():
+            log.info("Finished %d proxy binding(s) an interrupted login left pending", n)
+    except Exception:
+        log.exception("interrupted proxy binding recovery failed")
+    try:
         _sync_proxy_pool()
     except Exception:
         log.exception("Inflowwww proxy pool sync failed — pool unchanged")

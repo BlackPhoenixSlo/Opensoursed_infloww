@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, TIMED_OUT_REASON, UNCERTAIN_REASON, UNREACHABLE_REASON,
+  cellModeReason, lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, TIMED_OUT_REASON, UNCERTAIN_REASON, UNREACHABLE_REASON,
 } from "./sendFailure";
 
 function relayBody(upstream: unknown) {
@@ -117,6 +117,8 @@ describe("plainReason", () => {
     [undefined, 501, undefined, NOT_YET_REASON],
     ["not_built:send_mass_message:list_kind", 501, "Fanvue", "Not available on Fanvue yet"],
     ["platform_lacks:schedule_mass_message", 501, "Fanvue", "Fanvue doesn't support this"],
+    ["platform_lacks:send_mass_message:cell_mode", 503, "Privacy", cellModeReason("Privacy")],
+    ["send_mass_message: platform_lacks:send_mass_message:cell_mode", 503, "Fansly", cellModeReason("Fansly")],
     [undefined, 502, "Fanvue", "HTTP 502"],
     ["Fan blocked you", 400, undefined, "Fan blocked you"],
     [undefined, undefined, undefined, undefined],

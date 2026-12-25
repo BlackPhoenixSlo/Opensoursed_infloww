@@ -55,14 +55,17 @@ async def _health_snapshot() -> dict[str, _HealthRow]:
     return snap
 
 
-# Strict: only wrong_user (301), otp_required (101), no_session and a dead Fanvue grant flag an account; transient 429/5xx must never pause a healthy one.
+# Strict: only wrong_user (301), otp_required (101), no_session, a dead Fanvue grant or Privacy 401 flag; 429/5xx never pause one.
 # 101 = OF re-inits auth and never retries; 105 is a per-request step-up, not session death.
 def is_session_dead_error(exc: BaseException) -> str | None:
     from fanvue_backend import FanvueAuthDead, safe_code, superseded
     from of_client import OFAPIError
+    from privacy_backend import session_dead
 
     if isinstance(exc, FanvueAuthDead):
         return None if superseded(exc) else safe_code(exc.code) or "reauth_required"
+    if session_dead(exc):
+        return "session_expired"
     if isinstance(exc, OFAPIError) and "Wrong user" in str(exc):
         return "wrong_user"
     if isinstance(exc, OFAPIError) and _wants_otp(exc):

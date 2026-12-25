@@ -12,6 +12,7 @@ import random
 import re
 import statistics
 import threading
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -140,6 +141,7 @@ class _PendingBinding:
     previous: dict[str, Any] | None = None
     previous_platform: str | None = None
     target: dict[str, Any] | None = None
+    bound_at: int = 0
 
 
 _pending_bindings: dict[str, _PendingBinding] = {}
@@ -195,17 +197,19 @@ def _same_binding(a: dict | None, b: dict | None) -> bool:
 
 
 def _pending_sidecar() -> Path:
-    return REGISTRY_PATH.with_name(f"{REGISTRY_PATH.name}.pending")
+    kept_on_recreate = REGISTRY_PATH.with_name("data")
+    return (kept_on_recreate if kept_on_recreate.is_dir() else REGISTRY_PATH.parent) / f"{REGISTRY_PATH.name}.pending"
 
 
 def _write_pending_sidecar(pending: Mapping[str, _PendingBinding]) -> None:
     path = _pending_sidecar()
     rows = {aid: {"platform": b.platform, "checked": b.checked, "previous": b.previous,
-                  "previous_platform": b.previous_platform, "target": b.target}
+                  "previous_platform": b.previous_platform, "target": b.target, "bound_at": b.bound_at}
             for aid, b in pending.items() if b.checked}
     if not rows:
         path.unlink(missing_ok=True)
         return
+    path.touch(mode=0o600)
     path.write_text(json.dumps(rows))
 
 
@@ -224,6 +228,7 @@ def _read_pending_sidecar() -> dict[str, _PendingBinding]:
                 previous=row.get("previous") if isinstance(row.get("previous"), dict) else None,
                 previous_platform=row.get("previous_platform") if isinstance(row.get("previous_platform"), str) else None,
                 target=row.get("target") if isinstance(row.get("target"), dict) else None,
+                bound_at=row["bound_at"] if isinstance(row.get("bound_at"), int) else 0,
             )
     return out
 
@@ -244,6 +249,19 @@ def _finish_provisional_binding(aid: str) -> None:
             save(data)
     _pending_bindings.pop(aid)
     _write_pending_sidecar(_pending_bindings)
+
+
+def recover_interrupted_bindings() -> int:
+    import accounts
+
+    with _lock, lock_registry():
+        left = {aid: b for aid, b in _read_pending_sidecar().items() if aid not in _pending_bindings}
+        for aid, binding in left.items():
+            saved_at = accounts.session_saved_at(aid, binding.platform)
+            _pending_bindings[aid] = replace(binding, rollback=saved_at is None or saved_at < binding.bound_at)
+        for aid in left:
+            _finish_provisional_binding(aid)
+    return len(left)
 
 
 def egress(reg: Registry, account_id: str, session_filename: str | None = None, *,
@@ -381,7 +399,8 @@ def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | N
             previous = _account_entry(before, aid)
             previous_platform = _platform_for_binding(aid, placed, pending)
             pending[aid] = replace(binding, checked=True, previous=previous,
-                                   previous_platform=previous_platform, target=target.copy())
+                                   previous_platform=previous_platform, target=target.copy(),
+                                   bound_at=int(time.time()))
         elif binding.target is not None and (aid == assignment or not _same_binding(target, binding.target)):
             pending[aid] = replace(binding, previous=None, previous_platform=None, target=None)
     wanted = _binding_rows(data, pending)
@@ -408,10 +427,11 @@ def _save_checked(data: dict[str, Any], *, unavailable: set[tuple[str, str]] | N
             raise BindingConflict("proxy_binding_conflict")
         unavailable.update(conflicts)
         return False
+    if own_pending:
+        _write_pending_sidecar({**_pending_bindings, **pending})
     save(data)
     if own_pending:
         _pending_bindings.update(pending)
-        _write_pending_sidecar(_pending_bindings)
     if revision is not None:
         try:
             send("commit", wanted, revision=revision)

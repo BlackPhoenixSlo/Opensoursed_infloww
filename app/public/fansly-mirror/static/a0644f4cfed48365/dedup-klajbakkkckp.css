@@ -1,0 +1,212 @@
+[_nghost-ng-c1179866576] {
+  display: block;
+  color: var(--v2-font-1);
+}
+
+.locked-card[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.75rem 0.9rem 0.8rem 0.9rem;
+}
+
+.locked-head[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.locked-chip[_ngcontent-ng-c1179866576] {
+  flex: 0 0 auto;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--v2-blue-1);
+  color: var(--v2-pure-white);
+  font-size: 0.9375rem;
+}
+
+.locked-titles[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.locked-title[_ngcontent-ng-c1179866576] {
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.locked-sub[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+  font-size: 0.8125em;
+  line-height: 1.4;
+}
+
+.locked-option[_ngcontent-ng-c1179866576] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.locked-cond[_ngcontent-ng-c1179866576] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--v2-border-color);
+  background: var(--v2-hover-alpha);
+  color: var(--v2-font-1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.locked-sep[_ngcontent-ng-c1179866576] {
+  color: var(--v2-dark-blue-1);
+}
+
+.locked-lines[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.locked-lines[_ngcontent-ng-c1179866576]   span[_ngcontent-ng-c1179866576] {
+  display: block;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--v2-font-1);
+  opacity: 0.1;
+}
+
+.locked-lines[_ngcontent-ng-c1179866576]   span[_ngcontent-ng-c1179866576]:nth-child(1) {
+  width: 92%;
+}
+
+.locked-lines[_ngcontent-ng-c1179866576]   span[_ngcontent-ng-c1179866576]:nth-child(2) {
+  width: 78%;
+}
+
+.locked-lines[_ngcontent-ng-c1179866576]   span[_ngcontent-ng-c1179866576]:nth-child(3) {
+  width: 55%;
+}
+
+.locked-card.loading[_ngcontent-ng-c1179866576]   .locked-lines[_ngcontent-ng-c1179866576]   span[_ngcontent-ng-c1179866576] {
+  animation: _ngcontent-ng-c1179866576_locked-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes _ngcontent-ng-c1179866576_locked-pulse {
+  0%, 100% {
+    opacity: 0.08;
+  }
+
+  50% {
+    opacity: 0.16;
+  }
+}
+
+.locked-actions[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.locked-unlock[_ngcontent-ng-c1179866576] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.45em 1.1em;
+  white-space: nowrap;
+}
+
+.unlocked-text[_ngcontent-ng-c1179866576] {
+  padding: 0.45em 0.8em 0.1em 0.8em;
+  font-size: 0.9375em;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  max-height: 35em;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.unlocked-text[_ngcontent-ng-c1179866576]     a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.locked-footer[_ngcontent-ng-c1179866576] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  padding: 0.2em 0.4em 0.35em 0.8em;
+}
+
+.locked-caption[_ngcontent-ng-c1179866576] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--v2-dark-blue-1);
+  font-size: 0.75em;
+}
+
+.locked-edit[_ngcontent-ng-c1179866576] {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.3em 0.6em;
+  font-size: 0.75em;
+  color: var(--v2-blue-1);
+}
+
+.purchased-by[_ngcontent-ng-c1179866576] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  margin-left: 0.25rem;
+}
+
+.purchased-by[_ngcontent-ng-c1179866576]   app-account-avatar[_ngcontent-ng-c1179866576] {
+  width: 1.4em;
+  height: 1.4em;
+  margin-left: -0.35em;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--v2-bubble-other);
+}
+
+.purchased-by[_ngcontent-ng-c1179866576]   app-account-avatar[_ngcontent-ng-c1179866576]:first-child {
+  margin-left: 0;
+}
+
+.my-message[_nghost-ng-c1179866576]   .locked-caption[_ngcontent-ng-c1179866576], .my-message   [_nghost-ng-c1179866576]   .locked-caption[_ngcontent-ng-c1179866576] {
+  color: var(--v2-font-1);
+  opacity: 0.75;
+}
+
+.my-message[_nghost-ng-c1179866576]   .locked-edit[_ngcontent-ng-c1179866576], .my-message   [_nghost-ng-c1179866576]   .locked-edit[_ngcontent-ng-c1179866576] {
+  color: var(--v2-font-1);
+}
+
+.my-message[_nghost-ng-c1179866576]   .purchased-by[_ngcontent-ng-c1179866576]   app-account-avatar[_ngcontent-ng-c1179866576], .my-message   [_nghost-ng-c1179866576]   .purchased-by[_ngcontent-ng-c1179866576]   app-account-avatar[_ngcontent-ng-c1179866576] {
+  box-shadow: 0 0 0 2px var(--v2-bubble-me);
+}

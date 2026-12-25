@@ -1,0 +1,110 @@
+[_nghost-ng-c3461762851] {
+  display: block;
+  min-width: 0;
+}
+
+.stats-card[_ngcontent-ng-c3461762851] {
+  border: 1px solid var(--v2-border-color);
+  border-radius: var(--border-radius-2);
+  background-color: var(--v2-dark-2);
+  overflow: hidden;
+  transition: opacity 0.15s ease;
+}
+
+.stats-card.is-loading[_ngcontent-ng-c3461762851]   .stats-card-body[_ngcontent-ng-c3461762851] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.stats-card-head[_ngcontent-ng-c3461762851] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75em 1em;
+  padding: 1em 1.2em 0.75em 1.2em;
+}
+
+.stats-card-heading[_ngcontent-ng-c3461762851] {
+  flex: 1 1 14em;
+  min-width: min(14em, 100%);
+}
+
+.stats-card-title[_ngcontent-ng-c3461762851] {
+  font-weight: 700;
+  color: var(--v2-font-1);
+}
+
+.stats-card-desc[_ngcontent-ng-c3461762851] {
+  margin-top: 0.2em;
+  font-size: 0.875em;
+  line-height: 1.5;
+  color: var(--v2-dark-blue-1);
+}
+
+.stats-card-actions[_ngcontent-ng-c3461762851] {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5em 0.75em;
+}
+
+.stats-card-link[_ngcontent-ng-c3461762851] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: 0.8125em;
+  font-weight: 600;
+  color: var(--v2-blue-1);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (hover: none) {
+  .stats-card-link[_ngcontent-ng-c3461762851] {
+    position: relative;
+  }
+
+  .stats-card-link[_ngcontent-ng-c3461762851]::before {
+    content: "";
+    position: absolute;
+    inset: -0.5em -0.25em;
+  }
+}
+
+@media (hover: hover) {
+  .stats-card-link[_ngcontent-ng-c3461762851]:hover {
+    color: var(--v2-blue-1-hover);
+  }
+}
+
+.stats-card-body[_ngcontent-ng-c3461762851] {
+  padding: 0 1.2em 1.1em 1.2em;
+  transition: opacity 0.15s ease;
+}
+
+@media only screen and (max-width: 800px) {
+  .stats-card-head[_ngcontent-ng-c3461762851] {
+    flex-direction: column;
+    gap: 0.6em;
+    padding: 0.85em 0.9em 0.6em 0.9em;
+  }
+
+  .stats-card-heading[_ngcontent-ng-c3461762851] {
+    flex: 0 0 auto;
+  }
+
+  .stats-card-actions[_ngcontent-ng-c3461762851] {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .stats-card-body[_ngcontent-ng-c3461762851] {
+    padding: 0 0.9em 0.9em 0.9em;
+  }
+}

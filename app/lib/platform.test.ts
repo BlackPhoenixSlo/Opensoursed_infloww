@@ -9,10 +9,10 @@ import {
 
 const FANSLY_CAN: Capability[] = [
   "mass_history", "like_message", "gif_search", "follow", "ready_made_mass", "posts", "notifications", "mark_read",
-  "fan_profile", "send", "reply_to_message_id",
+  "fan_profile", "send", "reply_to_message_id", "media_files",
 ];
 const FANVUE_CAN: Capability[] = [
-  "chat_media", "subscriber_chart", "mark_unread", "filter_folders", "fan_activity", "notifications", "mark_read", "send",
+  "chat_media", "subscriber_chart", "mark_unread", "filter_folders", "fan_activity", "notifications", "mark_read", "send", "media_files",
 ];
 
 describe("can", () => {
@@ -28,8 +28,8 @@ describe("can", () => {
   });
 
   it("lists the expected capability and refusal totals", () => {
-    expect(CAPABILITIES).toHaveLength(37);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 26], ["fanvue", 29], ["privacy", 36]]);
+    expect(CAPABILITIES).toHaveLength(38);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 26], ["fanvue", 29], ["privacy", 37]]);
   });
 
   it("every row's Unproven capabilities are a subset of its lacks", () => {

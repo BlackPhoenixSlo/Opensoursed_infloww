@@ -1,0 +1,137 @@
+[_nghost-ng-c3145700646] {
+  min-height: 1.6em;
+  text-decoration: none;
+}
+
+div[_ngcontent-ng-c3145700646] {
+  outline: none;
+}
+
+.verified-status[_ngcontent-ng-c3145700646] {
+  margin: 0 0.2em;
+  color: var(--blue-1);
+  font-size: 0.9em;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646] {
+  color: var(--font-1);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.image-badge[_ngcontent-ng-c3145700646] {
+  width: auto;
+  height: 1em;
+}
+
+.notes-icon[_ngcontent-ng-c3145700646] {
+  pointer-events: all !important;
+}
+
+.notes-icon.has-notes[_ngcontent-ng-c3145700646] {
+  color: var(--blue-1) !important;
+}
+
+.username-wrapper.no-interaction[_ngcontent-ng-c3145700646] {
+  cursor: default;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]   .display-name[_ngcontent-ng-c3145700646] {
+  margin-right: 0.15em;
+  font-weight: bold;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]:hover   .display-name[_ngcontent-ng-c3145700646] {
+  text-decoration: underline;
+}
+
+.username-wrapper.no-interaction[_ngcontent-ng-c3145700646]:hover   .display-name[_ngcontent-ng-c3145700646] {
+  text-decoration: none;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]   .user-name[_ngcontent-ng-c3145700646] {
+  color: var(--dark-blue-1);
+  font-weight: normal;
+  font-size: 0.875em;
+  white-space: nowrap;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]   .only-user-name[_ngcontent-ng-c3145700646] {
+  color: var(--dark-blue-1);
+  font-weight: bold;
+  font-size: 1em;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]   .only-user-name[_ngcontent-ng-c3145700646]:hover {
+  color: var(--blue-1);
+}
+
+i.fas.fa-check.fa-stack-1x.fa-inverse[_ngcontent-ng-c3145700646] {
+  line-height: 2;
+}
+
+.icon-box[_ngcontent-ng-c3145700646] {
+  background-color: var(--blue-1);
+  color: #fff;
+  font-size: 0.5625em;
+  padding: 0.35em 0.5em;
+  border-radius: 0.4em;
+}
+
+.icon-box[_ngcontent-ng-c3145700646]   i[_ngcontent-ng-c3145700646] {
+  font-size: 0.875em;
+}
+
+.username-wrapper[_ngcontent-ng-c3145700646]   app-online-status[_ngcontent-ng-c3145700646] {
+  margin-right: 0;
+}
+
+.col-name[_ngcontent-ng-c3145700646] {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.col-name[_ngcontent-ng-c3145700646]   .user-name[_ngcontent-ng-c3145700646] {
+  font-size: 0.75em;
+  line-height: 1.2;
+  margin-right: 0.25em;
+}
+
+.user-icon[_ngcontent-ng-c3145700646] {
+  font-size: 1em;
+  margin: 0 0.3em 0em 0;
+  line-height: 1.2;
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+}
+
+.user-icon[_ngcontent-ng-c3145700646]   .icon-stack[_ngcontent-ng-c3145700646] {
+  margin-right: 0.1em;
+}
+
+.only-username[_ngcontent-ng-c3145700646] {
+  pointer-events: all;
+  font-weight: bold;
+}
+
+.only-username[_ngcontent-ng-c3145700646]   .user-icon[_ngcontent-ng-c3145700646] {
+  margin: 0 0.05em 0 0.1em;
+  font-size: 1em;
+}
+
+.tooltiptext[_ngcontent-ng-c3145700646] {
+  width: 12em;
+  margin-left: -6em;
+  z-index: 4;
+}
+
+.fa-stack[_ngcontent-ng-c3145700646] {
+  font-size: 0.5em;
+}

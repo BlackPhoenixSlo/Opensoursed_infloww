@@ -10,7 +10,7 @@ import {
 
 const GREY: Capability[] = [
   "pin_message", "restrict", "block", "chat_search", "mass_message", "scheduled_mass", "discount", "native_welcome", "locked_text", "tagged_users",
-  "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories", "renewal_state",
+  "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories", "renewal_state", "media_files",
 ];
 
 describe("CAP_MODE", () => {

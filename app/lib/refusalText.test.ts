@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { RelayError } from "@/lib/relay";
 import { errorCode, refusalText } from "@/lib/refusalText";
+import { cellModeReason } from "@/lib/sendFailure";
 import type { AccountPlatform } from "@/lib/platform";
 
 const bare = (detail: string, status = 501) => new RelayError(status, { detail }, detail);
@@ -32,6 +33,9 @@ describe("refusalText names the Creator's Platform", () => {
     ["no Platform: not_built unchanged", bare("not_built:block_user"), undefined, "not_built:block_user"],
     ["unregistered Platform unchanged", bare("pin message: not on this platform"), "unknown", "pin message: not on this platform"],
     ["no Platform: lack unchanged", bare("platform_lacks:pin_message"), undefined, "platform_lacks:pin_message"],
+    ["no Platform: cell_mode cancel reads plain", bare("platform_lacks:cancel_scheduled_mass_message:cell_mode", 503), undefined, cellModeReason()],
+    ["cell_mode on Fansly names it", bare("platform_lacks:send_mass_message:cell_mode", 503), "fansly", cellModeReason("Fansly")],
+    ["OnlyFans: cell_mode reads plain", bare("platform_lacks:schedule_mass_message:cell_mode", 503), "onlyfans", cellModeReason()],
     ["no Platform: prose unchanged", bare("pin message: not on this platform"), undefined, "pin message: not on this platform"],
   ])("%s", (_n, err, platform, want) => {
     expect(refusalText(err, platform)).toBe(want);

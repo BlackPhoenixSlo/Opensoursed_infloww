@@ -1,0 +1,102 @@
+.full-page[_ngcontent-ng-c1209959847] {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: calc(1.5em + env(safe-area-inset-top, 0px)) 1.25em calc(1.5em + env(safe-area-inset-bottom, 0px));
+  background: var(--v2-dark-1);
+  color: var(--v2-font-1);
+}
+
+.full-page-logo[_ngcontent-ng-c1209959847] {
+  flex: 0 0 auto;
+}
+
+.full-page-logo[_ngcontent-ng-c1209959847]   img[_ngcontent-ng-c1209959847] {
+  width: auto;
+  height: 1.75em;
+}
+
+.full-page[_ngcontent-ng-c1209959847]::after {
+  content: "";
+  flex: 0 1 3.25em;
+  min-height: 0;
+}
+
+.full-page-main[_ngcontent-ng-c1209959847] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 24em;
+  margin: auto 0;
+  padding: 1.5em 0 0;
+  text-align: center;
+}
+
+.full-page-badge[_ngcontent-ng-c1209959847] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4em;
+  height: 4em;
+  border-radius: 50%;
+  background: var(--v2-blue-1-alpha-2);
+  color: var(--v2-blue-1);
+}
+
+.full-page-badge[_ngcontent-ng-c1209959847]   app-icon[_ngcontent-ng-c1209959847] {
+  font-size: 1.75em;
+}
+
+.full-page-title[_ngcontent-ng-c1209959847] {
+  margin: 1em 0 0;
+  font-size: 1.5em;
+  font-weight: 700;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.full-page-text[_ngcontent-ng-c1209959847] {
+  margin: 0.75em 0 0;
+  font-size: 1em;
+  line-height: 1.5;
+  color: var(--v2-dark-blue-1);
+  text-wrap: pretty;
+}
+
+.full-page-actions[_ngcontent-ng-c1209959847] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  margin-top: 1.5em;
+}
+
+.full-page-actions[_ngcontent-ng-c1209959847]   .btn[_ngcontent-ng-c1209959847] {
+  padding-top: 0.7em;
+  padding-bottom: 0.7em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .full-page[_ngcontent-ng-c1209959847] {
+    animation: _ngcontent-ng-c1209959847_full-page-in 150ms ease;
+  }
+}
+
+@keyframes _ngcontent-ng-c1209959847_full-page-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

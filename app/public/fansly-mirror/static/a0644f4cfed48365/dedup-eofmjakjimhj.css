@@ -1,0 +1,135 @@
+.gallery-image[_ngcontent-ng-c1415596405] {
+  width: 100%;
+  height: 100%;
+}
+
+.gallery-image.loading[_ngcontent-ng-c1415596405] {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--dark-5);
+  border-radius: var(--border-radius-2);
+}
+
+.gallery-image.loading[_ngcontent-ng-c1415596405]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent 0%, var(--dark-1) 50%, transparent 100%);
+  animation: _ngcontent-ng-c1415596405_skeleton-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes _ngcontent-ng-c1415596405_skeleton-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.fyp-gallery[_ngcontent-ng-c1415596405] {
+  height: 360px;
+  cursor: pointer;
+}
+
+.fyp-gallery.second-row[_ngcontent-ng-c1415596405] {
+  margin-top: 10px;
+}
+
+.single-preview[_ngcontent-ng-c1415596405] {
+  width: 33.34%;
+}
+
+.title-container[_ngcontent-ng-c1415596405] {
+  height: 27px;
+}
+
+.single-preview[_ngcontent-ng-c1415596405]:not(:last-child) {
+  margin-right: 10px;
+}
+
+.font-22[_ngcontent-ng-c1415596405] {
+  font-size: 22px;
+}
+
+.preview-group[_ngcontent-ng-c1415596405] {
+  width: 50%;
+}
+
+.preview-group[_ngcontent-ng-c1415596405]:not(:last-child) {
+  margin-right: 10px;
+}
+
+.preview-half[_ngcontent-ng-c1415596405] {
+  height: calc(50% - 5px);
+  position: relative;
+}
+
+.preview-half[_ngcontent-ng-c1415596405]:not(:last-child) {
+  margin-bottom: 10px;
+}
+
+.fyp-gallery-wrapper[_ngcontent-ng-c1415596405] {
+  padding: 0.25em 0.5em 1em 1em;
+}
+
+.show-more[_ngcontent-ng-c1415596405] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: bold;
+  background-color: rgba(0, 0, 0, 0.6);
+}
+
+app-account-media[_ngcontent-ng-c1415596405] {
+  pointer-events: none !important;
+}
+
+app-account-media[_ngcontent-ng-c1415596405]     * {
+  pointer-events: none !important;
+}
+
+app-account-media[_ngcontent-ng-c1415596405]     .stats-overlay {
+  display: none !important;
+}
+
+app-account-media[_ngcontent-ng-c1415596405]     .video-footer {
+  display: none !important;
+}
+
+.wide-screens-3[_ngcontent-ng-c1415596405], .wide-screens-4[_ngcontent-ng-c1415596405], .wide-screens-5[_ngcontent-ng-c1415596405], .wide-screens-6[_ngcontent-ng-c1415596405] {
+  display: none;
+}
+
+@media only screen and (max-width: 800px) {
+  .fyp-gallery[_ngcontent-ng-c1415596405] {
+    height: 320px;
+    cursor: pointer;
+  }
+
+  .wide-screens-2[_ngcontent-ng-c1415596405] {
+    display: none;
+  }
+}
+
+@media only screen and (max-width: 550px) {
+  .fyp-gallery[_ngcontent-ng-c1415596405] {
+    height: 250px;
+    cursor: pointer;
+  }
+
+  .wide-screens[_ngcontent-ng-c1415596405] {
+    display: none;
+  }
+}

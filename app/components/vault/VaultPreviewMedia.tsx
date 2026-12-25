@@ -9,6 +9,7 @@ import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { useStillLadder } from "@/hooks/useStillLadder";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
+import { isValidFanId } from "@/lib/fanId";
 import { mirrorFullSrc, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { playbackRenditions } from "@/lib/videoQuality";
@@ -124,13 +125,13 @@ export default function VaultPreviewMedia({
   const drmOnly = isVideo && isDrmOnlyVideo(m);
   const playable = isVideo && !!rawSrc && !drmOnly;
   const gifSrc = gifClipSrc(m);
-  const idNum = Number(m.id);
+  const idOk = isValidFanId(m.id);
   const [zoom, setZoom] = useState(false);
 
   const previewW = fill ? undefined : thumbWidth(360);
   const previewFit = fill ? undefined : "contain";
   // A photo shows the full frame, not `_thumb` (a 300x300 centre-crop that lops a 3:4 portrait).
-  const photoFull = !isVideo && Number.isFinite(idNum) ? mirrorFullSrc(accountId, idNum, previewW, previewFit) : null;
+  const photoFull = !isVideo && idOk ? mirrorFullSrc(accountId, m.id, previewW, previewFit) : null;
   const fullFallbacks = [
     m._thumb,
     proxyImage(
@@ -219,10 +220,10 @@ export default function VaultPreviewMedia({
       >
         ⤢
       </button>
-      {zoom && Number.isFinite(idNum) && (
+      {zoom && Number.isFinite(Number(m.id)) && (
         <ImageLightbox
           accountId={accountId}
-          mediaId={idNum}
+          mediaId={m.id}
           fallbacks={fullFallbacks}
           onClose={() => setZoom(false)}
         />

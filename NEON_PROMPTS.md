@@ -1,6 +1,6 @@
 # Gemini Neon speed prompts
 
-20 prompts. 1–19 keep the numbers of the public list (`~/neon-builds-claude-checks/prompts.md`, GitHub `BlackPhoenixSlo/neon-builds-claude-checks`); 1–10 here are worded for this app, 11–19 are the generic text (fill the `<...>` slots), 20 is ours only. Launch with the `neon-run` skill; briefs of past runs: `.scratch/neon-*/`, `.scratch/neon-queue/`.
+25 prompts. 1–19 and 21 keep the numbers of the public list (`~/neon-builds-claude-checks/prompts.md`, GitHub `BlackPhoenixSlo/neon-builds-claude-checks`); 1–10 here are worded for this app, 11–19 and 21 are the generic text (fill the `<...>` slots), 20 and 22–25 are ours only. Launch with the `neon-run` skill; briefs of past runs: `.scratch/neon-*/`, `.scratch/neon-queue/`.
 
 Doc: https://claude.ai/artifact/2QSLEWaPURVtcgFS2kiexW
 
@@ -171,4 +171,46 @@ Read an exported, anonymized real-user telemetry dump (long frames with script n
 
 ```text
 Measure what the automations cost per hour on a seeded local stack (10+ Creators, busy fans, OnlyFans mock, LLM stubbed; never prod, real OnlyFans or paid APIs). Per automation and per timer: CPU seconds, event-loop lag, DB queries and write time, OnlyFans calls, LLM calls and tokens, and wake-ups that end doing nothing. Build a scoreboard sorted by cost. Target: half the CPU and half the OnlyFans calls the automations use per hour, and chat open and send no slower while they run. Cut no-op wake-ups, polling that could react to events, repeated reads of the same data, OnlyFans calls two automations both make, and LLM calls whose output gets thrown away. Must not change what gets sent: same messages to the same fans in the same time windows (diff the send log before/after on the same seed). No double-sends. Background OnlyFans reads stay peek reads (never mark a chat read). Never throttle fan writes. Heavy runs off the laptop. One small PR per fix, tagged "NAL", each with measured before/after and related tests green. Don't stop until you hit the target or prove the rest is needed.
+```
+
+## Repo & workspace footprint
+
+### 21. Shrink fresh worktree / workspace copies
+
+```
+Build a repeatable measurement script first: create a fresh disposable git worktree of <default branch> (or inspect `git ls-tree -r -l` + real disk blocks + post-checkout setup like `node_modules`, build caches, and venvs) and build a scoreboard sorted by MB and file count. Target: 90% smaller fresh worktree checkout and zero duplicated dependency trees across worktrees. Audit every reference in code, tests, CI, scripts, and docs before untracking or moving scratch/evidence/media dirs; evaluate sparse-checkout defaults, binary compression/dedupe, and shared/symlinked post-checkout installs. Never rewrite git history or delete other worktrees without approval. One small PR per fix, tagged "NWT", with measured before/after MB, file counts, and a cheap CI size/file-count guard so bloat cannot return. Don't stop until you hit 90% or prove the rest is irreducible.
+```
+
+## Agent work & cleanup
+
+From Theo's "Claude 2x faster" whiteboard (history audits, slop audit, "close as much as you reasonably can"), rewritten for this repo. His "slop" is junk code; here slop means load tests, so 22 says junk. 23 and 25 give a list first; 25 deletes nothing until the launching thread has checked that list.
+
+### 22. Junk code (NJC)
+
+The 10% is a first guess; reset it from the first scoreboard.
+
+```text
+Audit app/ and service/ for junk an LLM left behind. First collect known patterns from the web (try/except that swallows, wrappers that only forward, fallbacks for cases that can't happen, duplicate helpers, unused exports/params/flags, dead branches, re-checking already-typed data, copy-pasted blocks). Use swarms to search the repo per pattern; two skeptics check each hit. First output, no PRs yet: a scoreboard per pattern with hits, files, lines safely deletable, risk, and any win spotted alongside. Then delete in themed PRs tagged "NJC": net lines down, behaviour unchanged, related tests green, full suite on founder green per batch. Skip tests (prompt 3) and comments (already pruned). Target: 10% fewer non-test lines in app/ + service/, or prove the rest is needed.
+```
+
+### 23. Agent time-wasters (NAF)
+
+One pass over the history, three scoreboards. The logs can hold passwords and Neon sends what it reads to Google: to keep them local, let Claude do the reading step and hand Neon only the scoreboards.
+
+```text
+Read 30 days of agent history on this machine (Claude transcripts of all 3 accounts + T3 threads), read-only. Script first, no model on raw logs: per session pull every tool call with its duration, tool errors, hook denials, the same command retried, questions to the owner, and waits (test queue, load gate, founder unreachable, quota). Three scoreboards, each sorted by total minutes lost: (1) blocked or slowed for a silly reason, by cause; (2) waiting on compute, by cause, with how to use less and what extra compute would buy; (3) slow tool calls, by command: count x median and worst duration. Each row: 3 real examples, the rule/hook/skill/tool behind it, smallest fix. Never print secrets found in logs. Then fix: top 10 slow commands 10x faster or floor proven; top 15 silly blocks fixed or shown to be a wanted gate. Repo fixes = small PRs tagged "NAF" with before/after seconds. Fixes to global rules/hooks = a patch file for Claude to apply, never applied by you.
+```
+
+### 24. Failures → eval (NEV)
+
+Run after 23 (needs its list). Tests Neon medium, the model the automations run on.
+
+```text
+Take the top recurring agent failures from the NAF list. For each build a replay case: same repo commit, AGENTS.md/CLAUDE.md, skills, hooks and task prompt, in a throwaway worktree, with a pass/fail check a script can run. First confirm each case still fails the way it did for real (2 of 3 runs). Then change only rules, skills, hooks and tool docs to raise the pass rate; rerun the whole set after every change so one fix can't break another case. Run each case at medium and high thought level and report where medium is enough. Target: 10+ cases, pass rate from baseline to 90%+, none regressed. PRs tagged "NEV" with before/after pass counts.
+```
+
+### 25. Close what's dead (NCU)
+
+```text
+List everything open and stale: PRs, issues, remote and local branches, worktrees, scheduled tasks. First output, change nothing: a table per kind with count, age, and a verdict per item (merged / superseded / abandoned / still live) with the proof (merge commit, newer PR, last commit date). Stop there until the launching thread OKs the table. Then close only the proven-dead: branches whose commits are in main (squash merges matched by their PR), PRs superseded by a merged one (comment the link), worktrees via wt-safe-remove only (never force). Anything with unmerged work and no newer PR stays, listed for the owner. Target: 0 merged branches left, every open PR under 7 days old or listed with a reason.
 ```

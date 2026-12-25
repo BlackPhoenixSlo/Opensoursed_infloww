@@ -95,7 +95,7 @@ async def case_a_partial_refund_marker_lowers_30d_spend_only_on_fanvue():
     assert got == {FV: 600, OF: 1000, FANSLY: 1000}, got
 
 
-async def case_one_fan_id_on_fanvue_and_onlyfans_adjusts_only_the_fanvue_row_whichever_account_asks():
+async def case_one_fan_id_on_fanvue_and_onlyfans_counts_each_platform_alone():
     for aid in (FV, OF):
         await _seed(aid, {711: {}}, [])
         async with get_session() as s:
@@ -104,7 +104,7 @@ async def case_one_fan_id_on_fanvue_and_onlyfans_adjusts_only_the_fanvue_row_whi
                               provider_transaction_id=f"{aid}-711-shared", source="ledger",
                               raw_json='{"partialRefunds": [400]}'))
     got = {aid: (await fan_insights(aid, 711))["spending_power"]["spend_30d_cents"] for aid in (FV, OF)}
-    assert got == {FV: 1600, OF: 1600}, got
+    assert got == {FV: 600, OF: 1000}, got
 
 if __name__ == "__main__":
     _harness.run()

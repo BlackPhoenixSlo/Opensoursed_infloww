@@ -245,7 +245,8 @@ export function sendTransportOutcome(error: unknown): "updating" | "uncertain" |
       detail?.upstream_status === "proxy_unreachable" || detail?.upstream_status === "send_budget_spent" ||
       detail?.upstream_status === "signed_pool_busy" || detail?.upstream_status === "session_retired" ||
       detail?.upstream_status === "send_window_expired" || detail?.error === "writes_paused" ||
-      detail?.error === "claim_failed" || detail?.error === "capability") return null;
+      detail?.error === "claim_failed" || detail?.error === "capability" || detail?.error === "reauth_required" ||
+      detail?.error === "fanvue_app_not_configured") return null;
   return "uncertain";
 }
 

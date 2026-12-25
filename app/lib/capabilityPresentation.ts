@@ -11,7 +11,7 @@ export const CAP_MODE = {
   pin_message: "grey", restrict: "grey", block: "grey", chat_search: "grey", mass_message: "grey", scheduled_mass: "grey",
   discount: "grey", renewal_state: "grey",
   native_welcome: "grey", locked_text: "grey", tagged_users: "grey", like_message: "grey", delete_chat: "grey", gif_search: "grey",
-  follow: "grey", ready_made_mass: "grey", posts: "grey", stories: "grey",
+  follow: "grey", ready_made_mass: "grey", posts: "grey", stories: "grey", media_files: "grey",
   mark_unread: "hide", chat_media: "hide", vault_remove: "hide", mass_history: "hide", native_templates: "hide",
   filter_tips: "hide", filter_priority: "hide", filter_folders: "hide", rich_text: "hide", notifications_read: "hide",
   subscriber_chart: "hide", fan_activity: "hide", online_subscribers: "hide", notifications: "hide", mark_read: "hide",
@@ -30,7 +30,7 @@ export const CAP_NOUN = {
   follow: "follow", ready_made_mass: "ready-made masses", posts: "wall posts", stories: "stories",
   online_subscribers: "online subscriber count", notifications: "notifications", mark_read: "read marking",
   fan_profile: "fan profiles", send: "message sending", accept_consent: "consent prompts",
-  reply_to_message_id: "message replies",
+  reply_to_message_id: "message replies", media_files: "photo, video or PPV messages",
 } as const satisfies Readonly<Record<Exclude<Capability, "native_welcome">, string>>;
 
 const lacksReason = (label: string, cap: Capability) =>
@@ -129,6 +129,7 @@ export const CAP_RELAY_METHODS = {
   fan_profile: ["get_user"],
   send: ["send_message"],
   accept_consent: ["accept_consent"],
+  media_files: ["media_files"],
 } as const satisfies Partial<Readonly<Record<Capability, readonly string[]>>>;
 
 const CAP_REQUIRED_METHODS: Partial<Readonly<Record<Capability, readonly string[]>>> = { mass_message: ["send_mass_message"] };

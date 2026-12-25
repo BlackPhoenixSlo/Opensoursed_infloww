@@ -344,8 +344,8 @@ async function fanInsightsRound<T>(path: string): Promise<{ values: T[]; failedC
   return failedCells.length ? { values: [], failedCells } : { values: parts.flatMap((p) => (p.ok ? [p.value] : [])) };
 }
 
-export async function readFanInsightsCells(fanId: FanId, currency: string): Promise<FanInsightsCells> {
-  const path = `/admin/fan-insights/${fanId}?currency=${encodeURIComponent(currency)}`;
+export async function readFanInsightsCells(fanId: FanId, currency: string, platform?: string): Promise<FanInsightsCells> {
+  const path = `/admin/fan-insights/${fanId}?currency=${encodeURIComponent(currency)}${platform ? `&platform=${encodeURIComponent(platform)}` : ""}`;
   const first = await fanInsightsRound<FanInsightsPart>(path);
   if (first.failedCells) return { failedCells: first.failedCells };
   const sum = sumFanInsightParts(first.values);

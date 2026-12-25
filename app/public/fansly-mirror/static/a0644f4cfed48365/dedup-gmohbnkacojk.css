@@ -1,0 +1,637 @@
+[_nghost-ng-c1462013555] {
+  flex: 0 0 auto;
+  display: flex;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background-color: transparent;
+  padding: 0.5em 0.25em;
+  border-top: 1px solid var(--border-color);
+}
+
+.reply-to[_ngcontent-ng-c1462013555] {
+  border-radius: 0.5em;
+  background-color: var(--blue-1-alpha-2);
+  padding: 0.5em;
+  padding-bottom: 0.25em;
+}
+
+.messaging-alert-container[_ngcontent-ng-c1462013555] {
+  border-radius: 0.5em;
+  padding: 0.4em;
+}
+
+.flex-inline[_ngcontent-ng-c1462013555] {
+  display: inline-flex;
+  vertical-align: bottom;
+}
+
+app-button-new[_ngcontent-ng-c1462013555] {
+  display: inline-flex;
+  vertical-align: bottom;
+}
+
+.balance-component[_ngcontent-ng-c1462013555] {
+  display: none;
+}
+
+.no-dm-allowed[_ngcontent-ng-c1462013555] {
+  padding: 0.5em 0.5em;
+}
+
+.insufficient-balance[_ngcontent-ng-c1462013555] {
+  padding: 0.5em 0.5em;
+}
+
+.permission-flag[_ngcontent-ng-c1462013555] {
+  margin: 0.1em 0.35em;
+  padding: 0.7em 0.55em;
+  border-radius: 0.5em;
+  color: var(--pure-inversed);
+  font-size: 0.875em;
+  background-color: var(--dark-3) !important;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+textarea[_ngcontent-ng-c1462013555] {
+  flex: 1;
+  background-color: transparent;
+  border: none;
+  outline: none;
+  line-height: 1.1em;
+  font-size: 1em;
+  resize: none;
+  border: none;
+  outline: 0;
+  font-family: var(--v2-font-family-ui);
+  border-radius: 0 !important;
+}
+
+.input-footer[_ngcontent-ng-c1462013555] {
+  padding-left: 0.5em;
+  background-color: transparent;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  font-size: 1.125em;
+}
+
+.input-footer[_ngcontent-ng-c1462013555]   .btn.send-dm[_ngcontent-ng-c1462013555] {
+  margin: 0;
+  justify-self: flex-end;
+}
+
+.input-addon[_ngcontent-ng-c1462013555] {
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background-color: var(--dark-3);
+  transition: background-color 150ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .input-addon[_ngcontent-ng-c1462013555]:hover {
+    background-color: var(--dark-5);
+  }
+}
+
+.input-addon.transparent-dropdown[_ngcontent-ng-c1462013555] {
+  padding: 0;
+}
+
+.input-addon[_ngcontent-ng-c1462013555]   .dropdown-title[_ngcontent-ng-c1462013555] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.input-addon[_ngcontent-ng-c1462013555]    > i[_ngcontent-ng-c1462013555], 
+.input-addon[_ngcontent-ng-c1462013555]    > .dropdown-title[_ngcontent-ng-c1462013555]   i[_ngcontent-ng-c1462013555] {
+  font-size: 1.25em;
+  width: 1.25em !important;
+  text-align: center;
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+.message-attachments[_ngcontent-ng-c1462013555] {
+  background-color: transparent;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  max-height: 18em;
+  overflow-y: auto;
+}
+
+.message-attachments[_ngcontent-ng-c1462013555]   .attachment[_ngcontent-ng-c1462013555] {
+  width: 8em;
+  height: 8em;
+  margin: 0.2em;
+  box-shadow: var(--box-shadow-3);
+}
+
+.message-attachments[_ngcontent-ng-c1462013555]   .attachment[_ngcontent-ng-c1462013555]:empty {
+  width: 8em;
+  height: 0em;
+  margin: 0 0.3em;
+  box-shadow: none;
+}
+
+.emojis[_ngcontent-ng-c1462013555]   i[_ngcontent-ng-c1462013555] {
+  cursor: pointer;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555] {
+  position: relative;
+  align-self: flex-start;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555]   .overlay[_ngcontent-ng-c1462013555] {
+  position: absolute;
+  font-size: 0.6em;
+  background-color: var(--dark-1);
+  padding: 0.1em;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555]   .overlay.bottom[_ngcontent-ng-c1462013555] {
+  bottom: 0em;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555]   .overlay.left[_ngcontent-ng-c1462013555] {
+  left: -0.2em;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555]   .overlay.top[_ngcontent-ng-c1462013555] {
+  top: 0em;
+}
+
+.icon-stack[_ngcontent-ng-c1462013555]   .overlay.right[_ngcontent-ng-c1462013555] {
+  right: -0.2em;
+}
+
+.icon-stack.flex-align-self-center[_ngcontent-ng-c1462013555] {
+  align-self: center;
+}
+
+.dropdown-list[_ngcontent-ng-c1462013555] {
+  overflow-y: auto;
+  max-height: 14em;
+  bottom: calc(100% + 0.75rem);
+}
+
+.emojis[_ngcontent-ng-c1462013555]:hover   i[_ngcontent-ng-c1462013555] {
+  color: var(--blue-1);
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555] {
+  flex: 0;
+}
+
+.message-input-container[_ngcontent-ng-c1462013555] {
+  background-color: var(--dark-3);
+  flex: 1;
+  height: auto;
+  border-radius: 1.25em;
+  padding: 0.6em 0.9em;
+  box-sizing: border-box;
+  margin: 0 0.35rem;
+  line-height: 1;
+  position: relative;
+}
+
+.message-input-container[_ngcontent-ng-c1462013555]   .label[_ngcontent-ng-c1462013555] {
+  position: absolute;
+  top: 0.72em;
+  left: 0.9em;
+  right: 0.9em;
+  color: var(--dark-blue-1);
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.message-input[_ngcontent-ng-c1462013555] {
+  padding: 0;
+  margin: 0;
+  line-height: 1.1;
+  max-height: 100px;
+  min-height: 19px;
+  height: 19px;
+  width: 100%;
+  flex: 0 0 auto;
+}
+
+.send-button[_ngcontent-ng-c1462013555] {
+  border-radius: 100%;
+  background-color: var(--blue-1);
+  width: calc(1.4em + 19px);
+  height: calc(1.4em + 19px);
+  color: var(--pure-white);
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  opacity: 0;
+  width: 0;
+  margin: 0;
+  cursor: pointer;
+  transition: width 100ms ease-out, opacity 100ms ease-out;
+  flex-shrink: 0;
+}
+
+.send-button.can-send[_ngcontent-ng-c1462013555] {
+  margin: 0 0.125em 0 0.25em;
+  width: calc(1.4em + 19px);
+  opacity: 1;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  margin: 0;
+  align-items: center;
+  animation: fadeIn;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  transition: width 100ms ease-in;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555]    > *[_ngcontent-ng-c1462013555] {
+  margin: 0 !important;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555]   .actions.actions-collapsed[_ngcontent-ng-c1462013555] {
+  display: none;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555]   .show-actions[hidden][_ngcontent-ng-c1462013555] {
+  display: none;
+}
+
+.collapsable-actions[_ngcontent-ng-c1462013555]   .show-actions[_ngcontent-ng-c1462013555] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background-color: var(--dark-3);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+@media (hover: hover) {
+  .collapsable-actions[_ngcontent-ng-c1462013555]   .show-actions[_ngcontent-ng-c1462013555]:hover {
+    background-color: var(--dark-5);
+  }
+}
+
+app-tip-attachment-preview[_ngcontent-ng-c1462013555] {
+  margin-top: 0 !important;
+}
+
+.gif-provider-browser[_ngcontent-ng-c1462013555] {
+  max-height: calc(100 * var(--vh) - 14em);
+  border: 1px solid var(--border-color);
+}
+
+app-gif-provider-browser[_ngcontent-ng-c1462013555] {
+  max-height: calc(100 * var(--vh) - 14em) !important;
+  max-width: calc(100vw - 4em) !important;
+}
+
+.message-composer[_ngcontent-ng-c1462013555] {
+  position: relative;
+  min-width: 0;
+  flex-wrap: wrap-reverse;
+  gap: 0.375rem;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .message-entry[_ngcontent-ng-c1462013555] {
+  display: flex;
+  flex: 1 1 14rem;
+  min-width: 0;
+  align-items: flex-end;
+  gap: 0.375rem;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .collapsable-actions[_ngcontent-ng-c1462013555] {
+  max-width: 100%;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555] {
+  flex-wrap: wrap;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   button[_ngcontent-ng-c1462013555] {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  touch-action: manipulation;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   button[_ngcontent-ng-c1462013555]:focus-visible {
+  outline: 2px solid var(--v2-blue-1);
+  outline-offset: 2px;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .input-addon[_ngcontent-ng-c1462013555], 
+.message-composer[_ngcontent-ng-c1462013555]   .show-actions[_ngcontent-ng-c1462013555] {
+  width: 2.75rem;
+  height: 2.75rem;
+  background: var(--v2-dark-3);
+  color: var(--v2-dark-blue-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .dropdown-title[_ngcontent-ng-c1462013555] {
+  color: inherit;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .dropdown-list.top[_ngcontent-ng-c1462013555] {
+  bottom: calc(100% + 0.5rem);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .gif-provider-browser[_ngcontent-ng-c1462013555] {
+  width: 30em !important;
+  height: 30em;
+  box-sizing: border-box;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   app-gif-provider-browser[_ngcontent-ng-c1462013555] {
+  max-width: 100% !important;
+  max-height: 100% !important;
+  width: 100%;
+  height: 100%;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]     .gif-provider-browser input {
+  font-size: 16px;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .input-addon.active[_ngcontent-ng-c1462013555] {
+  color: var(--v2-blue-1);
+  background: var(--v2-blue-1-alpha-2);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .input-addon[_ngcontent-ng-c1462013555]    > app-icon[_ngcontent-ng-c1462013555]:not(.overlay), 
+.message-composer[_ngcontent-ng-c1462013555]   .dropdown-title[_ngcontent-ng-c1462013555]    > app-icon[_ngcontent-ng-c1462013555] {
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]     .dropdown-title > app-icon > i {
+  margin: 0;
+  font-size: inherit;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .icon-stack[_ngcontent-ng-c1462013555]   .overlay[_ngcontent-ng-c1462013555] {
+  background: var(--v2-dark-3);
+  bottom: 0.5rem;
+  right: 0.5rem;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .recording-action[_ngcontent-ng-c1462013555] {
+  width: auto;
+  min-width: 2.75rem;
+  padding: 0 0.5rem;
+  gap: 0.25rem;
+  color: var(--v2-red-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555] {
+  min-width: 0;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--v2-border-color);
+  background: var(--v2-input-bg);
+  color: var(--v2-font-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555]:focus-within {
+  border-color: var(--v2-blue-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555]   .label[_ngcontent-ng-c1462013555] {
+  top: 0.625rem;
+  left: 0.875rem;
+  right: 0.875rem;
+  line-height: 1.4;
+  color: var(--v2-dark-blue-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .message-input[_ngcontent-ng-c1462013555] {
+  min-width: 0;
+  min-height: 1.4em;
+  line-height: 1.4;
+  color: inherit;
+  box-sizing: border-box;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .send-button[_ngcontent-ng-c1462013555] {
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+  opacity: 1;
+  color: var(--v2-pure-white);
+  background: var(--v2-blue-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .send-button[_ngcontent-ng-c1462013555]    > app-icon[_ngcontent-ng-c1462013555] {
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .send-button[_ngcontent-ng-c1462013555]:disabled {
+  background: var(--v2-blue-1-disabled);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .message-composer[_ngcontent-ng-c1462013555]   .input-addon[_ngcontent-ng-c1462013555]:hover, 
+   .message-composer[_ngcontent-ng-c1462013555]   .show-actions[_ngcontent-ng-c1462013555]:hover {
+    background: var(--v2-hover-alpha);
+    color: var(--v2-font-1);
+  }
+
+  .message-composer[_ngcontent-ng-c1462013555]   .send-button[_ngcontent-ng-c1462013555]:not(:disabled):hover {
+    background: var(--v2-blue-1-hover);
+  }
+}
+
+.compose-tip[_ngcontent-ng-c1462013555] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0 0 0.375rem 0;
+}
+
+.compose-tip-bar[_ngcontent-ng-c1462013555] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.35rem 0.35rem 0.5rem;
+  border: 1px solid var(--v2-border-color);
+  border-radius: 1rem;
+  background: var(--v2-dark-3);
+  color: var(--v2-font-1);
+}
+
+.compose-tip-bar[_ngcontent-ng-c1462013555]   button[_ngcontent-ng-c1462013555] {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.compose-tip-bar[_ngcontent-ng-c1462013555]   button[_ngcontent-ng-c1462013555]:focus-visible {
+  outline: 2px solid var(--v2-blue-1);
+  outline-offset: 2px;
+  border-radius: 0.75rem;
+}
+
+.compose-tip-bar-info[_ngcontent-ng-c1462013555] {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  text-align: left;
+  font-size: 0.875em;
+}
+
+.compose-tip-chip[_ngcontent-ng-c1462013555] {
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--v2-border-color);
+  background: var(--v2-hover-alpha);
+  color: var(--v2-dark-blue-1);
+  font-size: 0.8125rem;
+}
+
+.compose-tip-amount[_ngcontent-ng-c1462013555] {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.compose-tip-label[_ngcontent-ng-c1462013555], 
+.compose-tip-total[_ngcontent-ng-c1462013555] {
+  color: var(--v2-dark-blue-1);
+}
+
+.compose-tip-total[_ngcontent-ng-c1462013555] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+}
+
+.compose-tip-caret[_ngcontent-ng-c1462013555] {
+  margin-left: auto;
+  color: var(--v2-dark-blue-1);
+  font-size: 0.8125rem;
+}
+
+.compose-tip-bar-remove[_ngcontent-ng-c1462013555] {
+  flex: 0 0 auto;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--v2-dark-blue-1);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+@media (hover: hover) {
+  .compose-tip-bar-remove[_ngcontent-ng-c1462013555]:hover {
+    color: var(--v2-red-1);
+    background: var(--v2-hover-alpha);
+  }
+}
+
+.compose-tip-balance[_ngcontent-ng-c1462013555] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  padding: 0 0.5rem;
+  font-size: 0.8em;
+  line-height: 1.4;
+  color: var(--v2-red-1);
+}
+
+.compose-tip-topup[_ngcontent-ng-c1462013555] {
+  padding: 0.2em 0.6em;
+  font-size: 1em;
+  color: var(--v2-blue-1);
+}
+
+.message-composer[_ngcontent-ng-c1462013555]   .send-button.with-tip[_ngcontent-ng-c1462013555] {
+  width: auto;
+  padding: 0 1rem 0 0.875rem;
+  border-radius: 1.375rem;
+  gap: 0.4rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.send-button-label[_ngcontent-ng-c1462013555] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.9375em;
+}
+
+@media only screen and (max-width: 800px) {
+  .message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555] {
+    font-size: 16px;
+  }
+
+  .message-composer[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555] {
+    gap: 0.25rem;
+  }
+}
+
+app-messaging-overlay-group[_nghost-ng-c1462013555]   .message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555], app-messaging-overlay-group   [_nghost-ng-c1462013555]   .message-composer[_ngcontent-ng-c1462013555]   .message-input-container[_ngcontent-ng-c1462013555] {
+  font-size: 16px;
+}
+
+app-messaging-overlay-group[_nghost-ng-c1462013555]   .message-composer[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555], app-messaging-overlay-group   [_nghost-ng-c1462013555]   .message-composer[_ngcontent-ng-c1462013555]   .actions[_ngcontent-ng-c1462013555] {
+  gap: 0.25rem;
+}

@@ -14,10 +14,10 @@ Adding a Platform (a creator site like OnlyFans or Fansly, not a surface below):
     `tunnel` profile.
 - Both ports bind to localhost only. Expose the app (3001), not the relay, through
   a reverse proxy or the tunnel. The Next app proxies `/api/of/*`, `/admin/*`,
-  `/events`, `/ws/*`, `/img` and `/health` to the relay (`app/next.config.ts`).
+  `/auth/*`, `/chatter/*`, `/events`, `/push/*`, `/img` and the health routes (`/health`, `/livez`, `/readyz`) to the relay (full list: `rewrites()` in `app/next.config.ts`).
 - Without Docker, use `scripts/start.sh`: it starts uvicorn on 8787 and `next dev` on 3001.
-- Auth entry: `/login` (Sign in / Register). After login the app asks
-  "Who's chatting?" to pick an employee, then opens the shell. Routes are listed
+- Auth entry: `/login` (Sign in / Register). Employees sign in on the
+  Employee sign-in page (`app/components/auth/ChatterLogin.tsx`). Routes are listed
   in `docs/routes.md`.
 - The relay root `/` returns `{"service": "openinflowwww-relay", "ok": true}`.
   The old static mockup at `/infloww/` is gone; the app redirects `/infloww/*` to `/`.
@@ -27,10 +27,10 @@ Adding a Platform (a creator site like OnlyFans or Fansly, not a surface below):
 - Same Next app, same URL. The layout is responsive (`app/app/layout.tsx` sets a
   device-width viewport with `viewportFit: cover` and tracks the visual viewport
   for the chat composer).
-- No PWA manifest exists in `app/public` or `app/app`, so the app cannot be
-  installed to the home screen as an app. The only service worker is
-  `app/public/sw-images.js`, which caches images.
-- Native shell (`mobile/`, Capacitor): added after the note below (updated 2026-12-12; ADRs 0087, 0089, 0091). It remote-loads the hosted Next app by server URL, mirroring the Electron desktop shell. Android builds brand flavors via Gradle; iOS ships one app that selects its server URL at runtime in iOS Settings. (Previously: "There is no native app. This matches Infloww, which has none either (`docs/infloww-screens.md` §5: 'Infloww is currently unavailable for mobile devices').")
+- The app has a web manifest (`app/app/manifest.ts`, standalone), so it can be added
+  to the home screen. One service worker, `app/public/sw-images.js`, caches images
+  and imports `app/public/sw-push.js` for Web Push.
+- Native shell (`mobile/`, Capacitor; ADRs 0087, 0089, 0091): remote-loads the hosted Next app by server URL, like the Electron desktop shell. Android builds the brands as Gradle flavors; iOS is one app that picks its server URL at runtime in iOS Settings.
 
 ## Desktop
 
@@ -41,7 +41,7 @@ Adding a Platform (a creator site like OnlyFans or Fansly, not a surface below):
   1. env `OPENINFLOWW_URL` (used for that run only, never saved; an invalid URL
      is ignored with a warning; when it is set, first launch skips Settings)
   2. the URL saved in the Settings screen
-  3. `http://localhost:3001`
+  3. none: the Settings screen opens, pre-filled with the brand's URL
 - Run: `cd desktop && npm install && npm start` (`npm run dev` adds DevTools).
   Example: `OPENINFLOWW_URL=https://your-host.example.com npm start`.
 - Build: `npm run dist:mac` (arm64 + x64 `.dmg`), `npm run dist:win` (NSIS

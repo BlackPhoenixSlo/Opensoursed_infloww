@@ -243,7 +243,7 @@ def sweep_refusal(aid: str, kind: str) -> str | None:
     if reason := job_refusal(aid, kind):
         return reason
     lack = SWEEP_LACKS.get(canonical_kind(kind))
-    return lack_refusal(aid, lack) if lack is not None and for_account(aid).allowlists_kinds else None
+    return lack_refusal(aid, lack) if lack is not None else None
 
 
 def renewal_withheld(aid: str) -> bool:

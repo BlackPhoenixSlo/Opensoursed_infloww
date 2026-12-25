@@ -315,6 +315,25 @@ REAUTH_REQUIRED = {"error": "reauth_required", "message": "Reconnect Fanvue"}
 UNREACHABLE = {"error": "fanvue_unreachable", "message": "Can't reach Fanvue right now"}
 
 
+_BUSY_MEDIA = "Fanvue is still processing this media, try again in a minute"
+_MESSAGES = {
+    "rate_limited": "Fanvue is busy, try again in a minute",
+    "unavailable": "Fanvue is unavailable right now, try again soon",
+    "note_moving": "The fan's note keeps changing on Fanvue, try again",
+    "media_created": _BUSY_MEDIA,
+    "media_processing": _BUSY_MEDIA,
+    "media_error": "Fanvue couldn't process this media",
+    "unknown_alias": "Fan not found on Fanvue",
+    "not_found": "Not found on Fanvue",
+    "upstream_error": "Fanvue returned an error",
+}
+
+
+def _upstream(status: int | None, code: str | None, fallback: str) -> dict[str, Any]:
+    body = code or fallback
+    return {"upstream_status": status, "upstream_body": body, "message": _MESSAGES.get(body, _MESSAGES[fallback])}
+
+
 def retry_after_s(raw: object) -> int:
     return max(1, min(_RETRY_AFTER_MAX_S, int(retry_after(raw))))
 
@@ -325,7 +344,7 @@ def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
     if isinstance(exc, FanvueConflict):
         return exc.status_code, {"detail": {"error": exc.error, "message": exc.message}}, {}
     if isinstance(exc, UnknownAlias):
-        return 404, {"detail": {"upstream_status": 404, "upstream_body": "unknown_alias"}}, {}
+        return 404, {"detail": _upstream(404, None, "unknown_alias")}, {}
     if isinstance(exc, FanvueAuthDead):
         return 502, {"detail": REAUTH_REQUIRED}, {}
     if isinstance(exc, FanvueAppConfigError):
@@ -336,13 +355,12 @@ def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
     code = safe_code(getattr(exc, "code", None))
     if isinstance(exc, (FanvueRateLimited, FanvueUnavailable)):
         fallback = "rate_limited" if isinstance(exc, FanvueRateLimited) else "unavailable"
-        return 503, {"detail": {"upstream_status": exc.status, "upstream_body": code or fallback}}, \
+        return 503, {"detail": _upstream(exc.status, code, fallback)}, \
             {"Retry-After": str(retry_after_s(exc.retry_after))}
     if isinstance(exc, FanvueNotFound):
-        return 404, {"detail": {"upstream_status": 404, "upstream_body": code or "not_found"}}, {}
+        return 404, {"detail": _upstream(404, code, "not_found")}, {}
     status = getattr(exc, "status", None)
-    return 502, {"detail": {"upstream_status": status if isinstance(status, int) else None,
-                            "upstream_body": code or "upstream_error"}}, {}
+    return 502, {"detail": _upstream(status if isinstance(status, int) else None, code, "upstream_error")}, {}
 
 
 def promo_terms_refusal(terms: Mapping[str, Any]) -> str | None:

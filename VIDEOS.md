@@ -4,6 +4,8 @@ All videos are recorded on the live demo: **https://demo.inflowwww.com**, login 
 The demo has 20 creators, about $400k over 30 days, a sale about every minute, fans writing in, and the AI chatter and automations running.
 Seed facts: `docs/spec/demo-stack.md`, `demo/README.md`.
 
+Two kinds of video: the **series** (§2–3, long walk-throughs) and the **how-tos** (§6, 30–90 s, one task each, separate from the series).
+
 Each card below says which screen to start on, what has to be on screen, and what to say. Exact clicks are left as *fill in at freeze*, because the UI is still changing and click paths would go stale.
 
 ---
@@ -109,7 +111,7 @@ Every card uses the same fields:
 ### 5 · Scripts, tracking links, auto-follow (3 min)
 - **Start:** `/growth/scripts`, then `/growth/tracking-links`, then `/growth/auto-follow`.
 - **Show:** the script library with prices; tracking links with their numbers; auto-follow switched on.
-- **Don't show:** Profile promotion, Free trial links, Share for Share. They're unverified or not wired.
+- **Don't show:** Profile promotion, Free trial links, Share for Share in this card. They are wired (pages + relay routes; how-tos H22, H26, H66, H68) but need a live check on the demo before they go in a series video.
 
 ### 6 · Analytics (4 min)
 - **Start:** `/analytics/creator-reports`.
@@ -164,10 +166,10 @@ Every card uses the same fields:
 **Never claim:**
 - Faster than Infloww, or any percent speed-up, without a side-by-side recording.
 - Uptime, support or security. The comparison page says we lose on uptime and support.
-- Fansly or other platforms. Fansly is 4 of 16 pages.
+- Full Fansly, Fanvue or Privacy support. All three are admitted platforms with a manager page (`service/platform_metadata.py`; H34, H35, H72 show their connect forms), but how much of each works needs a live check.
 - A native phone app.
 - A full OF Manager.
-- Auto-renew campaigns.
+- Auto-renew campaigns as proven. Profile promotion's *Keep running* is wired (H68) but needs a live check.
 - Big-vault speed. The `/duplicates` read is known slow.
 - A hover-preview on/off setting. None exists yet; see §5, item 3.
 
@@ -178,3 +180,131 @@ Every card uses the same fields:
 3. **Owner question: a hover-preview setting?** "Option on video hover to show" was read as *show the hover preview in the videos*. No setting exists, and the timings are fixed in `app/hooks/useHoverPreview.ts`. Fable advised not to build one unless you want it (yes/no).
 
 Answer: *(owner fills in)*
+
+---
+
+## 6. How-to videos (short, one task each)
+
+Separate from the series above. One task per video, 60–90 s, start screen → real result, no story.
+Record them with the `scripts/feature-videos/` pipeline (same voice and music; add each one to `VIDEOS` in its `howto_<group>.py`; `howto.py` records them), on the demo or the local demo stack.
+AI and automation how-tos live in `VIDEOS-AI.md`; don't repeat them here.
+
+**Recorded earlier** (`videos.py`): 01 Owe reply · 02 Send in 15 min · 03 Hover preview · 04 Double-click to attach · 05 Instant vault · 06 How notifications work · 07 Set up notifications · 08 Scripts in chat · 13 AI Copilot · 14 Group chat · 15 SFW blur · 16 Resend unsold PPVs · 17 Auto Story · 18 Auto Story with AI.
+
+**Remade 2026-12-25** (`howto.py`, public build only, no AE features): 62 of the 73 below, 73 min in total, 55–91 s each (first cut 2026-12-24: 23–50 s, judged too short and not taught). On the local demo stack (Mac), fresh seed, `DEMO_TRAFFIC=0`. Run: `FV_PREP='{}' nice -n 10 venv/bin/python scripts/feature-videos/howto.py --out <dir> [h01 …]`. Each video lives in `howto_<group>.py`; rules and the take gate are in `scripts/feature-videos/README.md`.
+What the remake holds every video to: a spoken script that teaches (what to click, why, a common mistake, how to check), separate from the 2–6 word caption; zoom on the control in use; no silence over 3.5 s; an ending on the saved result. Two outside reviews (Astra, Neon) and a frame-by-frame check of every take drove it.
+The demo now keeps what a video creates (OF tracking links, trial links, promotions, sent masses) and can unsend, so those end on the new row. Still refused by the demo, so these end on the highlighted button and "on your own account": creator logins and proxies (H1, H2, H38, H39), removing staff (H37), org 2FA (H41), script import (H62), vault upload (H64), redirect links (H23), bio pages (H24), share-for-share request (H26), Fansly / Fanvue / Privacy connect (H34, H35, H72).
+Seed figures change on every fresh seed: spoken lines never state a seeded number (captions read it from the page).
+**Skipped (the demo can't show them):** H27 leak check (needs an outside key) · H36 help center (live answers off) · H45 sales backup (AE-only tab) · H46 translate (translate service blocked) · H50 voice message (none in the composer) · H51 GIF (no GIFs) · H52 tag a creator (none taggable) · H53 find a message (no message search) · H56 cancel a scheduled mass (the demo queues none) and H57 mass earnings (history now exists, earnings stay $0) · H67 end a promotion (none listed) · H69 bundle (every length taken).
+**Renamed:** H54 → "Open a chat in a new tab" (no pin exists) · H60 → "Use a ready-made message" · H70 → creator notes in a chat (`/growth/gen-info` profiles fans).
+
+### Getting started (owner, day one)
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H1 | Add your first creator | `/creators` | login form filled, Start browser login pointed out |
+| H2 | Give a creator a proxy | `/creators/proxy` | proxy bound, green check |
+| H3 | Invite a chatter and pick their role | `/employees` | invite sent, role set |
+| H4 | Chatter: log in on your phone | `/chatter-login` (390×844) | login filled, Sign in pointed out |
+| H5 | Plan shifts for the week | `/employees/shifts` | a week of shifts on the grid |
+| H6 | Clock in and out | top bar clock | hours show in the employee report |
+| H7 | Pick which creators a chatter can see | `/employees` › access | chatter sees only those creators |
+| H8 | Change settings you'll want on day one | `/settings` | saved, toast shown |
+
+### Chatting (chatters)
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H9 | Send a paid message (PPV) with a price | Messages Pro composer | PPV bubble with price |
+| H10 | See what a fan has spent before you reply | Messages Pro › fan insights | total + last buy on screen |
+| H11 | Find any fan by username | Messages Pro search / `/messages-pro/<creator>/u/<name>` | thread open |
+| H12 | Switch creators without losing your place | Messages Pro creator list | other creator's chats, draft kept |
+| H13 | Label a fan and filter by it | fan insights › labels | list filtered to the label |
+| H14 | Write a note other chatters will see | fan insights › notes | note saved, seen from second login |
+| H15 | Reply from your phone | Messages Pro at 390×844 | message sent on phone |
+| H16 | Use quick reply from a notification | a toast | reply sent without opening the chat |
+
+### Mass messages and lists (managers)
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H17 | Build a smart list (e.g. spent over $100) | `/growth/smart-lists` | list with live count |
+| H18 | Send a mass to one list | mass composer | mass queued to that list |
+| H19 | Leave buyers out of a mass | mass composer › exclude | count drops by the buyers |
+| H20 | Schedule a post | `/growth/auto-post` | post on the calendar |
+
+### Links and growth (managers)
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H21 | Make a tracking link and see who came from it | `/growth/tracking-links` | link with clicks/subs |
+| H22 | Make a free trial link | `/growth/free-trial-links` | link copied |
+| H23 | Make a redirect link | `/growth/redirect-links` | link opens the creator page |
+| H24 | Build a bio page | `/growth/bio-pages` | page live, opened on phone |
+| H25 | Auto-follow back | `/growth/auto-follow` | switch on |
+| H26 | Swap shoutouts with another creator | `/share-for-share/discover-creators` | swap scheduled |
+| H27 | Check if a creator's content leaked | `/creators/leaks` | scan result list |
+
+### Numbers (owners)
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H28 | Find one sale and who made it | `/analytics/sales-records` | sale row with chatter |
+| H29 | See which chatter sold most this week | `/analytics/employee-reports` | ranked table |
+| H30 | See a creator's month at a glance | `/analytics/creator-reports` | chart for one creator |
+| H31 | Find your top spending fans | `/analytics/fan-reports` | top 10 fans |
+| H32 | Read how fast chatters reply | `/analytics/message-dashboard` | reply-time numbers |
+| H33 | Export chats or sales to CSV | `/analytics/sales-records` | sales CSV in your downloads |
+
+### Other platforms and help
+
+| # | How to… | Start | Done when |
+|---|---|---|---|
+| H34 | Connect a Fansly creator | `/fansly-manager` | login form filled, Start browser login pointed out |
+| H35 | Connect a Fanvue creator | `/fanvue-manager` | Connect with Fanvue pointed out |
+| H36 | Find an answer in the help center | `/help-center` | article open |
+
+
+### Extra ideas (from Fable, Neon and Astra; all in `howto.py`)
+
+| # | How to… | Group |
+|---|---|---|
+| H37 | Remove a chatter who left | start |
+| H38 | Reconnect a logged-out creator | start |
+| H39 | Connect many creators by pasting logins | start |
+| H40 | Make a custom role with page limits | settings |
+| H41 | Require 2FA for your team | settings |
+| H42 | Auto clock-out and shift reminders | settings |
+| H43 | See who changed a setting (audit log) | settings |
+| H44 | Choose how chatter sales are credited | settings |
+| H46 | Translate a fan's message and reply in their language | chat2 |
+| H47 | Unsend a message sent by mistake | chat2 |
+| H48 | See what a fan already got before sending a PPV | chat2 |
+| H49 | Mark a chat unread to come back later | chat2 |
+| H50 | Send a voice message | chat2 |
+| H51 | Send a GIF | chat2 |
+| H52 | Tag another creator in a message | chat2 |
+| H53 | Find an old message by keyword | chat |
+| H54 | Open a chat in a new tab | chat |
+| H55 | Turn on chat translation | settings |
+| H56 | Cancel a scheduled mass message | mass |
+| H57 | See how much a mass message earned | mass |
+| H58 | Pause an automatic mass | mass |
+| H59 | Send a mass automatically every day | mass |
+| H60 | Use a ready-made message | mass |
+| H61 | Write a team script and put it in a folder | content |
+| H62 | Import scripts from an Excel sheet | content |
+| H63 | Copy scripts to another creator | content |
+| H64 | Upload media and set prices in Vault Pro | content |
+| H65 | Sort vault media into folders | content |
+| H66 | Run a limited-time subscription discount | growth |
+| H67 | End a promotion early | growth |
+| H68 | Auto-renewing promo campaign | growth |
+| H69 | Add a multi-month bundle discount | growth |
+| H70 | Fill in creator facts so chatters answer in character | content |
+| H71 | Auto-tag a co-creator on mass media | content |
+| H72 | Connect a Privacy account | growth |
+| H73 | See a chatter's sales for one shift | numbers |
+| H74 | Export one fan's chat for a quality review | numbers |
+
+Rules: same as §1 and `VIDEOS-AI.md` §1. Demo creators only. No AE-only features at all. Never show the Full AI Chatter page or any real key, fan or handle. Check that each start route still exists at freeze. H34–H35 only if those managers work on the demo that day.

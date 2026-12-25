@@ -1,0 +1,94 @@
+{
+  "id": "settings--things-i-like-links",
+  "control": "Things I like links create / edit / delete",
+  "page": "settings/profile/things-i-like",
+  "tickets": [
+    70
+  ],
+  "ledger": [
+    "P3 settings"
+  ],
+  "mode": "js",
+  "requests": [
+    {
+      "role": "read",
+      "method": "GET",
+      "path": "/api2/v2/users/links",
+      "path_params": {},
+      "query": {},
+      "body": {},
+      "response_shape": "[{id, sort, url, title, description, image:{src,thumbs,width,height}}] (measured live 2026-11-21; no link key)",
+      "source": {
+        "file": "app.js",
+        "offset": 63475,
+        "symbol": "202600 De/Ve",
+        "evidence": "De=()=>r.Ay.get(`${r.XV}/users/links`).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "write",
+      "method": "PUT",
+      "path": "/api2/v2/users/links",
+      "path_params": {},
+      "query": {},
+      "body": {
+        "link": "string url (normalized; Amazon/Goodreads/IMDB/YouTube/OFTV only)"
+      },
+      "response_shape": "full list, items in the GET shape (inferred; status 200 measured live 2026-11-21)",
+      "source": {
+        "file": "29050.js",
+        "offset": 3810,
+        "symbol": "modal -> users/putLink",
+        "evidence": "r.dispatch(\"users/putLink\",t)"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "write",
+      "method": "POST",
+      "path": "/api2/v2/users/links",
+      "path_params": {},
+      "query": {},
+      "body": {
+        "links": "[string url] full list"
+      },
+      "response_shape": "[link]",
+      "source": {
+        "file": "app.js",
+        "offset": 63589,
+        "symbol": "202600 edit/reorder",
+        "evidence": "Ve=(e={})=>r.Ay.post(`${r.XV}/users/links`,e).then(e=>e.data),Ne=e=>r.Ay.put(`${r.XV}/users/links`,{link:e}).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js",
+      "note": "edit + reorder replace whole list"
+    },
+    {
+      "role": "undo",
+      "method": "DELETE",
+      "path": "/api2/v2/users/links/{id}",
+      "path_params": {
+        "id": "int"
+      },
+      "query": {},
+      "body": {},
+      "response_shape": "{success:boolean}",
+      "source": {
+        "file": "app.js",
+        "offset": 63714,
+        "symbol": "202600 delete",
+        "evidence": "$e=e=>r.Ay.delete(`${r.XV}/users/links/${e}`).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    }
+  ],
+  "undo": {
+    "method": "DELETE",
+    "path": "/api2/v2/users/links/{id}"
+  },
+  "client_side_only": false,
+  "verdict_for_ticket": "70: create = PUT /users/links {link}; delete = DELETE /users/links/{id}; edit = POST full list. Limit usersLinksMaxLimit; client whitelist of hosts. Not in repo. Narrowed.",
+  "live_capture": "2026-11-21 Proof Creator: GET item shape, PUT {link} 200, DELETE /users/links/{id} {success:true} measured",
+  "captured_at": "2026-11-20",
+  "bundle_build": "202611201129-df73dce944"
+}

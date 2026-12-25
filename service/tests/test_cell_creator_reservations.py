@@ -22,6 +22,7 @@ import urllib.request  # noqa: E402
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
 
+from cell_mode import NO_PROXY_MESSAGE  # noqa: E402
 from slop.lib.browserbase import paste_curl, signing  # noqa: E402
 from slop.lib.of_wire import FakeOF  # noqa: E402
 
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "service"
 LAUNCHER = ROOT / "scripts" / "demo-shots" / "relay_guarded.py"
 NEW, PEND, NOPROXY, HELD, TAKE, STRAY, FANSLY, DOWN = (str(900539700124344400 + i) for i in range(8))
+NO_PROXY = NO_PROXY_MESSAGE
 PEER = "900539700124344408"
 OWNED_S02 = (NEW, PEND, NOPROXY, HELD, TAKE, FANSLY, DOWN)
 KEYS = {"s02": "cell-s02-reservation-credential-0123456789", "s03": "cell-s03-reservation-credential-0123456789"}
@@ -363,14 +365,14 @@ def case_reservations_over_three_relays() -> None:
         assert _row(ctl, FANSLY) is None and not (s02.accounts / FANSLY).exists()
 
         st, raw = s02.bootstrap(NOPROXY)
-        assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NOPROXY}, (st, raw)
+        assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NOPROXY, "message": NO_PROXY}, (st, raw)
         assert _row(ctl, NOPROXY)[2] == "pending"
         assert not (s02.accounts / NOPROXY).exists()
 
         assert f"account={NEW} at=" not in s02.text()
         s02.proxies.write_text(json.dumps({"proxies": []}))
         st, raw = _ask(s02.port, "GET", "/api/of/v2/users/me", {"X-Account-Id": NEW})
-        assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NEW}, (st, raw)
+        assert st == 409 and _detail(raw) == {"error": "no_proxy_refused", "account_id": NEW, "message": NO_PROXY}, (st, raw)
         log = s02.text()
         assert f"no_proxy_refused account={NEW} at=call" in log, log[-2000:]
         assert f"no_proxy_refused account={NEW} at=client" not in log, "the cached client was rebuilt"

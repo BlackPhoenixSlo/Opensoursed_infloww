@@ -1,0 +1,149 @@
+[_nghost-ng-c2702004800] {
+  display: block;
+  min-width: 0;
+}
+
+.hours-caption[_ngcontent-ng-c2702004800] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25em 0.6em;
+  margin-bottom: 0.6em;
+  font-size: 0.8125em;
+  min-height: 1.4em;
+}
+
+.hours-caption-label[_ngcontent-ng-c2702004800] {
+  color: var(--v2-dark-blue-1);
+}
+
+.hours-caption-value[_ngcontent-ng-c2702004800] {
+  font-weight: 600;
+  color: var(--v2-font-1);
+}
+
+.hours-plot-row[_ngcontent-ng-c2702004800] {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0.5em;
+}
+
+.hours-y[_ngcontent-ng-c2702004800] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 2.6em;
+  font-size: 0.65em;
+  line-height: 1;
+  text-align: right;
+  color: var(--v2-dark-blue-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.hours-plot[_ngcontent-ng-c2702004800] {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 2px;
+  height: 6em;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--v2-border-color);
+}
+
+.hours-plot[_ngcontent-ng-c2702004800]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed var(--v2-border-color);
+  pointer-events: none;
+}
+
+.hour-bar[_ngcontent-ng-c2702004800] {
+  -webkit-appearance: none;
+          appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--v2-blue-1-alpha);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hour-bar.peak[_ngcontent-ng-c2702004800] {
+  background-color: var(--v2-blue-1);
+}
+
+.hour-bar.empty[_ngcontent-ng-c2702004800] {
+  background-color: var(--v2-dark-3);
+}
+
+.hour-bar.active[_ngcontent-ng-c2702004800] {
+  outline: 2px solid var(--v2-font-1);
+  outline-offset: -1px;
+}
+
+.hour-bar[_ngcontent-ng-c2702004800]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+}
+
+.hours-x-row[_ngcontent-ng-c2702004800] {
+  margin-top: 0.3em;
+}
+
+.hours-x-spacer[_ngcontent-ng-c2702004800] {
+  visibility: hidden;
+}
+
+.hours-x[_ngcontent-ng-c2702004800] {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.3em;
+  font-size: 0.7em;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+}
+
+.hours-x-mark[_ngcontent-ng-c2702004800] {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+
+.hours-x-mark.start[_ngcontent-ng-c2702004800] {
+  transform: none;
+}
+
+.hours-x-mark.end[_ngcontent-ng-c2702004800] {
+  transform: translateX(-100%);
+}
+
+.hours-empty[_ngcontent-ng-c2702004800] {
+  padding: 1.5em 0;
+  text-align: center;
+  font-size: 0.875em;
+  color: var(--v2-dark-blue-1);
+}
+
+@media only screen and (max-width: 800px) {
+  .hours-plot[_ngcontent-ng-c2702004800] {
+    gap: 1px;
+    height: 5em;
+  }
+
+  .hours-x[_ngcontent-ng-c2702004800]   span[_ngcontent-ng-c2702004800]:nth-child(2), 
+   .hours-x[_ngcontent-ng-c2702004800]   span[_ngcontent-ng-c2702004800]:nth-child(4) {
+    display: none;
+  }
+}

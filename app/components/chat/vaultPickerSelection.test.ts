@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import type { VaultMedia } from "@/lib/relay";
 
-import { gridColumnCount, moveIndex, PhotoHoverPanel, photoPreviewSrc, rangeBetween } from "./vaultPickerSelection";
+import { gridColumnCount, moveIndex, PhotoHoverPanel, photoPreviewSrc, rangeBetween, tileIndex } from "./vaultPickerSelection";
 
 const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
 const ids = (xs: Array<{ id: number }>) => xs.map((x) => x.id);
@@ -21,6 +21,15 @@ describe("rangeBetween", () => {
     expect(rangeBetween(items, null, 2)).toEqual([]);
     expect(rangeBetween(items, 99, 2)).toEqual([]);
     expect(rangeBetween(items, 2, 99)).toEqual([]);
+  });
+});
+
+describe("tileIndex", () => {
+  it("finds the focused tile by its data-tile-id for numeric and Fansly snowflake string ids", () => {
+    expect(tileIndex(items, "3")).toBe(2);
+    const fansly = [{ id: "900000000000000501" }, { id: "900000000000000502" }];
+    expect(tileIndex(fansly, "900000000000000502")).toBe(1);
+    expect(tileIndex(fansly, null)).toBe(-1);
   });
 });
 

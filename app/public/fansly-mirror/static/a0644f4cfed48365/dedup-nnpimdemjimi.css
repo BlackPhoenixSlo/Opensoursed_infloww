@@ -1,0 +1,116 @@
+[_nghost-ng-c228233397] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4em;
+}
+
+.segmented[_ngcontent-ng-c228233397] {
+  display: inline-flex;
+  padding: 0.2em;
+  border: 1px solid var(--v2-border-color);
+  border-radius: 999px;
+  background-color: var(--v2-dark-2);
+}
+
+.segment[_ngcontent-ng-c228233397] {
+  -webkit-appearance: none;
+          appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0.4em 0.95em;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125em;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--v2-dark-blue-1);
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.segment[_ngcontent-ng-c228233397]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+  outline-offset: 1px;
+}
+
+.segment.active[_ngcontent-ng-c228233397] {
+  background-color: var(--v2-blue-1);
+  color: var(--v2-pure-white);
+}
+
+@media (hover: hover) {
+  .segment[_ngcontent-ng-c228233397]:not(.active):hover {
+    background-color: var(--v2-hover-alpha);
+    color: var(--v2-font-1);
+  }
+}
+
+.period-caption[_ngcontent-ng-c228233397] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25em 0.5em;
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+}
+
+.period-range[_ngcontent-ng-c228233397] {
+  font-weight: 600;
+  color: var(--v2-font-1);
+}
+
+.period-range.editable[_ngcontent-ng-c228233397] {
+  -webkit-appearance: none;
+          appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  color: var(--v2-font-1);
+  cursor: pointer;
+  -webkit-text-decoration: underline dotted;
+          text-decoration: underline dotted;
+  text-underline-offset: 0.15em;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.period-range.editable[_ngcontent-ng-c228233397]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+@media (hover: hover) {
+  .period-range.editable[_ngcontent-ng-c228233397]:hover {
+    color: var(--v2-blue-1);
+  }
+}
+
+@media only screen and (max-width: 800px) {
+  [_nghost-ng-c228233397] {
+    align-items: stretch;
+  }
+
+  .segmented[_ngcontent-ng-c228233397] {
+    display: flex;
+  }
+
+  .segment[_ngcontent-ng-c228233397] {
+    flex: 1 1 0;
+    text-align: center;
+    padding: 0.7em 0.5em;
+  }
+
+  .period-caption[_ngcontent-ng-c228233397] {
+    justify-content: center;
+  }
+}

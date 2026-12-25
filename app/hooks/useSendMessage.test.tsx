@@ -56,6 +56,8 @@ it.each([
   ["upstream 429", 502, { detail: { upstream_status: 429 } }, null],
   ["HTTP 429", 429, "Too Many Requests", null],
   ["HTTP 403", 403, { detail: "Forbidden" }, null],
+  ["Fanvue grant expired", 502, { detail: { error: "reauth_required", message: "Reconnect Fanvue" } }, null],
+  ["Fanvue app not configured", 503, { detail: { error: "fanvue_app_not_configured", message: "x" } }, null],
 ])("classifies send transport for %s", (_label, status, body, want) => {
   expect(sendTransportOutcome(new RelayError(status, body))).toBe(want);
 });

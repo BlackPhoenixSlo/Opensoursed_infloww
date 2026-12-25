@@ -77,6 +77,14 @@ def _org_filter(account_ids: frozenset[str] | None):
     return () if account_ids is None else (Transaction.account_id.in_(account_ids),)
 
 
+def _sharing_fan_ids(actor: frozenset[str] | None, platform: str | None) -> frozenset[str] | None:
+    if platform is None:
+        return actor
+    ids = accounts.account_ids() if actor is None else actor
+    same = frozenset(a for a in ids if platforms.for_account(a).key == platform)
+    return actor if len(same) == len(ids) else same
+
+
 def spending_power_label(spend_cents: int, rank: int, population: int,
                          has_history: bool) -> str:
     if not has_history:
@@ -353,25 +361,27 @@ async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[
 @router.get("/admin/fans/{account_id}/{fan_id}/insights")
 async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
-    actor = cell_mode.read_scope(require_actor_account_ids())
+    platform = platforms.for_account(account_id)
+    actor = _sharing_fan_ids(cell_mode.read_scope(require_actor_account_ids()), platform.key)
     org = _org_filter(actor)
     emp = await automation_emp()
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
-        ledger = platforms.for_account(account_id).spend_from_ledger
         out: dict[str, Any] = {
+            "platform": platform.key,
             "spending_power": await _spending_power(s, fan_id, actor, currency),
             "chargeback_risk": await _chargeback_risk(s, fan_id, org, currency),
             "ppv_recent": {**await _ppv_recent(s, account_id, fan_id, emp), "currency": currency},
         }
-        if ledger:
+        if platform.spend_from_ledger:
             out["total_spend_cents"] = (await ledger_spend_cents(s, account_id, [fan_id], {}))[fan_id]
         return out
 
 
 @router.get("/admin/fan-insights/{fan_id}")
-async def fan_insights_part(fan_id: int, currency: str | None = None, total: int | None = None) -> dict[str, Any]:
-    actor = cell_mode.read_scope(require_actor_account_ids())
+async def fan_insights_part(fan_id: int, currency: str | None = None, total: int | None = None,
+                            platform: str | None = None) -> dict[str, Any]:
+    actor = _sharing_fan_ids(cell_mode.read_scope(require_actor_account_ids()), platform)
     async with get_session() as s:
         if total is not None:
             hist = (await _spend_hist(s, actor)).hist if currency == tx_rollup.USD else {}

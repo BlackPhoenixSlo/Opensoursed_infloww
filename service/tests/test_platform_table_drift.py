@@ -49,7 +49,8 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "send": ("send_message",),
 }
 KIND_METHODS: dict[str, tuple[str, ...]] = {"mass_message": ("send_mass_message",)}
-SEND_FIELDS = frozenset({"locked_text", "tagged_users", "accept_consent", "reply_to_message_id"})
+SEND_FIELDS = frozenset({"locked_text", "tagged_users", "accept_consent", "reply_to_message_id", "media_files"})
+SEND_PROBE = {"media_files": [1]}
 REGISTRY_CAPS = {"renewal_state": platforms.Lack.RENEWAL_STATE}
 APP_ONLY = frozenset({ "rich_text", "filter_tips", "filter_priority", "filter_folders", "online_subscribers"})
 KIND_CAPS: dict[str, tuple[str, ...]] = {
@@ -229,7 +230,7 @@ def failures(caps: list[str], rows: list[Row], registry, held: dict[str, dict[st
 
 def _send_code(shim, field: str) -> str | None:
     check = getattr(shim, "send_refusal", None)
-    return (check({"text": "hi", field: True}) or None) if check is not None else None
+    return (check({"text": "hi", field: SEND_PROBE.get(field, True)}) or None) if check is not None else None
 
 
 def _send_refused(shim, field: str) -> bool:

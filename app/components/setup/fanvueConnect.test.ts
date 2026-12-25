@@ -176,6 +176,8 @@ describe("errorText", () => {
     ["not_your_creator", "Only the agency that owns this creator can relink it."],
     ["creator_unowned", "This Fanvue creator's last link did not finish. An admin needs to relink it."],
     ["sign_in_required", "Your session expired during the Fanvue link. Sign in and try again."],
+    ["held_elsewhere", "This Creator is held by another agency."],
+    ["cell_held", "The server is updating. Try again in a minute."],
     ["consent:access_denied", "Fanvue consent was declined."],
     ["token_exchange:invalid_client", "Fanvue link failed (token_exchange:invalid_client)."],
   ])("%s", (reason, text) => {

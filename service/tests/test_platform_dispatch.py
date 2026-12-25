@@ -793,7 +793,9 @@ def case_privacy_api_errors_answer_502_or_the_upstream_status():
         with _privacy(), _patched(privacy_backend, get_client=lambda aid, _s=shim: _s):
             r = http.get("/api/of/v2/users/me", headers={"X-Account-Id": AID})
         assert r.status_code == status, (status, r.status_code, r.text)
-        assert r.json() == {"ok": False, "error": "privacy", "detail": str(exc)}, r.json()
+        want = ({"detail": {"error": "reauth_required", "message": "Reconnect privacy.com.br"}} if status == 401
+                else {"ok": False, "error": "privacy", "detail": str(exc)})
+        assert r.json() == want, r.json()
 
 
 def case_a_creator_holding_only_its_privacy_session_file_has_a_session():

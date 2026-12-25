@@ -1422,6 +1422,26 @@ def case_only_an_owner_can_switch_it_on_a_chatter_can_switch_it_off():
     _sandboxed(go)
 
 
+def case_a_platform_without_purchase_linkage_refuses_switching_it_on():
+    from unittest.mock import patch
+    import accounts
+
+    async def go():
+        for platform in ("fansly", "privacy"):
+            aid = f"pf_lacks_{platform}"
+            await _seed_account(aid)
+            with patch.object(accounts, "get_platform", lambda _aid, platform=platform: platform):
+                try:
+                    await _save(aid, {"enabled": True, "text": TEXT})
+                except HTTPException as e:
+                    assert (e.status_code, e.detail) == (501, "platform_lacks:purchase_linkage"), e
+                else:
+                    raise AssertionError(f"{platform} switched on")
+                assert await _rules(aid) == [], f"a refused {platform} save still wrote a rule"
+                assert (await _save(aid, {"text": "draft"}))["config"]["enabled"] is False
+    _sandboxed(go)
+
+
 def case_every_rule_of_the_kind_is_switched_and_written():
     async def go():
         aid = "pf_multi"
@@ -1495,6 +1515,7 @@ _harness.run(
     case_inside_a_rule_s_run_the_auto_unsend_job_carries_the_rule,
     case_the_effective_and_expiry_dates_bound_what_is_sent,
     case_only_an_owner_can_switch_it_on_a_chatter_can_switch_it_off,
+    case_a_platform_without_purchase_linkage_refuses_switching_it_on,
     case_every_rule_of_the_kind_is_switched_and_written,
     case_each_skipped_fan_logs_one_reason_line_once_and_a_dry_run_logs_none,
 )

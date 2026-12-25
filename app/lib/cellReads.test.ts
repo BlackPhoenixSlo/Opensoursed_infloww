@@ -825,6 +825,16 @@ describe("fan insights across Cells", () => {
     expect(out).toEqual({ sum: sumFanInsightParts(Object.values(cellParts)), above: 10 });
   });
 
+  it("Cell mode: both rounds ask for the fan's own platform", async () => {
+    cellsOn(true);
+    const get = vi.spyOn(relay, "get").mockImplementation(route());
+    await readFanInsightsCells(1001, "USD", "fansly");
+    expect(get.mock.calls.slice(1).map(([p]) => p)).toEqual([
+      ...Array(2).fill("/admin/fan-insights/1001?currency=USD&platform=fansly"),
+      ...Array(2).fill("/admin/fan-insights/1001?currency=USD&platform=fansly&total=14000"),
+    ]);
+  });
+
   it.each([
     ["round 1", (p: string) => !p.includes("total=")],
     ["round 2", (p: string) => p.includes("total=")],

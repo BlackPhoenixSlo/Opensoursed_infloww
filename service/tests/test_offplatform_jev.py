@@ -89,12 +89,12 @@ def case_bar_is_pinned_to_the_probe_report_and_the_rescore_decision():
     assert pin["model"] == _text_jev.MODEL and pin["questions"] == {qid: q} and pin["thresholds"] == bars
     assert pin["question_version"] == jev_core.pin(_text_jev.MODEL, qid, q, bars)
     assert q["kind"] == "noul" and set(q["criteria"]) == {"true", "false"}, q
-    line = (ROOT / ".scratch/regex-to-jev/probe/offplatform_draft-report.md").read_text().splitlines()[2]
+    line = (Path(__file__).resolve().parent / "fixtures/regex_to_jev/probe/offplatform_draft-report.md").read_text().splitlines()[2]
     assert line == pin["report"] == "VERDICT: no shape meets the bar on the tune split", line
     assert bar == float(pin["shipped_bar"].split()[0]) == 0.96, (bar, pin["shipped_bar"])
     decision = pin["shipped_bar"].split(" ", 1)[1]
     assert decision.startswith("ASSUMPTION (22 bar): ship `offplatform_meaning` in union at bar 0.96:"), decision
-    assert f"- {decision}" in (ROOT / ".scratch/regex-to-jev/map.md").read_text().splitlines()
+    assert f"- {decision}" in (Path(__file__).resolve().parent / "fixtures/regex_to_jev/map.md").read_text().splitlines()
 
 
 def case_jev_yes_blocks_a_regex_clean_draft():

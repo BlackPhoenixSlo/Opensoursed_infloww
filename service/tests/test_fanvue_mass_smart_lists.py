@@ -19,7 +19,7 @@ from fake_fanvue import _uuid  # noqa: E402
 _DYN = count(0x900)
 _NON_RENEWING = "/v1/chats/lists/smart/non_renewing"
 _NO_DYNAMIC = "platform_lacks:dynamic_lists"
-_BOOM = (502, {"upstream_status": 500, "upstream_body": "upstream_error"})
+_BOOM = (502, {"upstream_status": 500, "upstream_body": "upstream_error", "message": "Fanvue returned an error"})
 
 
 def _smart(slug: str, *members: str) -> str:
@@ -115,7 +115,8 @@ async def case_an_incomplete_failed_or_gone_smart_or_dynamic_exclude_refuses_bef
     dyn = _dynamic(FAN2)
     FAKE.creators[A].dynamic_lists[dyn]["unavailable"] = True
     got = _post(_route(key, excluded_user_lists=[_dyn_alias(dyn)]), env, "op-dyn-unavailable")
-    assert got == (503, {"upstream_status": 200, "upstream_body": "dynamic_list_unavailable"}), got
+    assert got == (503, {"upstream_status": 200, "upstream_body": "dynamic_list_unavailable",
+                         "message": "Fanvue is unavailable right now, try again soon"}), got
     gone = _dynamic(FAN2)
     alias = _dyn_alias(gone)
     assert _post(_route(key, text="warm", excluded_user_lists=[alias]), env, "op-dyn-warm")[0] == 200

@@ -6,6 +6,7 @@ import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import base64  # noqa: E402
 import json  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 import random  # noqa: E402
 import secrets  # noqa: E402
@@ -350,15 +351,30 @@ def test_claims_in_one_writer_batch_are_atomic():
     asyncio.run(go())
 
 
+@contextlib.contextmanager
+def _warnings(log):
+    got: list[logging.LogRecord] = []
+    h = logging.Handler(logging.WARNING)
+    h.emit = got.append
+    log.addHandler(h)
+    try:
+        yield got
+    finally:
+        log.removeHandler(h)
+
+
 def test_toast_claim_error_delivers_the_frame_whole():
     async def go():
         async with toast_run() as (b, fanout, svc):
             await handle(toasts(tip(9320)))
             assert await _rows(toast_rows(9320), 1)
             restart_memory()
-            with mock.patch("db.repo.claim_events", side_effect=RuntimeError("db down")):
+            with _warnings(events.log) as recs, \
+                    mock.patch("db.repo.claim_events", side_effect=RuntimeError("db down")):
                 await handle(toasts(tip(9320), tip(9321)))
             assert fanned(fanout) == [[9320], [9320, 9321]], "fail open: a claim error never drops a tip"
+            assert any("toast claim failed" in r.getMessage() and r.exc_info is not None for r in recs), [
+                (r.getMessage(), r.exc_info) for r in recs]
             assert len(await _rows(toast_rows(9321), 1)) == 1, "the delivered item's key is stored for the next replay"
     asyncio.run(go())
 
@@ -368,11 +384,15 @@ def test_slow_claim_delivers_within_the_bound():
         async with toast_run() as (b, fanout, svc):
             async def stuck(rows):
                 await asyncio.sleep(30)
-            with mock.patch("db.repo.claim_events", stuck), mock.patch.object(events, "CLAIM_TIMEOUT_S", 0.2):
+            with _warnings(events.log) as recs, mock.patch("db.repo.claim_events", stuck), \
+                    mock.patch.object(events, "CLAIM_TIMEOUT_S", 0.2):
                 t0 = time.monotonic()
                 await handle(toasts(tip(9370)))
                 took = time.monotonic() - t0
             assert took < 1.0 and fanned(fanout) == [[9370]], took
+            claim = [r for r in recs if "toast claim" in r.getMessage()]
+            assert claim and all("toast claim exceeded" in r.getMessage() and r.levelno == logging.WARNING
+                                 and r.exc_info is None for r in claim), [(r.getMessage(), r.exc_info) for r in claim]
             await _settle(lambda: len(b.got) == 1)
     asyncio.run(go())
 

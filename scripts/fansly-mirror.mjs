@@ -13,7 +13,7 @@ import { THEME_MARKER, OPENER_FORM, addChrome, addWires, chartPlaceholders, isBo
 import { menuWires, openDropdowns } from "./fansly-mirror/menus.mjs";
 import { dropNotCaptured } from "./fansly-mirror/not-captured.mjs";
 import { STATIC_URL, baseOf, needlesOf, pathOfUrl, peopleOf } from "./fansly-mirror/kinds.mjs";
-import { install, printSummary } from "./fansly-mirror/output.mjs";
+import { dedupeInlineStyles, install, printSummary } from "./fansly-mirror/output.mjs";
 import { MONEY, PROSE_ATTRS, clearFields, dropIds, esc, fakeMoney, hasCredential, scrubIdentity, fanslyPath, makeSwap, ruleOf, scrubText } from "./fansly-mirror/scrub.mjs";
 
 import { parse, withParsedCleanup } from "./fansly-mirror/dom.mjs";
@@ -548,6 +548,7 @@ function main(env = process.env) {
   }
   const marker = new RegExp(`\\.${esc(THEME_MARKER)}(?![\\w-])`);
   if (![...stats.css, ...inline].some((css) => marker.test(css))) fail(`no copied or inline stylesheet uses the theme marker .${THEME_MARKER}`);
+  dedupeInlineStyles(STAGE, build, STATIC_URL);
   fs.writeFileSync(path.join(STAGE, "NOTICE.md"), NOTICE);
 
   const list = tableText(pages);

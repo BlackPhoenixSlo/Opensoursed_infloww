@@ -1,0 +1,175 @@
+[_nghost-ng-c337870921] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.balance-menu-head[_ngcontent-ng-c337870921] {
+  padding: 1em 1.2em 0.85em;
+  border-bottom: 1px solid var(--v2-border-color);
+}
+
+.balance-menu-label[_ngcontent-ng-c337870921] {
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+}
+
+.balance-menu-value[_ngcontent-ng-c337870921] {
+  display: block;
+  margin-top: 0.15em;
+  font-size: 1.5em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--v2-font-1);
+}
+
+.balance-menu-split[_ngcontent-ng-c337870921] {
+  display: flex;
+  flex-direction: row;
+  gap: 1.5em;
+  margin-top: 0.6em;
+}
+
+.balance-menu-part[_ngcontent-ng-c337870921] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  min-width: 0;
+}
+
+.balance-menu-part-label[_ngcontent-ng-c337870921] {
+  font-size: 0.7em;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+}
+
+.balance-menu-part-value[_ngcontent-ng-c337870921] {
+  font-size: 0.875em;
+  font-weight: 500;
+  color: var(--v2-font-1);
+}
+
+.balance-menu-shop[_ngcontent-ng-c337870921]   app-wallet-balance-shop[_ngcontent-ng-c337870921] {
+  font-size: 1em;
+  line-height: 1.2;
+}
+
+.balance-menu-links[_ngcontent-ng-c337870921] {
+  padding: 0.5em 0;
+  border-top: 1px solid var(--v2-border-color);
+}
+
+.balance-menu-link[_ngcontent-ng-c337870921] {
+  padding: 0.55em 1.2em;
+  align-items: center;
+  gap: 0.75em;
+}
+
+.balance-menu-link[_ngcontent-ng-c337870921]    > i[_ngcontent-ng-c337870921]:first-child {
+  color: var(--v2-dark-blue-1);
+  font-size: 1.1em;
+}
+
+.balance-menu-link-text[_ngcontent-ng-c337870921] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  min-width: 0;
+}
+
+.balance-menu-link-title[_ngcontent-ng-c337870921] {
+  font-weight: 500;
+  color: var(--v2-font-1);
+}
+
+.balance-menu-link-desc[_ngcontent-ng-c337870921] {
+  font-size: 0.8em;
+  line-height: 1.3;
+  color: var(--v2-dark-blue-1);
+}
+
+.balance-menu-chevron[_ngcontent-ng-c337870921] {
+  margin-left: auto;
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+}
+
+@media only screen and (max-width: 600px) {
+  .page[_nghost-ng-c337870921]   .balance-menu-head[_ngcontent-ng-c337870921] {
+    padding: 1.5em 1.25em 1.25em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-value[_ngcontent-ng-c337870921] {
+    font-size: 2.25em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-split[_ngcontent-ng-c337870921] {
+    gap: 2em;
+    margin-top: 0.9em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-part-label[_ngcontent-ng-c337870921] {
+    font-size: 0.8em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-part-value[_ngcontent-ng-c337870921] {
+    font-size: 1em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-shop[_ngcontent-ng-c337870921]     app-wallet-balance-shop.v2 {
+    padding: 1.25em 1.25em 1.5em !important;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-shop[_ngcontent-ng-c337870921]     .shop-label {
+    font-size: 0.85em;
+    margin-bottom: 0.8em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-shop[_ngcontent-ng-c337870921]     .shop-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-shop[_ngcontent-ng-c337870921]     .shop-chip {
+    padding: 1.1em 0.5em;
+    font-size: 1.1em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-shop[_ngcontent-ng-c337870921]     .shop-chip:last-child:nth-child(odd) {
+    grid-column: 1/-1;
+  }
+
+  .page[_nghost-ng-c337870921] {
+    min-height: 100%;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-links[_ngcontent-ng-c337870921] {
+    margin-top: auto;
+    padding: 0.5em 0 calc(1em + env(safe-area-inset-bottom));
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-link[_ngcontent-ng-c337870921] {
+    padding: 1em 1.25em;
+    gap: 1em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-link[_ngcontent-ng-c337870921]    + .balance-menu-link[_ngcontent-ng-c337870921] {
+    border-top: 1px solid var(--v2-border-color);
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-link[_ngcontent-ng-c337870921]    > i[_ngcontent-ng-c337870921]:first-child {
+    font-size: 1.25em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-link-title[_ngcontent-ng-c337870921] {
+    font-size: 1em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-link-desc[_ngcontent-ng-c337870921] {
+    font-size: 0.85em;
+  }
+
+  .page[_nghost-ng-c337870921]   .balance-menu-chevron[_ngcontent-ng-c337870921] {
+    font-size: 0.9em;
+  }
+}

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { relay, type FanslySessionResponse, RelayError } from "@/lib/relay";
 import { Button, Card, Input, Textarea } from "@/components/ui/primitives";
 
+import { refusalOrRaw } from "@/components/setup/connectRefusal";
 import { FANSLY_T } from "@/components/setup/fanslyStrings";
 
 export { FANSLY_T };
@@ -113,12 +114,11 @@ export default function FanslyPasteSessionCard({ onLinked, initialNickname = "",
       if (data.account_id) onLinked?.(data.account_id);
     } catch (err) {
       const e = err as RelayError;
-      const detail = (e.body as { detail?: unknown } | null)?.detail;
       setResult({
         ok: false,
         text:
           `${e.status === 400 ? FANSLY_T.accountInfoError : FANSLY_T.loginFailed}\n\n${e.status} FAILED\n\n` +
-          (typeof e.body === "string" ? e.body : typeof detail === "string" ? detail : JSON.stringify(e.body, null, 2)),
+          refusalOrRaw(e.status, e.body),
       });
     } finally {
       onBusy?.(false);

@@ -22,7 +22,7 @@ def _fixture(name):
 
 
 def _capture(name):
-    with open(os.path.join(os.path.dirname(__file__), "..", "..", ".scratch", "ofm-not-yet", "captures", name)) as f:
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "ofm_captures", name)) as f:
         return json.load(f)
 
 

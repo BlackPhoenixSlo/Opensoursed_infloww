@@ -1,0 +1,280 @@
+[_nghost-ng-c4134507195] {
+  display: block;
+  min-width: 0;
+}
+
+.perm-rows[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+}
+
+.perm-rows-or[_ngcontent-ng-c4134507195] {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  font-size: 0.75em;
+}
+
+.perm-rows-or[_ngcontent-ng-c4134507195]   span[_ngcontent-ng-c4134507195] {
+  padding: 0.2em 0.8em;
+  border-radius: 999px;
+  background: var(--v2-blue-1-alpha-2);
+  color: var(--v2-blue-1);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.perm-rows-or[_ngcontent-ng-c4134507195]::before, 
+.perm-rows-or[_ngcontent-ng-c4134507195]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--v2-border-color);
+}
+
+.perm-row[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.85em 1em;
+  border: 1px solid var(--v2-border-color);
+  border-radius: var(--button-radius);
+  background: var(--v2-dark-2);
+}
+
+.perm-row-head[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.perm-row-title[_ngcontent-ng-c4134507195] {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8em;
+  font-weight: 600;
+  color: var(--v2-dark-blue-1);
+}
+
+.perm-row-remove[_ngcontent-ng-c4134507195] {
+  margin: -0.6em -0.6em -0.6em 0;
+}
+
+.perm-row-conditions[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.perm-row-and[_ngcontent-ng-c4134507195] {
+  font-size: 0.8em;
+  font-style: italic;
+  color: var(--v2-dark-blue-1);
+}
+
+.perm-cond[_ngcontent-ng-c4134507195] {
+  max-width: 100%;
+  white-space: normal;
+  gap: 0.4em;
+  padding-right: 0.4em;
+  background: var(--v2-dark-1);
+  cursor: default;
+}
+
+.perm-cond.editable[_ngcontent-ng-c4134507195] {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .perm-cond.editable[_ngcontent-ng-c4134507195]:hover {
+    border-color: var(--v2-blue-1);
+  }
+}
+
+.perm-cond.error[_ngcontent-ng-c4134507195] {
+  border-color: var(--v2-red-1);
+}
+
+.perm-cond-label[_ngcontent-ng-c4134507195] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3em;
+  min-width: 0;
+  color: var(--v2-font-1);
+}
+
+.perm-cond-value[_ngcontent-ng-c4134507195] {
+  font-weight: 600;
+}
+
+.perm-cond-value.muted[_ngcontent-ng-c4134507195] {
+  font-weight: normal;
+  color: var(--v2-dark-blue-1);
+}
+
+.perm-cond.editable[_ngcontent-ng-c4134507195]   .perm-cond-value[_ngcontent-ng-c4134507195], 
+.perm-cond.editable[_ngcontent-ng-c4134507195]   app-balance-display[_ngcontent-ng-c4134507195] {
+  font-weight: 600;
+  color: var(--v2-blue-1);
+}
+
+.perm-cond.editable[_ngcontent-ng-c4134507195]   .perm-cond-value.muted[_ngcontent-ng-c4134507195] {
+  font-weight: normal;
+  -webkit-text-decoration: underline dotted;
+          text-decoration: underline dotted;
+}
+
+.perm-cond-remove[_ngcontent-ng-c4134507195] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6em;
+  height: 1.6em;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--v2-dark-blue-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .perm-cond-remove[_ngcontent-ng-c4134507195]:hover {
+    background: var(--v2-hover-alpha);
+    color: var(--v2-font-1);
+  }
+}
+
+.perm-cond-add[_ngcontent-ng-c4134507195] {
+  border-style: dashed;
+  color: var(--v2-blue-1);
+}
+
+.perm-cond-add[_ngcontent-ng-c4134507195]   .dropdown-item[_ngcontent-ng-c4134507195] {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.perm-menu-check[_ngcontent-ng-c4134507195] {
+  margin-left: auto;
+  padding-left: 0.75em;
+  color: var(--v2-blue-1);
+}
+
+.perm-cond-add[_ngcontent-ng-c4134507195]   .dropdown-item.inert[_ngcontent-ng-c4134507195] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.perm-cond-history[_ngcontent-ng-c4134507195], 
+.perm-row-extra[_ngcontent-ng-c4134507195], 
+.perm-row-window[_ngcontent-ng-c4134507195], 
+.perm-row-foot[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em 0.75em;
+  font-size: 0.8em;
+  color: var(--v2-dark-blue-1);
+}
+
+.perm-cond-history[_ngcontent-ng-c4134507195] {
+  flex-basis: 100%;
+}
+
+.perm-cond-history[_ngcontent-ng-c4134507195]   span[_ngcontent-ng-c4134507195], 
+.perm-window-part[_ngcontent-ng-c4134507195] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3em;
+}
+
+.perm-row-window-dates[_ngcontent-ng-c4134507195] {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 1em;
+}
+
+.perm-row-window-clear[_ngcontent-ng-c4134507195] {
+  margin: -0.5em -0.6em -0.5em 0;
+}
+
+.perm-link[_ngcontent-ng-c4134507195] {
+  color: var(--v2-blue-1);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.perm-link.muted[_ngcontent-ng-c4134507195] {
+  font-weight: normal;
+  -webkit-text-decoration: underline dotted;
+          text-decoration: underline dotted;
+}
+
+@media (hover: hover) {
+  .perm-link[_ngcontent-ng-c4134507195]:hover {
+    text-decoration: underline;
+  }
+}
+
+.perm-row-error[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  font-size: 0.8em;
+  color: var(--v2-red-1);
+}
+
+.perm-row-error[_ngcontent-ng-c4134507195]   span[_ngcontent-ng-c4134507195] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+}
+
+.perm-rows-add[_ngcontent-ng-c4134507195] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6em 1em;
+  border: 1px dashed var(--v2-border-color);
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: var(--v2-blue-1);
+  font: inherit;
+  font-size: 0.875em;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+@media (hover: hover) {
+  .perm-rows-add[_ngcontent-ng-c4134507195]:hover {
+    border-color: var(--v2-blue-1);
+    background: var(--v2-hover-alpha);
+  }
+}
+
+.perm-rows-add[_ngcontent-ng-c4134507195]:focus-visible {
+  outline: 2px solid var(--v2-focus-ring);
+  outline-offset: 2px;
+}
+
+.perm-rows.readonly[_ngcontent-ng-c4134507195]   .perm-row[_ngcontent-ng-c4134507195] {
+  background: transparent;
+}

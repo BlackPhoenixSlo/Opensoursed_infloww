@@ -9,13 +9,17 @@ import { HOVER_DELAY_MS } from "@/hooks/useHoverPreview";
 
 export const KEYBOARD_HINT = "Shift-click for a range · arrows to move";
 
-type WithId = { id: number };
+type WithId = { id: number | string };
 
-export function rangeBetween<T extends WithId>(items: T[], anchorId: number | null, targetId: number): T[] {
+export function rangeBetween<T extends WithId>(items: T[], anchorId: number | string | null, targetId: number | string): T[] {
   const a = items.findIndex((m) => m.id === anchorId);
   const b = items.findIndex((m) => m.id === targetId);
   if (anchorId == null || a < 0 || b < 0) return [];
   return items.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
+export function tileIndex<T extends WithId>(items: T[], tileId: string | null | undefined): number {
+  return tileId == null ? -1 : items.findIndex((m) => String(m.id) === tileId);
 }
 
 export function moveIndex(idx: number | null, key: string, cols: number, len: number): number | null {
@@ -46,8 +50,8 @@ export function useGridSelection<T extends WithId>(opts: {
 }) {
   const { items, renderedCount = items.length, onEnsureIndex, toggle, addMany, attach } = opts;
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const [anchorId, setAnchorId] = useState<number | null>(null);
-  const pendingFocusIdRef = useRef<number | null>(null);
+  const [anchorId, setAnchorId] = useState<number | string | null>(null);
+  const pendingFocusIdRef = useRef<number | string | null>(null);
 
   const focusTile = (m: T, index: number) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-tile-id="${m.id}"]`);
@@ -82,7 +86,7 @@ export function useGridSelection<T extends WithId>(opts: {
 
   const onGridKeyDown = (e: KeyboardEvent) => {
     const tileId = (e.target as HTMLElement).closest("[data-tile-id]")?.getAttribute("data-tile-id");
-    const idx = tileId == null ? -1 : items.findIndex((m) => m.id === Number(tileId));
+    const idx = tileIndex(items, tileId);
     const focused = idx >= 0 ? items[idx] : undefined;
     const from = items.some((m) => m.id === anchorId) ? anchorId : focused?.id ?? null;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {

@@ -163,7 +163,19 @@ def write_refused(exc: BaseException) -> bool:
 PRE_SEND_REFUSALS = (PrivacySendRefused, PrivacyBlocked, PrivacyUnsupported)
 
 
+def session_dead(exc: BaseException) -> bool:
+    return isinstance(exc, PrivacyAPIError) and exc.status_code == 401
+
+
+def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
+    if session_dead(exc):
+        return 401, {"detail": {"error": "reauth_required", "message": "Reconnect privacy.com.br"}}, {}
+    return getattr(exc, "status_code", None) or 502, {"ok": False, "error": "privacy", "detail": str(exc)}, {}
+
+
 def ws(client: PrivacyShimClient) -> PrivacyWebSocket:
+    if client not in _loaded_at:
+        raise PrivacyAPIError("privacy.com.br client is not from the pool; no socket", status_code=503)
     sock = PrivacyWebSocket(client, is_current=lambda: _current(client))
     with _lock:
         _sockets[sock] = asyncio.get_running_loop()

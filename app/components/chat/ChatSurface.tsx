@@ -38,7 +38,7 @@ import {
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { relay, shownThreadError, type OFChatItem, type OFMessage } from "@/lib/relay";
-import { sameUserId, type FanId } from "@/lib/fanId";
+import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
@@ -438,9 +438,7 @@ export const ChatSurface = memo(function ChatSurface({
 
   const oldestVisibleId = useMemo(() => {
     const first = mergedMessages[0]?.id;
-    if (first == null) return null;
-    const n = typeof first === "number" ? first : Number(first);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return first == null ? null : fanIdFromParam(String(first));
   }, [mergedMessages]);
   const attributionQ = useChatAttribution(accountId, fanId, oldestVisibleId);
   const attributionMap = attributionQ.data?.by_msg_id ?? null;

@@ -321,6 +321,15 @@ describe("FanvueConnectCard", () => {
     expect(button()).toBeEnabled();
   });
 
+  it("a refused start reads a plain sentence, not the refusal's code", async () => {
+    relayPost.mockRejectedValue(new RelayError(409, { detail: { error: "not_owner" } }, '{"error":"not_owner"}'));
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    renderWithProviders(<FanvueConnectCard />);
+    fireEvent.click(button());
+    expect(await screen.findByText(/isn't yours to link here/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("not_owner");
+  });
+
   it("polls the link until linked and hands the account id up", () => withFakeTimers(async () => {
     relayPost.mockResolvedValue({ link_id: "L1", authorize_url: AUTH });
     relayGet.mockResolvedValueOnce({ state: "pending" }).mockResolvedValueOnce({ state: "linked", account_id: "acc-1" });

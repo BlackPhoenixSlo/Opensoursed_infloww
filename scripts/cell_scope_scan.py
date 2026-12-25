@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "service"
 TESTS = SERVICE / "tests"
 SCOPE = SERVICE / "cell_scope.json"
-PROBE = ROOT / ".scratch" / "agency-scale-out" / "probe" / "inventory.json"
+PROBE = TESTS / "fixtures" / "agency_write_probe" / "inventory.json"
 
 sys.path[:0] = [str(TESTS / "_cell_probe"), str(SERVICE)]
 import cell_probe  # noqa: E402

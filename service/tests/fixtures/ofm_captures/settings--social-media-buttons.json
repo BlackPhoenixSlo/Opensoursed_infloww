@@ -1,0 +1,118 @@
+{
+  "id": "settings--social-media-buttons",
+  "control": "Social media buttons add / edit / sort / remove",
+  "page": "settings/profile (social buttons)",
+  "tickets": [
+    69
+  ],
+  "ledger": [
+    "P3 settings"
+  ],
+  "mode": "js",
+  "requests": [
+    {
+      "role": "read",
+      "method": "GET",
+      "path": "/api2/v2/users/social/buttons",
+      "path_params": {},
+      "query": {},
+      "body": {},
+      "response_shape": "[{id, socialMedia, label, link, username, ...}]",
+      "source": {
+        "file": "app.js",
+        "offset": 33538,
+        "symbol": "964472 read",
+        "evidence": "n=e=>r.Ay.get(`${r.XV}/users/social/buttons`,{cancelToken:e}).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "write",
+      "method": "PUT",
+      "path": "/api2/v2/users/social/buttons",
+      "path_params": {},
+      "query": {},
+      "body": {
+        "socialMedia": "string, one of GET /init socialMediaProviders[].socialMedia",
+        "label": "string, required, max 255",
+        "link": "string url when the provider isLink, else \"\"",
+        "username": "string when the provider is not isLink (no leading @, not a URL), else \"\""
+      },
+      "response_shape": "[button] full list",
+      "source": {
+        "file": "67786.js",
+        "offset": 6409,
+        "symbol": "create z({...r,link:n,username:s}) -> socialButtonsCreate",
+        "evidence": "z({...r,link:n,username:s})"
+      },
+      "confidence": "measured-in-js",
+      "note": "Measured live 2026-11-21: GET /init socialMediaProviders = 22 {socialMedia, label, isLink, isShowAt} (isLink: amazon, etsy, bereal, vsco; isShowAt: youtube, tiktok, threads), socialButtonsMaxLimit 10; the host-inferred body {socialMedia: \"example\", ...} got 400 {\"error\":{\"code\":0,\"message\":\"SocialMedia contains invalid value\"},\"errors\":{\"socialMedia\":[\"SocialMedia contains invalid value\"],\"username\":[\"Username not allowed.\"]}}. In source.file: userSocialData O get/set writes the field to link (isLink) or username and empties the other; sanitizeUsername F strips a leading @; the field trims; H refuses a non-URL link (user_must_be_url) and a URL username (username_should_not_link) by its URL test bK; mount and onSocialChange put the provider's label in Label."
+    },
+    {
+      "role": "write",
+      "method": "PUT",
+      "path": "/api2/v2/users/social/buttons/{id}",
+      "path_params": {
+        "id": "int"
+      },
+      "query": {},
+      "body": {
+        "socialMedia": "string",
+        "label": "string"
+      },
+      "response_shape": "[button]",
+      "source": {
+        "file": "app.js",
+        "offset": 33844,
+        "symbol": "964472 update",
+        "evidence": "c=(e,t)=>r.Ay.put(`${r.XV}/users/social/buttons/${t}`,e).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "write",
+      "method": "POST",
+      "path": "/api2/v2/users/social/buttons",
+      "path_params": {},
+      "query": {},
+      "body": {
+        "buttonIds": "[int] new order"
+      },
+      "response_shape": "[button]",
+      "source": {
+        "file": "app.js",
+        "offset": 33703,
+        "symbol": "964472 sort",
+        "evidence": "i=e=>r.Ay.post(`${r.XV}/users/social/buttons`,{buttonIds:e}).then(e=>e.data),o=e=>r.Ay.put(`${r.XV}/users/social/buttons`,e).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    },
+    {
+      "role": "undo",
+      "method": "DELETE",
+      "path": "/api2/v2/users/social/buttons/{id}",
+      "path_params": {
+        "id": "int"
+      },
+      "query": {},
+      "body": {},
+      "response_shape": "{success:boolean}",
+      "source": {
+        "file": "app.js",
+        "offset": 33917,
+        "symbol": "964472 delete -> socialButtonsDelete",
+        "evidence": "d=e=>r.Ay.delete(`${r.XV}/users/social/buttons/${e}`).then(e=>e.data)"
+      },
+      "confidence": "measured-in-js"
+    }
+  ],
+  "undo": {
+    "method": "DELETE",
+    "path": "/api2/v2/users/social/buttons/{id}"
+  },
+  "client_side_only": false,
+  "verdict_for_ticket": "69: add = PUT /users/social/buttons {socialMedia,label,link,username}, socialMedia from init.socialMediaProviders, link or username by the provider's isLink (the other \"\"); remove = DELETE /users/social/buttons/{id}. Max = init.socialButtonsMaxLimit. Narrowed: real undo exists.",
+  "live_capture": "pending — {creator} session dead 2026-11-20 (Wrong user); needs owner re-login",
+  "captured_at": "2026-11-20",
+  "bundle_build": "202611201129-df73dce944"
+}

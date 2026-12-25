@@ -146,7 +146,6 @@ CONVO_RUN*.md
 # spec-auto design artefacts (specs, tickets) are not chat logs — re-include them
 !docs/spec/*.md
 !docs/spec/*/*.md
-!.scratch/*/issues/*.md
 # …and nested plan docs. One level of whitelist left plans/hook-upsell/
 # untracked while seven sibling plan dirs were tracked, so ten comments in
 # ai_chatter.py cited a path no checkout contained.
@@ -246,12 +245,8 @@ docs/proxy-health/*
 # Do-mode draft eval: per-run results, spend ledger, throwaway eval DB
 scripts/assistant_draft_eval/results/
 
-# UI exploration runs (scripts/ui-explore): traces, screenshots, stack logs
-.scratch/ui-explore/
-# scripts/verify-app/drive.py runs: evidence + logs, never commit
-.scratch/verify-app/
-# scripts/fansly-mirror-check runs: derived fixture, screenshots, request logs
-.scratch/fansly-mirror-check/
+# Scratch runs, proofs, traces, screenshots, logs — never commit (already tracked files unaffected until untracked).
+.scratch/
 .pytest_cache/
 .ruff_cache/
 service/relay-boot/

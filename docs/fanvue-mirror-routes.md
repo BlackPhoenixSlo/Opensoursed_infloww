@@ -1,6 +1,6 @@
 # Fanvue Mirror routes (logged out, 2026-11-30)
 
-Input for the Fanvue Manager Mirror (`/fanvue-manager/*`) capture sitting; plan: `fansly/capture/mirror_plan.fanvue.json`, rig site `CAPTURE_SITE=fanvue` (`fansly/capture/sites.py`).
+Input for a Fanvue Manager Mirror (`/fanvue-manager/*`) capture sitting, which has not run (no Fanvue entry in `fansly/capture/CAPTURE_LOG.md`); the Manager itself is built. Plan: `fansly/capture/mirror_plan.fanvue.json`, rig site `CAPTURE_SITE=fanvue` (`fansly/capture/sites.py`).
 
 Method: curl with a browser UA at nice 10, logged out, GETs of public static assets only (no login, form, captcha; no cookie/header values kept). `www.fanvue.com` is a Next.js pages-router app, so `/_next/static/<buildId>/_buildManifest.js` lists every page. Read: the manifest of build `WceSLmNV9AIZUZIA-THz7` (same 167 pages as triage build `VjBTNTgMS-ShYBAbllZ6V`), all 167 page chunks, the 178 shared chunks they load, and the `_app` chunk's route-constant table. Per-page states come from the i18n key families in each page's chunks (e.g. `chat-sort-dialog-title` → a sort dialog on `/messages`).
 

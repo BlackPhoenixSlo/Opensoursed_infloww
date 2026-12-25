@@ -1048,7 +1048,9 @@ def case_a_forbidden_dynamic_list_answers_501_platform_lacks_dynamic_lists():
     finally:
         FAKE.creators[A].dynamic_lists[dyn]["unavailable"] = False
     assert (r.status_code, r.json()) == (503, {"detail": {"upstream_status": 200,
-                                                          "upstream_body": "dynamic_list_unavailable"}}), r.text
+                                                          "upstream_body": "dynamic_list_unavailable",
+                                                          "message": "Fanvue is unavailable right now, "
+                                                                     "try again soon"}}), r.text
     assert r.headers["Retry-After"] == "1", r.headers
 
 

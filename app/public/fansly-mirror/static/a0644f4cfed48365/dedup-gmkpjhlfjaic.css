@@ -1,0 +1,189 @@
+[_nghost-ng-c3793938630] {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 0;
+}
+
+.stats-header[_ngcontent-ng-c3793938630] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1em 1.5em;
+  margin-bottom: 1em;
+}
+
+.stats-heading[_ngcontent-ng-c3793938630] {
+  flex: 1 1 18em;
+  min-width: 0;
+}
+
+.stats-title[_ngcontent-ng-c3793938630] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  font-size: 1.125em;
+  font-weight: 700;
+  color: var(--v2-font-1);
+}
+
+.stats-title[_ngcontent-ng-c3793938630]   .fansly-beta-tag[_ngcontent-ng-c3793938630] {
+  margin-left: 0;
+}
+
+.stats-notice[_ngcontent-ng-c3793938630] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.75em;
+  margin-bottom: 1em;
+  padding: 0.85em 1em;
+  box-sizing: border-box;
+  border: 1px solid var(--v2-border-color);
+  border-radius: var(--border-radius-2);
+  background-color: var(--v2-blue-1-alpha-2);
+}
+
+.stats-notice-icon[_ngcontent-ng-c3793938630] {
+  flex: 0 0 auto;
+  margin-top: 0.1em;
+  font-size: 1.1em;
+  color: var(--v2-blue-1);
+}
+
+.stats-notice-body[_ngcontent-ng-c3793938630] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stats-notice-title[_ngcontent-ng-c3793938630] {
+  font-size: 0.875em;
+  font-weight: 700;
+  color: var(--v2-font-1);
+}
+
+.stats-notice-text[_ngcontent-ng-c3793938630] {
+  margin-top: 0.2em;
+  font-size: 0.8125em;
+  line-height: 1.5;
+  color: var(--v2-dark-blue-1);
+}
+
+.stats-notice-link[_ngcontent-ng-c3793938630] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-top: 0.4em;
+  font-size: 0.8125em;
+  font-weight: 600;
+  color: var(--v2-blue-1);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+@media (hover: none) {
+  .stats-notice-link[_ngcontent-ng-c3793938630] {
+    position: relative;
+  }
+
+  .stats-notice-link[_ngcontent-ng-c3793938630]::before {
+    content: "";
+    position: absolute;
+    inset: -0.5em -0.25em;
+  }
+}
+
+@media (hover: hover) {
+  .stats-notice-link[_ngcontent-ng-c3793938630]:hover {
+    color: var(--v2-blue-1-hover);
+  }
+}
+
+.stats-desc[_ngcontent-ng-c3793938630] {
+  margin-top: 0.25em;
+  font-size: 0.875em;
+  line-height: 1.5;
+  color: var(--v2-dark-blue-1);
+}
+
+.stats-controls[_ngcontent-ng-c3793938630] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.stats-controls[_ngcontent-ng-c3793938630]   .stats-refresh[_ngcontent-ng-c3793938630] {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2em;
+  height: 2.2em;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--v2-border-color);
+  border-radius: 999px;
+  background-color: var(--v2-dark-2);
+  font-size: 1em;
+  line-height: 1;
+  color: var(--v2-dark-blue-1);
+}
+
+@media (hover: hover) {
+  .stats-controls[_ngcontent-ng-c3793938630]   .stats-refresh[_ngcontent-ng-c3793938630]:hover {
+    background-color: var(--v2-hover-alpha);
+    color: var(--v2-font-1);
+  }
+}
+
+.stats-tabs[_ngcontent-ng-c3793938630]   .tab-nav-items[_ngcontent-ng-c3793938630] {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.stats-tabs[_ngcontent-ng-c3793938630]   .tab-nav-items[_ngcontent-ng-c3793938630]::-webkit-scrollbar {
+  display: none;
+}
+
+.stats-tabs[_ngcontent-ng-c3793938630]   .tab-nav-item[_ngcontent-ng-c3793938630] {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.6em 1.1em;
+  font-size: 0.8125em;
+}
+
+@media only screen and (max-width: 800px) {
+  .stats-header[_ngcontent-ng-c3793938630] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75em;
+  }
+
+  .stats-heading[_ngcontent-ng-c3793938630] {
+    flex: 0 0 auto;
+  }
+
+  .stats-controls[_ngcontent-ng-c3793938630]   app-growth-period-selector[_ngcontent-ng-c3793938630] {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .stats-controls[_ngcontent-ng-c3793938630]   .stats-refresh[_ngcontent-ng-c3793938630] {
+    width: 2.65em;
+    height: 2.65em;
+  }
+
+  .stats-tabs[_ngcontent-ng-c3793938630]   .tab-nav-item[_ngcontent-ng-c3793938630] {
+    flex: 1 1 auto;
+    padding: 0.7em 0.5em;
+  }
+}

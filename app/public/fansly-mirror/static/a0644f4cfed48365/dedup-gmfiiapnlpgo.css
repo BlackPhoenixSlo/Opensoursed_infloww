@@ -1,0 +1,411 @@
+[_nghost-ng-c3822732601] {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  justify-content: center;
+  align-items: center;
+  border-radius: var(--border-radius-2);
+  -webkit-touch-callout: none;
+  
+
+  -webkit-user-select: none;
+  
+
+  
+
+  
+
+  
+
+  user-select: none;
+  -webkit-user-drag: none;
+  -khtml-user-drag: none;
+  -moz-user-drag: none;
+  -o-user-drag: none;
+  user-drag: none;
+}
+
+.overflow-wrapper[_ngcontent-ng-c3822732601] {
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  line-height: 0;
+  pointer-events: all;
+  border-radius: inherit;
+}
+
+.moveable[_ngcontent-ng-c3822732601] {
+  cursor: grab;
+}
+
+.image-placeholder-wrapper[_ngcontent-ng-c3822732601] {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.image-placeholder-wrapper.cover-grow-posts[_ngcontent-ng-c3822732601] {
+  max-height: calc(100vh - 14em);
+  min-height: 32em;
+}
+
+.image-placeholder-wrapper.cover-grow-messages[_ngcontent-ng-c3822732601] {
+  max-height: calc(100vh - 16em);
+  min-height: 14em;
+}
+
+.image-placeholder-wrapper.cover-grow-posts.contains-audio[_ngcontent-ng-c3822732601] {
+  min-height: 14em;
+}
+
+.image-placeholder-wrapper.cover-grow-messages.contains-audio[_ngcontent-ng-c3822732601] {
+  min-height: 14em;
+}
+
+.image-placeholder[_ngcontent-ng-c3822732601] {
+  width: 100%;
+  height: 100%;
+  background-position: center;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  z-index: 1;
+}
+
+.image[_ngcontent-ng-c3822732601] {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: var(--border-radius-2);
+  background-position: center;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  z-index: 2;
+}
+
+.image.cover-grow-messages[_ngcontent-ng-c3822732601] {
+  object-fit: cover;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 14em;
+  max-height: calc(100vh - 16em);
+}
+
+.image.cover-grow-posts[_ngcontent-ng-c3822732601] {
+  object-fit: cover;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 32em;
+  max-height: calc(100vh - 14em);
+}
+
+.image.cover[_ngcontent-ng-c3822732601] {
+  object-fit: cover;
+  background-size: cover;
+}
+
+.image.cover-blur[_ngcontent-ng-c3822732601] {
+  object-fit: cover;
+  background-size: cover;
+  
+
+  filter: blur(10px);
+  -webkit-backface-visibility: hidden;
+  -webkit-perspective: 1000;
+  -webkit-transform: translate3d(0, 0, 0);
+  -webkit-transform: translateZ(0);
+  backface-visibility: hidden;
+  perspective: 1000;
+  transform: translate3d(0, 0, 0);
+  transform: translateZ(0);
+}
+
+.sfw-blur-1[_ngcontent-ng-c3822732601] {
+  -webkit-backdrop-filter: blur(6px);
+          backdrop-filter: blur(6px);
+  -webkit-backface-visibility: hidden;
+  -webkit-perspective: 1000;
+  -webkit-transform: translate3d(0, 0, 0);
+  -webkit-transform: translateZ(0);
+  backface-visibility: hidden;
+  perspective: 1000;
+  transform: translate3d(0, 0, 0);
+  transform: translateZ(0);
+}
+
+.sfw-blur-2[_ngcontent-ng-c3822732601] {
+  -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: blur(12px);
+  -webkit-backface-visibility: hidden;
+  -webkit-perspective: 1000;
+  -webkit-transform: translate3d(0, 0, 0);
+  -webkit-transform: translateZ(0);
+  backface-visibility: hidden;
+  perspective: 1000;
+  transform: translate3d(0, 0, 0);
+  transform: translateZ(0);
+}
+
+.sfw-blur-3[_ngcontent-ng-c3822732601] {
+  -webkit-backdrop-filter: blur(20px);
+          backdrop-filter: blur(20px);
+  -webkit-backface-visibility: hidden;
+  -webkit-perspective: 1000;
+  -webkit-transform: translate3d(0, 0, 0);
+  -webkit-transform: translateZ(0);
+  backface-visibility: hidden;
+  perspective: 1000;
+  transform: translate3d(0, 0, 0);
+  transform: translateZ(0);
+}
+
+@-moz-document url-prefix() {
+  .video-element-wrap.firefox-blur-1 {
+    filter: blur(6px);
+  }
+
+  .video-element-wrap.firefox-blur-2 {
+    filter: blur(12px);
+  }
+
+  .video-element-wrap.firefox-blur-3 {
+    filter: blur(20px);
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .firefox-blur-1 {
+      filter: blur(6px);
+    }
+
+    .firefox-blur-2 {
+      filter: blur(12px);
+    }
+
+    .firefox-blur-3 {
+      filter: blur(20px);
+    }
+  }
+}
+
+.controls-hidden[_ngcontent-ng-c3822732601]     .video-controls {
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.image.contain[_ngcontent-ng-c3822732601] {
+  object-fit: contain;
+  background-size: contain;
+}
+
+.image.cover-no-grow[_ngcontent-ng-c3822732601] {
+  object-fit: cover;
+  background-size: cover;
+  width: auto;
+  height: auto;
+}
+
+.image.contain-no-grow[_ngcontent-ng-c3822732601] {
+  width: auto;
+  height: auto;
+  background-size: contain;
+}
+
+.image.no-grow[_ngcontent-ng-c3822732601] {
+  width: auto;
+  height: auto;
+}
+
+.image.width[_ngcontent-ng-c3822732601] {
+  object-fit: none;
+  width: 100%;
+  height: auto;
+}
+
+.image.height[_ngcontent-ng-c3822732601] {
+  object-fit: none;
+  width: auto;
+  height: 100%;
+}
+
+.image-overlay[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  pointer-events: all;
+  border-radius: inherit;
+}
+
+.audio-wrapper[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 5em;
+}
+
+.audio-wrapper[_ngcontent-ng-c3822732601]   .background-wrapper[_ngcontent-ng-c3822732601] {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--border-radius-2);
+  pointer-events: all;
+  background-color: var(--dark-3);
+  background: radial-gradient(circle, var(--radial-bg-1) 5%, var(--radial-bg-2) 250%);
+}
+
+.audio[_ngcontent-ng-c3822732601] {
+  width: 95%;
+  max-width: 17em;
+  height: 24px;
+}
+
+.video-element-wrap[_ngcontent-ng-c3822732601] {
+  width: 100%;
+  height: 100%;
+  outline: none;
+  display: block;
+  position: relative;
+  pointer-events: all;
+}
+
+.video-element-wrap.contain-no-grow[_ngcontent-ng-c3822732601] {
+  width: auto;
+  height: auto;
+}
+
+.div-placeholder[_ngcontent-ng-c3822732601] {
+  width: 100%;
+}
+
+.deleted-container[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--dark-5);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  color: var(--dark-blue-1);
+  font-size: 0.75em;
+  padding: 1em;
+  line-height: 1.2;
+}
+
+.geo-blocked[_ngcontent-ng-c3822732601] {
+  width: 100%;
+  min-height: 136px;
+  background-color: var(--v2-media-placeholder);
+}
+
+.geo-blocked.fill[_ngcontent-ng-c3822732601] {
+  height: 100%;
+  min-height: 0;
+}
+
+.media-loading[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--dark-5);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  color: var(--dark-blue-1);
+  font-size: 0.75em;
+  padding: 1em;
+  line-height: 1.2;
+}
+
+.image-placeholder-wrapper[_ngcontent-ng-c3822732601]   .video-element-wrap[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.image-overlay-wrapper[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.image-overlay-flex[_ngcontent-ng-c3822732601] {
+  flex: 0 0 auto;
+  pointer-events: all;
+  max-width: 100%;
+  max-height: 100%;
+  position: relative;
+  border-radius: inherit;
+}
+
+.blur-variant[_ngcontent-ng-c3822732601] {
+  background-color: #cccccc;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+  
+
+}
+
+.raw-toggle[_ngcontent-ng-c3822732601] {
+  position: absolute;
+  bottom: 1em;
+  right: 1.75em;
+  z-index: 5;
+  pointer-events: all;
+  color: var(--pure-white);
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  
+
+  -webkit-user-select: none;
+  
+
+  
+
+  
+
+  
+
+  user-select: none;
+  
+
+
+}
+
+@media only screen and (max-width: 800px), only screen and (max-height: 900px) and (max-width: 1000px), only screen and (max-height: 480px) {
+  .zoom-range-container[_ngcontent-ng-c3822732601] {
+    display: none;
+  }
+}

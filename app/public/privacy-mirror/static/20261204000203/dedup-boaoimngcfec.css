@@ -1,0 +1,62 @@
+
+  #privacy-splash {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 2147483000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #f9f6f2;
+    opacity: 1;
+    transition: opacity 220ms ease-out;
+    pointer-events: auto;
+    touch-action: none;
+  }
+   
+  :root[data-theme="dark"] #privacy-splash { background-color: #121212; }
+   
+  #privacy-splash.splash--content { top: 56px; bottom: 0; }
+   
+  html.privacy-splash-content #float-menu--wrapper { z-index: 2147483001 !important; }
+  #privacy-splash.is-dismissed { opacity: 0; pointer-events: none; }
+  html.privacy-splash-locked,
+  html.privacy-splash-locked body {
+    overflow: hidden !important;
+    overscroll-behavior: contain;
+  }
+  #privacy-splash .splash-stage { display: flex; align-items: center; gap: 16px; }
+  #privacy-splash .logo-pulse {
+    width: 29px; height: 32px; flex-shrink: 0;
+    display: inline-flex;
+    animation: privacy-splash-pulse 0.9s ease-in-out infinite;
+  }
+   
+  #privacy-splash .logo-pulse.is-themed {
+    display: none; width: auto; height: 36px;
+    background: center / contain no-repeat;
+  }
+  :root[data-splash-theme="halloween"] #privacy-splash .logo-pulse.is-default { display: none; }
+  :root[data-splash-theme="halloween"] #privacy-splash .logo-pulse.is-themed { display: inline-flex; }
+  :root[data-splash-theme="halloween"] #privacy-splash .pin-bruxinha { background-image: url("/privacy-mirror/static/20261204000203/oi-blank.png"); }
+  :root[data-splash-theme="halloween"] #privacy-splash .pin-fantasma { background-image: url("/privacy-mirror/static/20261204000203/oi-blank.png"); }
+  :root[data-splash-theme="halloween"] #privacy-splash .pin-vampiro { background-image: url("/privacy-mirror/static/20261204000203/oi-blank.png"); }
+  @keyframes privacy-splash-pulse {
+    0%   { opacity: 0.15; }
+    30%  { opacity: 1; }
+    60%  { opacity: 0.15; }
+    100% { opacity: 0.15; }
+  }
+   
+  #privacy-splash-header-fill {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 56px;
+    z-index: 9;
+    background-color: #f9f6f2;
+    opacity: 1;
+    transition: opacity 220ms ease-out;
+    pointer-events: none;
+    display: none;
+  }
+  :root[data-theme="dark"] #privacy-splash-header-fill { background-color: #121212; }
+  #privacy-splash-header-fill.is-dismissed { opacity: 0; }

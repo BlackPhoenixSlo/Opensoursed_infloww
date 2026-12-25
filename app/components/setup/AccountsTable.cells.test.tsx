@@ -5,13 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 beforeEach(() => setCellQuietMsForTests(0));
 
+const site = vi.hoisted(() => ({ key: "onlyfans" }));
 vi.mock("@/lib/relay", async (original) => ({
   ...await original<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), delete: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() },
 }));
 vi.mock("@/hooks/useAccounts", async (original) => ({
   ...await original<typeof import("@/hooks/useAccounts")>(),
-  useAccounts: () => ({ data: { accounts: [{ id: "20", platform: "onlyfans", nickname: "Nova Down" }] } }),
+  useAccounts: () => ({ data: { accounts: [{ id: "20", platform: site.key, nickname: "Nova Down" }] } }),
 }));
 
 import AccountsTable from "@/components/setup/AccountsTable";
@@ -21,10 +22,10 @@ import { CELL_QUIET_MS } from "@/lib/cellUpdating";
 import { relay, RelayError } from "@/lib/relay";
 
 const get = vi.mocked(relay.get);
-const MAP = {
+const map = () => ({
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
-  accounts: [{ platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: "onlyfans", account_id: "20", cell: "s03" }],
-};
+  accounts: [{ platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: site.key, account_id: "20", cell: "s03" }],
+});
 let s03Down = true;
 let client: QueryClient;
 let meta: HTMLMetaElement;
@@ -42,13 +43,14 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
   s03Down = true;
+  site.key = "onlyfans";
   vi.stubGlobal("fetch", livez((cell) => cell !== "s03" || !s03Down));
   get.mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
-    if (path === "/auth/cells") return MAP;
+    if (path === "/auth/cells") return map();
     if (ctx?.cellId === "s03" && s03Down) throw new RelayError(502, null, "HTTP 502");
     if (path === "/admin/accounts") {
       const id = ctx?.cellId === "s02" ? "10" : "20";
-      return { accounts: [{ id, platform: "onlyfans", nickname: id === "10" ? "Nova Up" : "Nova Down", has_session: true, is_active: true }],
+      return { accounts: [{ id, platform: id === "10" ? "onlyfans" : site.key, nickname: id === "10" ? "Nova Up" : "Nova Down", has_session: true, is_active: true }],
         active_account_id: null };
     }
     if (path === "/admin/proxies") return { proxies: [], accounts: [] };
@@ -58,7 +60,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); get.mockReset(); });
 
-it("GET /admin/accounts with Cell s03 down: its Creator stays a grey 'Cell down' row; Retry brings it back", async () => {
+it.each(["onlyfans", "fansly", "fanvue", "privacy"])("GET /admin/accounts with Cell s03 down: its %s Creator stays a grey 'Cell down' row; Retry brings it back", async (key) => {
+  site.key = key;
   const { container } = render(<AccountsTable />, { wrapper });
   await waitFor(() => expect(container.querySelector('tr[data-cell-down="20"]')).not.toBeNull());
   const row = container.querySelector('tr[data-cell-down="20"]') as HTMLElement;

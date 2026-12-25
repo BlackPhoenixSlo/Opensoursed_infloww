@@ -1074,6 +1074,16 @@ describe("MessageList withdrawn-message lines", () => {
     expect(withdrawnLines(messages, attribution).map((w) => [w.id, w.before])).toEqual([[201, 1]]);
   });
 
+  it("keeps a Fansly snowflake id exact and places it by numeric order", () => {
+    const messages = [msg({ id: "900715634200489980" }), msg({ id: "900715634200489990" })];
+    const attribution = {
+      "900715634200489987": entry("manual:chat"),
+      "900715634200489980": entry("manual:chat"),
+    };
+    expect(withdrawnLines(messages, attribution).map((w) => [w.id, w.before]))
+      .toEqual([["900715634200489987", 1]]);
+  });
+
   it("a line sits under its own day: a new day's line opens the divider, and the message after it shares it", () => {
     const messages = [
       msg({ id: 300, text: "day one", fromUser: { id: 42 }, createdAt: "2026-06-03T12:00:00.000Z" }),

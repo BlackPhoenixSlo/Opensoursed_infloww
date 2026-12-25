@@ -1,3 +1,4 @@
+import { refusalCodeText } from "@/components/setup/connectRefusal";
 import type { CreatorDetails } from "@/lib/creatorProfiles";
 
 export const NOT_CONFIGURED = "not_configured";
@@ -158,11 +159,17 @@ const ERROR_TEXT: Record<string, string> = {
   sign_in_required: "Your session expired during the Fanvue link. Sign in and try again.",
   not_configured: "Fanvue app not configured.",
   no_refresh_token: "Fanvue gave no refresh token. Try again.",
+  prove_failed: "Fanvue didn't confirm the account. Try again.",
+  save_failed: "Fanvue said yes, but saving the link failed. Try again.",
+  relink_raced: "This creator was linked again in the meantime. Refresh the page.",
+  start_failed: "The Fanvue link didn't start. Try again.",
   missing_scope: "Fanvue consent was missing a permission. Approve every permission and try again.",
 };
 
 export const errorText = (reason: string): string => {
   if (ERROR_TEXT[reason]) return ERROR_TEXT[reason];
   if (reason.startsWith("consent:")) return "Fanvue consent was declined.";
+  const refused = refusalCodeText(reason);
+  if (refused) return refused;
   return /^[a-z0-9_:]+$/.test(reason) ? `Fanvue link failed (${reason}).` : reason;
 };

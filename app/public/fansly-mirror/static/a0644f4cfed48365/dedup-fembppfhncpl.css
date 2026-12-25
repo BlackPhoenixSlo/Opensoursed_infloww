@@ -1,0 +1,252 @@
+[_nghost-ng-c2609017611] {
+  display: block;
+  min-width: 0;
+}
+
+.bar-rows[_ngcontent-ng-c2609017611] {
+  display: flex;
+  flex-direction: column;
+}
+
+.bar-row[_ngcontent-ng-c2609017611] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6em;
+  gap: 0.75em;
+  align-items: center;
+  padding: 0.55em 0;
+  border-top: 1px solid var(--v2-border-color);
+}
+
+.bar-rows.with-secondary[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em;
+}
+
+.bar-rows.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 5em;
+}
+
+.bar-rows.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em 5em;
+}
+
+.bar-rows.with-sparkline[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em;
+}
+
+.bar-rows.with-sparkline.with-secondary[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em 6em;
+}
+
+.bar-rows.with-sparkline.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em 5em;
+}
+
+.bar-rows.with-sparkline.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+  grid-template-columns: minmax(0, 1fr) 6em 6em 6em 5em;
+}
+
+.bar-spark[_ngcontent-ng-c2609017611] {
+  min-width: 0;
+}
+
+.bar-spark[_ngcontent-ng-c2609017611]   app-growth-sparkline[_ngcontent-ng-c2609017611] {
+  height: 1.6em;
+  color: var(--v2-blue-1);
+}
+
+.bar-spark-inline[_ngcontent-ng-c2609017611] {
+  display: none;
+  width: 6em;
+  height: 1.2em;
+  color: var(--v2-blue-1);
+}
+
+.bar-row[_ngcontent-ng-c2609017611]:first-child {
+  border-top: 0;
+}
+
+.bar-row.header[_ngcontent-ng-c2609017611] {
+  padding: 0.14em 0 0.28em 0;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--v2-dark-blue-1);
+}
+
+.bar-row.header[_ngcontent-ng-c2609017611]    > div[_ngcontent-ng-c2609017611] {
+  font-size: 0.7em;
+  letter-spacing: 0.04em;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.bar-name[_ngcontent-ng-c2609017611] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  min-width: 0;
+}
+
+.bar-label-row[_ngcontent-ng-c2609017611] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5em;
+  min-width: 0;
+}
+
+.bar-swatch[_ngcontent-ng-c2609017611] {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 999px;
+}
+
+.bar-label[_ngcontent-ng-c2609017611] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--v2-font-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-sublabel[_ngcontent-ng-c2609017611] {
+  flex: 0 0 auto;
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+}
+
+.bar-sublabel.short[_ngcontent-ng-c2609017611] {
+  display: none;
+}
+
+.bar-sublabel.good[_ngcontent-ng-c2609017611] {
+  color: var(--v2-green-1);
+}
+
+.bar-sublabel.bad[_ngcontent-ng-c2609017611] {
+  color: var(--v2-red-1);
+}
+
+.bar-secondary-inline[_ngcontent-ng-c2609017611] {
+  display: none;
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-secondary-inline[_ngcontent-ng-c2609017611]   app-balance-display[_ngcontent-ng-c2609017611] {
+  display: inline;
+}
+
+.share-bar[_ngcontent-ng-c2609017611] {
+  height: 3px;
+  border-radius: 2px;
+  background-color: var(--v2-dark-3);
+  overflow: hidden;
+}
+
+.share-fill[_ngcontent-ng-c2609017611] {
+  height: 100%;
+  border-radius: 2px;
+  background-color: var(--v2-blue-1);
+  transition: width 0.25s ease;
+}
+
+.bar-value[_ngcontent-ng-c2609017611], 
+.bar-secondary[_ngcontent-ng-c2609017611], 
+.bar-delta[_ngcontent-ng-c2609017611] {
+  text-align: right;
+  font-weight: 600;
+  color: var(--v2-font-1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-secondary[_ngcontent-ng-c2609017611] {
+  font-weight: 400;
+  color: var(--v2-dark-blue-1);
+}
+
+.bar-delta[_ngcontent-ng-c2609017611] {
+  font-size: 0.8125em;
+}
+
+.bar-value[_ngcontent-ng-c2609017611]   app-balance-display[_ngcontent-ng-c2609017611], 
+.bar-secondary[_ngcontent-ng-c2609017611]   app-balance-display[_ngcontent-ng-c2609017611] {
+  display: inline;
+}
+
+.bar-empty[_ngcontent-ng-c2609017611] {
+  padding: 1.5em 0;
+  text-align: center;
+  font-size: 0.875em;
+  color: var(--v2-dark-blue-1);
+}
+
+@media only screen and (max-width: 800px) {
+  .bar-row[_ngcontent-ng-c2609017611] {
+    gap: 0.5em;
+  }
+
+  .bar-sublabel.full.has-short[_ngcontent-ng-c2609017611] {
+    display: none;
+  }
+
+  .bar-sublabel.short[_ngcontent-ng-c2609017611] {
+    display: inline;
+  }
+
+  .bar-rows.with-secondary[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 5em;
+  }
+
+  .bar-rows.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 4.5em;
+  }
+
+  .bar-rows.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 4.5em;
+  }
+
+  .bar-rows.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-secondary[_ngcontent-ng-c2609017611] {
+    display: none;
+  }
+
+  .bar-rows.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-secondary-inline[_ngcontent-ng-c2609017611] {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.3em;
+  }
+
+  .bar-rows.with-sparkline[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em;
+  }
+
+  .bar-rows.with-sparkline.with-secondary[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 5em;
+  }
+
+  .bar-rows.with-sparkline.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 4.5em;
+  }
+
+  .bar-rows.with-sparkline.with-secondary.with-delta[_ngcontent-ng-c2609017611]   .bar-row[_ngcontent-ng-c2609017611] {
+    grid-template-columns: minmax(0, 1fr) 5em 4.5em;
+  }
+
+  .bar-spark[_ngcontent-ng-c2609017611] {
+    display: none;
+  }
+
+  .bar-spark-inline[_ngcontent-ng-c2609017611] {
+    display: block;
+  }
+}

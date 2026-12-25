@@ -1,0 +1,108 @@
+[_nghost-ng-c901584780] {
+  background-color: var(--dropdown-bg-color) !important;
+  padding: 0 !important;
+  margin: 0 1em;
+  overflow-y: auto;
+  max-height: 35em;
+}
+
+.gem-purchase-option[_ngcontent-ng-c901584780] {
+  align-items: center;
+  padding: 0.85em 0em 0.85em 0em;
+  border-bottom: 1px solid var(--border-color);
+  justify-content: space-around;
+}
+
+.valentine-red[_ngcontent-ng-c901584780] {
+  font-weight: bolder;
+}
+
+.gem-purchase-option[_ngcontent-ng-c901584780]   i[_ngcontent-ng-c901584780] {
+  margin-right: 0.3em;
+  font-size: 1.25em;
+}
+
+.gem-purchase-option[_ngcontent-ng-c901584780]    > div[_ngcontent-ng-c901584780]:nth-child(1) {
+  width: 16em;
+  flex: 0 0 auto;
+}
+
+.gem-purchase-option[_ngcontent-ng-c901584780]    > div[_ngcontent-ng-c901584780]:nth-child(2) {
+  width: 6em;
+  flex: 0 0 auto;
+  text-align: center;
+}
+
+.purchase-btn[_ngcontent-ng-c901584780] {
+  flex: 0 0 auto;
+}
+
+.old-price[_ngcontent-ng-c901584780] {
+  text-decoration: line-through;
+  margin-right: 0.5em;
+}
+
+.gem-balance-container[_ngcontent-ng-c901584780] {
+  font-size: 1.25em;
+  padding: 1em 3em;
+  border: 2px solid var(--border-color);
+}
+
+.fixed-width-button[_ngcontent-ng-c901584780] {
+  min-width: 4.5em;
+}
+
+.v2[_nghost-ng-c901584780] {
+  display: block;
+  margin: 0;
+  padding: 0.85em 1.2em 1em !important;
+  max-height: unset;
+  overflow: visible;
+}
+
+.shop-label[_ngcontent-ng-c901584780], 
+.shop-loading[_ngcontent-ng-c901584780] {
+  font-size: 0.75em;
+  color: var(--v2-dark-blue-1);
+}
+
+.shop-label[_ngcontent-ng-c901584780] {
+  margin-bottom: 0.6em;
+}
+
+.shop-grid[_ngcontent-ng-c901584780] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5em;
+}
+
+.shop-chip[_ngcontent-ng-c901584780] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15em;
+  width: 100%;
+  margin: 0;
+  padding: 0.65em 0.4em;
+  border: 0;
+  border-radius: var(--border-radius-2);
+  font-family: inherit;
+  font-size: 0.95em;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.btn.shop-chip[_ngcontent-ng-c901584780]:hover, 
+.btn.shop-chip[_ngcontent-ng-c901584780]:focus, 
+.btn.shop-chip[_ngcontent-ng-c901584780]:active {
+  border: 0;
+  transform: none;
+}
+
+.shop-chip-sub[_ngcontent-ng-c901584780] {
+  font-size: 0.7em;
+  font-weight: 500;
+  color: var(--v2-blue-1);
+}

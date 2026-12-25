@@ -17,7 +17,10 @@ from sqlalchemy import text  # noqa: E402
 _harness.bootstrap()
 _harness.reports_see_db_accounts()
 
-A, B, C = "900539700124344320", "900539700124344321", "900539700124344322"
+KEYS = os.environ.get("XREAD_ACCOUNTS", "onlyfans:900539700124344320,onlyfans:900539700124344321,"
+                                        "onlyfans:900539700124344322").split(",")
+A, B, C = (k.split(":", 1)[1] for k in KEYS)
+KEY = dict(zip((A, B, C), KEYS))
 ALL = {A, B, C}
 CELLS = {"s02": (A,), "s03": (B, C)}
 SERVICE = Path(__file__).resolve().parents[1]
@@ -31,9 +34,9 @@ _placement.write_text(json.dumps({
     "cells": {"ctl": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:1", "role": "control", "state": "live"},
               "s02": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:2", "role": "data", "state": "live"},
               "s03": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:3", "role": "data", "state": "live"}},
-    "accounts": {f"onlyfans:{a}": sid for sid, accts in CELLS.items() for a in accts}}))
+    "accounts": {KEY[a]: sid for sid, accts in CELLS.items() for a in accts}}))
 _CELL_ENV = {"OI_CELL_MAP": str(_placement), "OI_CELL_ID": "s02", "OI_CELL_ROLE": "data",
-             "OI_ACCOUNTS": f"onlyfans:{A}", "OI_EPOCH": "1"}
+             "OI_ACCOUNTS": KEY[A], "OI_EPOCH": "1"}
 MASTER, OWNER = "u-master", "u-owner"
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
@@ -67,7 +70,8 @@ _SESSIONS = {sid: _tmp / sid for sid in ("all", *CELLS)}
 for _sid, _root in _SESSIONS.items():
     for _aid in ALL if _sid == "all" else CELLS[_sid]:
         (_root / "accounts" / _aid).mkdir(parents=True)
-        (_root / "accounts" / _aid / "meta.json").write_text(json.dumps({"id": _aid, "nickname": f"n{_aid[-1]}"}))
+        (_root / "accounts" / _aid / "meta.json").write_text(json.dumps(
+            {"id": _aid, "nickname": f"n{_aid[-1]}", "platform": KEY[_aid].split(":")[0]}))
 account_registry.SESSIONS_DIR = _SESSIONS["all"]
 account_registry.ACCOUNTS_DIR = _SESSIONS["all"] / "accounts"
 account_registry.ACTIVE_FILE = _SESSIONS["all"] / "active.json"
@@ -110,7 +114,7 @@ def _env(staged: str = "all", **kv):
 
 
 def _cell(sid: str, staged: bool = False):
-    accts = ",".join(f"onlyfans:{a}" for a in CELLS[sid])
+    accts = ",".join(KEY[a] for a in CELLS[sid])
     return _env(sid if staged else "all", **{**_CELL_ENV, "OI_CELL_ID": sid, "OI_ACCOUNTS": accts})
 
 

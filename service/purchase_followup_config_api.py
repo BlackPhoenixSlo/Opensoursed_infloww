@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
 
+import platforms
 import smart_message_extras as extras
 from auth import assert_account_owned
 from automation_rule_read import primary_rule, rule_steps, rules_of_kind
@@ -83,6 +84,8 @@ async def put_purchase_followup_config(body: _ConfigBody = Body(...)) -> dict[st
         merged = {**_public(rules), **clean}
         extras.check(merged)
         if merged["enabled"]:
+            if refusal := platforms.lack_refusal(body.account_id, platforms.Lack.PURCHASE_LINKAGE):
+                raise HTTPException(501, refusal)
             assert_owner()
             # Switching on takes the text in the same request: never a stored text edited while off.
             if not merged["text"] or (not was_on and not clean.get("text")):

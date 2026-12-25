@@ -116,6 +116,9 @@
       "mass_message_history",
       "unsend_mass_message"
     ],
+    "media_files": [
+      "media_files"
+    ],
     "native_templates": [
       "message_templates"
     ],
@@ -266,6 +269,10 @@
         "relay": [
           "platform_lacks:unsend_mass_message"
         ]
+      },
+      "media_files": {
+        "kind": "can",
+        "relay": []
       },
       "native_templates": {
         "kind": "lacks",
@@ -473,6 +480,10 @@
           "not_built:mass_message_history",
           "platform_lacks:unsend_mass_message"
         ]
+      },
+      "media_files": {
+        "kind": "can",
+        "relay": []
       },
       "native_templates": {
         "kind": "unproven",
@@ -692,6 +703,12 @@
           "platform_lacks:unsend_mass_message"
         ]
       },
+      "media_files": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:media_files"
+        ]
+      },
       "native_templates": {
         "kind": "unproven",
         "relay": [
@@ -822,6 +839,7 @@
     "mark_chat_unread": "mark_unread",
     "mass_message_history": "mass_history",
     "mass_premade": "ready_made_mass",
+    "media_files": "media_files",
     "message_templates": "native_templates",
     "my_settings": "native_welcome",
     "notifications": "notifications",

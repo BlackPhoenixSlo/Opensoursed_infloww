@@ -82,6 +82,15 @@ describe("Add creator, Fansly sign-in", () => {
     expect(out).toHaveTextContent(detail);
   });
 
+  it("a refused Creator reads a plain sentence, not the refusal's code", async () => {
+    relayPost.mockRejectedValue(new RelayError(409, { detail: { error: "lives_in_cell", cell: "s02", platform: "fansly" } }));
+    renderWithProviders(<AddCreatorModal extInstalled={null} at="fansly" onClose={() => {}} />);
+    fireEvent.change(within(dialog()).getAllByRole("textbox")[0], { target: { value: BLOB } });
+    fireEvent.click(btn("Done"));
+    expect(await within(dialog()).findByText(/already set up on another server/)).toBeInTheDocument();
+    expect(dialog().textContent).not.toMatch(/lives_in_cell|s02/);
+  });
+
   it("a failed account-info read on the linked step reads creators0416", async () => {
     me = () => Promise.reject(new RelayError(502, null));
     relayPost.mockResolvedValue({ ok: true, account_id: "fy-1", platform: "fansly", name: null });

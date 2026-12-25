@@ -87,7 +87,7 @@ describe("AddCreatorModal Fanvue", () => {
   it("a failed retry after a failed return, then Back and Next, shows an idle card, never the old link", async () => {
     const get = (relay.get as unknown as Mock).mockImplementation((path: string) =>
       path.startsWith("/admin/fanvue/link/") ? Promise.reject(new RelayError(404, { detail: "gone" })) : Promise.resolve({}));
-    (relay.post as unknown as Mock).mockReset().mockRejectedValue(new RelayError(500, { detail: "boom" }, "start_broke"));
+    (relay.post as unknown as Mock).mockReset().mockRejectedValue(new RelayError(500, { detail: "start_broke" }, "start_broke"));
     vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);
     renderWithProviders(
       <AddCreatorModal

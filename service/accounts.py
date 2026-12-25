@@ -604,6 +604,15 @@ def latest_session_path(account_id: str) -> Path | None:
     return sp if sp.exists() else None
 
 
+def session_saved_at(account_id: str, platform: str) -> float | None:
+    import platforms
+    path = _account_path(account_id, platforms.require(platform).session_file)
+    try:
+        return path.stat().st_mtime if path is not None else None
+    except FileNotFoundError:
+        return None
+
+
 def record_session(account_id: str, session_path: Path) -> None:
     with _lock:
         adir = account_dir(account_id)

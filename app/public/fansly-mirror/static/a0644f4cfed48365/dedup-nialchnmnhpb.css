@@ -1,0 +1,73 @@
+.dropdown-item[_ngcontent-ng-c4116268905] {
+  display: flex;
+  align-items: center;
+  font-size: 1em;
+}
+
+.dropdown-item[_ngcontent-ng-c4116268905]   i[_ngcontent-ng-c4116268905] {
+  margin-right: 0.5em;
+  width: 1.5em;
+}
+
+.dropdown-item.nav-dropdown-item[_ngcontent-ng-c4116268905] {
+  font-size: 0.875em;
+}
+
+.dropdown-item.nav-dropdown-item[_ngcontent-ng-c4116268905]   i[_ngcontent-ng-c4116268905] {
+  margin-right: 0;
+  width: 1.25em;
+}
+
+.dropdown-item.nav-dropdown-item.sub[_ngcontent-ng-c4116268905] {
+  font-size: 0.8125em;
+}
+
+.dropdown-item[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], 
+.dropdown-item[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905] {
+  display: inline !important;
+}
+
+.dropdown-item[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], 
+.dropdown-item[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905] {
+  display: none !important;
+}
+
+html.bright-theme[_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], 
+html.bright-theme[_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905] {
+  display: inline !important;
+}
+
+html.bright-theme[_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], 
+html.bright-theme[_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .dropdown-item[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905] {
+  display: none !important;
+}
+
+.btn[_ngcontent-ng-c4116268905] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.btn[_ngcontent-ng-c4116268905]   i[_ngcontent-ng-c4116268905] {
+  margin-right: 0.3em;
+}
+
+.btn[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], 
+.btn[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905] {
+  display: inline !important;
+}
+
+.btn[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], 
+.btn[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905] {
+  display: none !important;
+}
+
+html.bright-theme[_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   i.bright-theme-only[_ngcontent-ng-c4116268905], 
+html.bright-theme[_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   span.bright-theme-only[_ngcontent-ng-c4116268905] {
+  display: inline !important;
+}
+
+html.bright-theme[_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   i.dark-theme-only[_ngcontent-ng-c4116268905], 
+html.bright-theme[_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905], html.bright-theme   [_nghost-ng-c4116268905]   .btn[_ngcontent-ng-c4116268905]   span.dark-theme-only[_ngcontent-ng-c4116268905] {
+  display: none !important;
+}

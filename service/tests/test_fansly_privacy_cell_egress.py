@@ -250,7 +250,7 @@ def test_unbound_cell_refuses_before_provider_calls(creator, monkeypatch):
         creator.backend.prove(creator.blob)
     for response in (_paste(creator), _start(creator, expected_account_id=AID)):
         assert response.status_code == 409, response.text
-        assert response.json()["detail"] == {"error": "no_proxy_refused", "account_id": AID}
+        assert response.json()["detail"] == {"error": "no_proxy_refused", "account_id": AID, "message": cell_mode.NO_PROXY_MESSAGE}
     start.assert_not_called()
     assert creator.requests == []
 
@@ -296,7 +296,7 @@ def test_legacy_front_paste_refuses_unbound_creator(creator, monkeypatch):
     response = creator.api.post(f"/admin/session/{creator.platform}", headers={"X-Cell-Expect": "s00.1"},
                                 json={**creator.blob, "accountId": AID, "user_agent": "fixture", "make_active": False})
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == {"error": "no_proxy_refused", "account_id": AID}
+    assert response.json()["detail"] == {"error": "no_proxy_refused", "account_id": AID, "message": cell_mode.NO_PROXY_MESSAGE}
     assert creator.requests == []
 
 

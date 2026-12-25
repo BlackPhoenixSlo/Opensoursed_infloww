@@ -10,7 +10,7 @@ import { makeAssets } from "./privacy-mirror/assets.mjs";
 import { iconHides } from "./privacy-mirror/icons.mjs";
 import { DARK_KEY, THEME_MARKER, addChrome, addWires, chartPlaceholders, dropFirstRun, isBoot, OWN_CSS, themePlaceholders, darkLogos, isWire, logoWires, openerSelector, siblingWires, stateWires, tagHooks, topBarWires, wireHost } from "./privacy-mirror/wire.mjs";
 import { STATIC_URL, baseOf, needlesOf, pathOfUrl } from "./privacy-mirror/kinds.mjs";
-import { install, printSummary } from "./privacy-mirror/output.mjs";
+import { dedupeInlineStyles, install, printSummary } from "./privacy-mirror/output.mjs";
 import { NAV_SECTIONS, placeOf } from "./privacy-mirror/sections.mjs";
 import { PROSE_ATTRS, clearFields, collectPeople, countTemplates, dropIds, esc, fakeIds, fakeNumbers, hasCredential, scrubIdentity, shortNgIds, sitePath, makeSwap, ruleOf, scrubText } from "./privacy-mirror/scrub.mjs";
 
@@ -635,6 +635,7 @@ function main(env = process.env) {
     for (const where of ctx.unreviewed) unreviewed.push(`pages/${fileOf(section, sub)}: ${where}`);
   }
   if (![...stats.css, ...inline].some((css) => DARK_KEY.test(css))) fail("no copied or inline stylesheet keys dark on [data-theme=dark] or .dark-mode");
+  dedupeInlineStyles(STAGE, build, STATIC_URL);
   fs.writeFileSync(path.join(STAGE, "NOTICE.md"), NOTICE);
 
   const list = tableText(pages, [...pages.values()].map((p) => [p.id, fileOf(p.section, p.sub)]), [...redirects].map(([id, key]) => [id, fileOf(pages.get(key).section, pages.get(key).sub)]));

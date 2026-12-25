@@ -1,6 +1,6 @@
 # privacy.com.br Mirror routes (logged out, 2026-11-30)
 
-Input for the Privacy Manager Mirror (`/privacy-manager/*`) capture sitting; plan: `fansly/capture/mirror_plan.privacy.json`, rig site `CAPTURE_SITE=privacy` (`fansly/capture/sites.py`). Triage evidence: `docs/platform-triage-privacy.md`.
+Route and capture notes behind the Privacy Manager Mirror (`/privacy-manager/*`, built); the passes below are the 2026-12-02/03 sitting log. Plan: `fansly/capture/mirror_plan.privacy.json`, rig site `CAPTURE_SITE=privacy` (`fansly/capture/sites.py`). Triage evidence: `docs/platform-triage-privacy.md`.
 
 Method: curl with a browser UA at nice 10, logged out, GETs of public pages and static assets only (no signup, form, captcha; no cookie/header/query/token values kept). Read: `robots.txt`, `sitemap.xml`, the HTML of `/auth`, `/login`, `/becomeCreator` (301 to `/becomecreator`), all 52 linked `/help/pt` articles, 12 Next.js chunks, 9 `/assets/scripts/*.js`, the `privacy-web-auth` web component. The app is Next.js App Router built with Turbopack: no `_buildManifest.js`, so the logged-in route table is not in public JS. Logged-in routes come from `robots.txt` Disallow lines and JS strings; UI names come from help articles.
 
@@ -104,6 +104,7 @@ A fake answers 204 inside the browser; nothing leaves. Exact (host, path), POST 
 | `www.google.com` | `/ccm/collect` | measured in pass A (10 hits) |
 | `ad.doubleclick.net` | `/ccm/s/collect` | measured in pass A (2 hits) |
 | `privacy.com.br` | `/api/track` | measured in pass A (4 hits) |
+| `service.privacy.com.br` | `/event-logger-queue-receiver/queued-message/send` | in `sites.PRIVACY.telemetry` |
 
 Datadog intake (CSP host only) never fired in pass A, so it is not faked and halts if it ever does. On-open fake (`gate.ON_OPEN`): `service.privacy.com.br/mediavideotoken/generate` answers `{"content":""}` (the media hub reads `data.content` as a video token).
 
@@ -150,11 +151,11 @@ Re-run on the revised plan after the tracer (spec story 12): `plan --check` chec
 - `home/state-dark`: `save` refuses non-light; dark is reachable only by emulated `prefers-color-scheme` with theme "system" (`themeManager.js`; an explicit switch POSTs `/api/theme`). The app's head boot script supplies dark (spec story 33).
 - The two phone menus: no viewport verb opens them, and captured CSS cannot supply an overlay absent from the capture. Known gap, not covered; listed as Not-mirrored controls on the Inert list (spec story 26).
 
-## Rig gaps the sitting will hit
+## Rig gaps seen in the sitting
 
 - Thread opener: the thread opens in-pane by clicking a row (`nav /chat/<id>` redirects to `/chat`, B3). Under the gate the list stays skeleton (socket stubbed), so `chat/state-thread` has no row to click until a pass C finds a list that renders; the click fence also needs every chat at zero unread.
 - Selectors: `tclick`, `wait`, `save --settled`/`--reset-gone`, `links`, `text`, `probe` search light DOM first, then every open shadow root (closed roots stay unreachable; `links`/`probe` mark shadow hits with `~`). `body` and `html` count as visible, so `--settled body` works.
-- No identity reader: the gate reads Fansly's `/api/v1/account/me`; `{username}` rows need a Privacy `/me`-equivalent from the tracer.
+- Identity: `readers.privacy_creator` reads `/profile/users/me/context` (`fansly/capture/readers.py`).
 - On-open fakes are per site (`gate.ON_OPEN`); Privacy fakes `service.privacy.com.br/mediavideotoken/generate` (Tracer facts).
 - Bundle hash: Turbopack chunks have no `main-<hash>.js`, so `bundle_hash` is empty; the build id is the `?v=<timestamp>` asset query and `x-deployment-id`.
 - Dark and phone rows: skipped, see Variant rows.
@@ -183,7 +184,7 @@ Five gated sessions on :9265 (`/`, `/chat`, `/myprivacy`, `/vault`, `/settings`)
 | Other hosts | `modules.`, `image.`, `cdn.privacy.com.br`, `res.pagsmile.com`, `stats.g.doubleclick.net`, `vjs.zencdn.net`, cdnjs, jsdelivr, Google fonts | measured |
 | Audit | unread audit fails on pass A by design (no identity/unread reader yet, ticket 11) | expected |
 
-## Tracer facts (pass B, 2026-12-02, verification still pending): NO-GO
+## Tracer facts (pass B, 2026-12-02): NO-GO, replaced by the later passes below
 
 One gated session on :9265 (20261202T202343-1da9), 0 writes, sandbox thread not opened.
 

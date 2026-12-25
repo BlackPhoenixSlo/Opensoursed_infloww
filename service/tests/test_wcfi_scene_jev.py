@@ -370,7 +370,7 @@ def case_scene_bar_and_wording_are_the_shipping_report_line():
     line = pin["report"]
     assert line.startswith("VERDICT: ship `top` at bar ") and pa.SCENE_BAR >= float(line.split()[5]), line
     assert pin["shipped_bar"].startswith(f"{pa.SCENE_BAR:.2f} ")
-    report = ROOT / ".scratch/regex-to-jev/probe/scene_none-report.md"
+    report = Path(__file__).resolve().parent / "fixtures/regex_to_jev/probe/scene_none-report.md"
     if report.exists():
         text = report.read_text()
         wording = json.loads(text.split("## Pin")[1].split("```json")[1].split("```")[0])["questions"]

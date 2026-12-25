@@ -1,5 +1,46 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+const STYLE_MIN_BYTES = 2048;
+const PLAIN_STYLE = /<style>([\s\S]*?)<\/style>/g;
+const cssName = (css) => `dedup-${[...crypto.createHash("sha256").update(css).digest("hex").slice(0, 12)].map((c) => "abcdefghijklmnop"[parseInt(c, 16)]).join("")}.css`;
+
+export function dedupeInlineStyles(root, build, staticUrl) {
+  const htmlFiles = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && e.name.endsWith(".html")) htmlFiles.push(p);
+    }
+  };
+  walk(path.join(root, "pages"));
+  const counts = new Map();
+  const docs = htmlFiles.map((file) => {
+    const html = fs.readFileSync(file, "utf8");
+    for (const m of html.matchAll(PLAIN_STYLE)) {
+      const css = m[1];
+      if (css.length >= STYLE_MIN_BYTES) counts.set(css, (counts.get(css) || 0) + 1);
+    }
+    return { file, html };
+  });
+  const staticDir = path.join(root, "static", build);
+  const urls = new Map();
+  for (const [css, n] of counts) {
+    if (n < 2) continue;
+    const name = cssName(css);
+    fs.writeFileSync(path.join(staticDir, name), css);
+    urls.set(css, `${staticUrl}/${build}/${name}`);
+  }
+  for (const { file, html } of docs) {
+    const next = html.replace(PLAIN_STYLE, (full, css) => {
+      const href = urls.get(css);
+      return href ? `<link rel="stylesheet" href="${href}">` : full;
+    });
+    if (next !== html) fs.writeFileSync(file, next);
+  }
+}
 
 export function install({ stage, out, old, files }) {
   for (const [file, text] of files) {

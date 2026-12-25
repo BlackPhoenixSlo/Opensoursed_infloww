@@ -44,7 +44,7 @@ Telemetry beacon paths (measured from config strings; standard SDK paths inferre
 
 ## Appendix: logged-out route strings
 
-156 route strings (fan `/app/*`, `/api/*`, `/v1/*`, `/v2/*`, creators `/app/*`) extracted from the fan and creator entry chunks plus lazy chunks (measured, grep). Listed in `/tmp/mym-triage-routes.txt` (not committed; the bundle strings, no values). Counts: about 68 `/app/*`, 39 `/v1|/v2|/api`, 5 creators.
+156 route strings (fan `/app/*`, `/api/*`, `/v1/*`, `/v2/*`, creators `/app/*`) extracted from the fan and creator entry chunks plus lazy chunks (measured, grep). The list was a `/tmp` scratch file and was not kept (bundle strings, no values). Counts: about 68 `/app/*`, 39 `/v1|/v2|/api`, 5 creators.
 
 ## Step 1: what the owner provides
 

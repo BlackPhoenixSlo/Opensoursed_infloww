@@ -29,7 +29,7 @@ DDL = """CREATE TABLE IF NOT EXISTS send_ops (
   state TEXT NOT NULL CHECK (state IN ('claimed','sent','refused','uncertain','resolved_sent','resolved_not_sent')),
   upstream_id TEXT, result TEXT, attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_by TEXT, resolved_at TEXT, mass_run_id INTEGER,
-  job_id INTEGER, automation_run_id INTEGER,
+  job_id INTEGER, automation_run_id INTEGER, boot_id TEXT, claimed_at TEXT,
   PRIMARY KEY (account, op_id))"""
 PROOF_DDL = """CREATE TABLE IF NOT EXISTS mass_send_proofs (
   account TEXT NOT NULL, op_id TEXT NOT NULL, recipients TEXT, PRIMARY KEY (account, op_id))"""

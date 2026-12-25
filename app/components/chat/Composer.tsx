@@ -126,6 +126,7 @@ export const Composer = memo(function Composer({
   const tagCap = useCapability(accountId, "tagged_users", { fallback: true });
   const gifCap = useCapability(accountId, "gif_search", { fallback: true });
   const offReason = (p: Presentation) => refusalOf(p) ?? undefined;
+  const mediaOff = offReason(useCapability(accountId, "media_files", { fallback: true }));
   const [draft, act] = useReducer(composerDraft, null, () => {
     const rich = allowRich ? readChatRich(accountId, fanId) : null;
     return { ...EMPTY_DRAFT, rich, mode: richMode(PLAIN_MODE, { type: "loaded", formatted: !!rich, allowed: allowRich }) };
@@ -168,7 +169,7 @@ export const Composer = memo(function Composer({
   const uploads = useComposerUploads(accountId, (media) => act({ type: "uploaded", media }));
   const draftExtras = !draftRestorable(draft) || uploads.chips.length > 0;
   useEffect(() => (draftExtras ? holdDraftExtras() : undefined), [draftExtras]);
-  const uploadDisabled = !!disabled || !accountId;
+  const uploadDisabled = !!disabled || !accountId || !!mediaOff;
   const view = composerView(draft, {
     text: signal.hasTrimmed ? "x" : "",
     disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
@@ -946,6 +947,7 @@ export const Composer = memo(function Composer({
           ppvHeld={view.ppvHeld}
           disabled={disabled}
           onTogglePpv={togglePpv}
+          ppvOffReason={mediaOff}
         />
 
         <ComposerInput
@@ -1031,6 +1033,7 @@ export const Composer = memo(function Composer({
           onToggleOutbound={outbound.available ? toggleOutbound : undefined}
           outboundOpen={outbound.open}
           aa={aa}
+          mediaOffReason={mediaOff}
         />
       </div>
 

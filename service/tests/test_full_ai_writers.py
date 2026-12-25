@@ -1124,7 +1124,7 @@ from unittest.mock import patch  # noqa: E402
 import tenant_keys  # noqa: E402
 from automations import _text_jev  # noqa: E402
 
-_PROBE = Path(__file__).resolve().parents[2] / ".scratch" / "regex-to-jev" / "probe"
+_PROBE = Path(__file__).resolve().parent / "fixtures" / "regex_to_jev" / "probe"
 _AI_MISS = "babe I'm an AI 😘 but I still like talking to u"
 _REFUSAL_MISS = "I'm sorry, but I can't help with that."
 _AI_HIT = "I cannot create content that sexualizes a minor."

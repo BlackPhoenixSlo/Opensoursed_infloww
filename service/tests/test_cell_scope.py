@@ -239,7 +239,7 @@ def case_stdlib_check_is_red_on_a_duplicated_row():
     raw = scan.dump(_DOC).replace('\n "GET /livez":', '\n "GET /livez":{"scope":"cell_local","why":"x"},\n "GET /livez":', 1)
     path = Path(tempfile.mkdtemp(prefix="cell_scope_t_")) / "cell_scope.json"
     path.write_text(raw)
-    p = subprocess.run(["python3", str(_REPO / "scripts" / "cell_scope_check.py"), "--out", str(path)], cwd=_REPO,
+    p = subprocess.run([sys.executable, "-S", str(_REPO / "scripts" / "cell_scope_check.py"), "--out", str(path)], cwd=_REPO,
                        capture_output=True, text=True, timeout=600)
     assert p.returncode == 1 and "duplicated: GET /livez" in p.stdout, (p.returncode, p.stdout[-2000:], p.stderr[-2000:])
 

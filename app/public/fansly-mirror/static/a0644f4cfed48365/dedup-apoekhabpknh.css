@@ -1,0 +1,264 @@
+[_nghost-ng-c2845604611] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-bottom: 1.5em;
+}
+
+.wallet-header[_ngcontent-ng-c2845604611] {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1em 1.5em;
+  margin-bottom: 1em;
+}
+
+.wallet-heading[_ngcontent-ng-c2845604611] {
+  flex: 1 1 18em;
+  min-width: 0;
+}
+
+.wallet-title[_ngcontent-ng-c2845604611] {
+  font-size: 1.125em;
+  font-weight: 700;
+  color: var(--v2-font-1);
+}
+
+.wallet-desc[_ngcontent-ng-c2845604611] {
+  margin-top: 0.25em;
+  font-size: 0.875em;
+  line-height: 1.5;
+  color: var(--v2-dark-blue-1);
+}
+
+.wallet-controls[_ngcontent-ng-c2845604611] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.wallet-stats-link[_ngcontent-ng-c2845604611] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  height: 2.2em;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0.9em;
+  box-sizing: border-box;
+  border: 1px solid var(--v2-border-color);
+  border-radius: 999px;
+  background-color: var(--v2-dark-2);
+  font-size: 0.8125em;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--v2-dark-blue-1);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.wallet-controls[_ngcontent-ng-c2845604611]   .wallet-refresh[_ngcontent-ng-c2845604611] {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2em;
+  height: 2.2em;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--v2-border-color);
+  border-radius: 999px;
+  background-color: var(--v2-dark-2);
+  font-size: 1em;
+  line-height: 1;
+  color: var(--v2-dark-blue-1);
+}
+
+@media (hover: hover) {
+  .wallet-stats-link[_ngcontent-ng-c2845604611]:hover, 
+   .wallet-controls[_ngcontent-ng-c2845604611]   .wallet-refresh[_ngcontent-ng-c2845604611]:hover {
+    background-color: var(--v2-hover-alpha);
+    color: var(--v2-font-1);
+  }
+}
+
+.balance-row[_ngcontent-ng-c2845604611] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em 1.5em;
+}
+
+.balance-figures[_ngcontent-ng-c2845604611] {
+  flex: 1 1 24em;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75em 2em;
+  min-width: 0;
+}
+
+.balance-figure[_ngcontent-ng-c2845604611] {
+  min-width: 0;
+}
+
+.balance-label[_ngcontent-ng-c2845604611] {
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--v2-dark-blue-1);
+  white-space: nowrap;
+}
+
+.balance-value[_ngcontent-ng-c2845604611] {
+  margin-top: 0.15em;
+  font-size: 1.125em;
+  font-weight: 700;
+  color: var(--v2-font-1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance-figure.primary[_ngcontent-ng-c2845604611]   .balance-value[_ngcontent-ng-c2845604611] {
+  font-size: 1.75em;
+}
+
+.balance-value[_ngcontent-ng-c2845604611]   app-wallet-balance[_ngcontent-ng-c2845604611], 
+.balance-value[_ngcontent-ng-c2845604611]   app-balance-display[_ngcontent-ng-c2845604611] {
+  display: inline-block;
+}
+
+.balance-card[_ngcontent-ng-c2845604611]     .stats-card {
+  overflow: visible;
+  overflow-x: clip;
+}
+
+.balance-value[_ngcontent-ng-c2845604611]     .tooltiptext {
+  top: calc(100% + 0.75em);
+}
+
+.balance-pending[_ngcontent-ng-c2845604611] {
+  color: var(--v2-dark-blue-1);
+}
+
+.balance-actions[_ngcontent-ng-c2845604611] {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4em;
+}
+
+.balance-payout[_ngcontent-ng-c2845604611] {
+  margin: 0;
+  font-family: inherit;
+}
+
+.balance-hint[_ngcontent-ng-c2845604611] {
+  max-width: 16em;
+  font-size: 0.75em;
+  line-height: 1.4;
+  text-align: right;
+  color: var(--v2-dark-blue-1);
+}
+
+.wallet-tabs[_ngcontent-ng-c2845604611] {
+  margin-top: 1em;
+}
+
+.wallet-tabs[_ngcontent-ng-c2845604611]   .tab-nav-items[_ngcontent-ng-c2845604611] {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.wallet-tabs[_ngcontent-ng-c2845604611]   .tab-nav-items[_ngcontent-ng-c2845604611]::-webkit-scrollbar {
+  display: none;
+}
+
+.wallet-tabs[_ngcontent-ng-c2845604611]   .tab-nav-item[_ngcontent-ng-c2845604611] {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.6em 1.1em;
+  font-size: 0.8125em;
+}
+
+@media only screen and (max-width: 800px) {
+  .wallet-header[_ngcontent-ng-c2845604611] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75em;
+  }
+
+  .wallet-heading[_ngcontent-ng-c2845604611] {
+    flex: 0 0 auto;
+  }
+
+  .wallet-controls[_ngcontent-ng-c2845604611] {
+    justify-content: space-between;
+  }
+
+  .wallet-controls[_ngcontent-ng-c2845604611]   .wallet-refresh[_ngcontent-ng-c2845604611] {
+    width: 2.65em;
+    height: 2.65em;
+  }
+
+  .balance-figures[_ngcontent-ng-c2845604611] {
+    flex-basis: 100%;
+    gap: 0.5em 1.25em;
+  }
+
+  .balance-actions[_ngcontent-ng-c2845604611] {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .balance-hint[_ngcontent-ng-c2845604611] {
+    max-width: none;
+    text-align: left;
+  }
+
+  .wallet-tabs[_ngcontent-ng-c2845604611]   .tab-nav-item[_ngcontent-ng-c2845604611] {
+    flex: 1 1 auto;
+    padding: 0.7em 0.5em;
+  }
+}
+
+@media only screen and (max-width: 500px) {
+  .wallet-heading[_ngcontent-ng-c2845604611] {
+    display: none;
+  }
+
+  .wallet-header[_ngcontent-ng-c2845604611] {
+    margin-bottom: 0.75em;
+  }
+
+  .balance-figures[_ngcontent-ng-c2845604611] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9em 1em;
+  }
+
+  .balance-figure.primary[_ngcontent-ng-c2845604611] {
+    grid-column: 1/-1;
+  }
+
+  .balance-figure.primary[_ngcontent-ng-c2845604611]   .balance-value[_ngcontent-ng-c2845604611] {
+    font-size: 2em;
+  }
+
+  .balance-payout[_ngcontent-ng-c2845604611] {
+    width: 100%;
+    min-height: 2.75em;
+  }
+}

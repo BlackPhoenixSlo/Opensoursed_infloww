@@ -77,6 +77,19 @@ describe("useFanInsights", () => {
     expect(result.current.data?.chargeback_risk).toMatchObject({ paid_cents: 14500, reversed_cents: 500, pct: 3.4 });
   });
 
+  it("Cell mode: a Fansly fan asks every Cell for Fansly only", async () => {
+    cellsOn(true);
+    serve();
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ctx?: { cellId?: string }) =>
+      path.endsWith("/insights") ? Promise.resolve({ ...LOCAL, platform: "fansly" }) : base(path, ctx));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.data?.spending_power.spend_30d_cents).toBe(14000));
+    const asks = paths().filter((p) => p.startsWith("/admin/fan-insights/"));
+    expect(asks.length).toBe(2);
+    expect(asks.every((p) => p.includes("&platform=fansly"))).toBe(true);
+  });
+
   it("Cell mode, one Cell down: local numbers flagged partial, no error", async () => {
     cellsOn(true);
     serve("s03");
