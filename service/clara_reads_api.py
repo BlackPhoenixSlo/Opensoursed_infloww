@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from collections import Counter
 from datetime import datetime, timedelta
@@ -15,6 +14,7 @@ from chatters import assert_owner
 from db.engine import get_session
 from db.models import AiDecision, Employee, Fan, Message, created_at_text, parse_ts
 from isotime import iso_z
+from jsonsafe import load_dict as _load
 
 log = logging.getLogger("of-relay.clara_reads")
 router = APIRouter()
@@ -52,14 +52,6 @@ def _window(start: str | None, end: str | None, now: datetime) -> tuple[datetime
     if to - frm > WINDOW_MAX:
         raise HTTPException(status_code=422, detail="at most 7 days per call")
     return frm, to
-
-
-def _load(raw) -> dict:
-    try:
-        v = json.loads(raw or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return v if isinstance(v, dict) else {}
 
 
 def _fan_name(fan) -> str | None:

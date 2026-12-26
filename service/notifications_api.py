@@ -19,6 +19,7 @@ import events
 import platforms
 from auth import get_request_user, require_user
 from db.engine import delete_if_any, get_session
+from jsonsafe import load_dict as _body_json
 from db.models import (
     Account, AgencyNotification, ClockEvent, Employee, Fan, SettingsVersion, Shift, ShiftAssignment, User,
     UserAccount,
@@ -247,14 +248,6 @@ def _role_changes(before: dict[str, Any], after: dict[str, Any]) -> list[tuple[s
     if changed:
         out.append(("", "", ", ".join(changed)))
     return out
-
-
-def _body_json(body: bytes) -> dict[str, Any]:
-    try:
-        parsed = json.loads(body) if body else {}
-    except Exception:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 def _with_user_id(body: bytes) -> int | None:

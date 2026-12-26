@@ -15,7 +15,7 @@ def js_safe_ints(value: Any) -> Any:
     if isinstance(value, bool):
         return value
     if isinstance(value, int):
-        return str(value) if abs(value) > JS_MAX_SAFE_INT else value
+        return str(int(value)) if abs(value) > JS_MAX_SAFE_INT else value
     if isinstance(value, dict):
         out: dict[Any, Any] | None = None
         for k, v in value.items():
@@ -57,6 +57,8 @@ def js_safe_dumps(value: Any, **kwargs: Any) -> bytes:
     raw = json.dumps(value, **kwargs).encode("utf-8")
     if not _may_hold_unsafe_int(raw):
         return raw
+    if encode := kwargs.get("default"):
+        kwargs["default"] = lambda rich: js_safe_ints(encode(rich))
     return json.dumps(js_safe_ints(value), **kwargs).encode("utf-8")
 
 

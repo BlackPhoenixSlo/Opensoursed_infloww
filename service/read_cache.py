@@ -666,16 +666,14 @@ def _virtual_tags_for_sql(
     for t in ("fans", "messages", "clock_events"):
         if t not in lower_set:
             continue
-        if is_del or head.startswith(("REPLACE", "WITH")) or not single:
-            extra.extend(_VIRTUAL_ALL.get(t, ()))
-        elif head.startswith("INSERT"):
+        if not is_del and single and head.startswith("INSERT"):
             tags = set(_virtual_tags_for_insert_rows(t, ins_cols, ins_rows))
             if "ON CONFLICT" in upper and "DO UPDATE" in upper:
                 do_m = _DO_UPDATE_RE.search(ins_tail or cleaned)
                 upd_cols = _update_set_cols(_strip_sql_noise((ins_tail or cleaned)[do_m.end():])) if do_m else None
                 tags.update(_virtual_tags_for_update_cols(t, upd_cols))
             extra.extend(tags)
-        elif head.startswith("UPDATE"):
+        elif not is_del and single and head.startswith("UPDATE"):
             upd_cols = _update_set_cols(_strip_sql_noise(s))
             if t == "clock_events" and upd_cols is None:
                 if not _ONLY_LAST_SEEN_UPDATE.search(upper):
@@ -730,9 +728,6 @@ def _orm_insert_rows(stmt: Any) -> list[dict[str, Any]] | None:
         rows.append(row)
     return rows
 
-
-def _orm_insert_scopes(stmt: Any) -> frozenset[tuple[str, int | None]] | None:
-    return _scopes_from_rows(_orm_insert_rows(stmt))
 
 
 def _emit_orm_bucket(

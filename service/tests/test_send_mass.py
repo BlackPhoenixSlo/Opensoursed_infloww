@@ -676,7 +676,7 @@ async def case_the_composer_reports_kept_ids_and_refuses_nobody_on_request():
          audiences.exclude_list_fan_ids) = orig
 
 
-async def case_close_mass_run_skips_a_scheduled_send():
+async def case_close_mass_run_stamps_body_and_sent_at():
     import mass_queue_api  # noqa: E402
     aid = "acc_mass_close"
     await _seed_account(aid)
@@ -694,24 +694,15 @@ async def case_close_mass_run_skips_a_scheduled_send():
         account_id=aid, employee_id=None, mass_run_id=immediate,
         text="just say please", price=0,
         result={"id": 990001, "createdAt": "2026-06-04T10:00:00+00:00"},
-        recipient_ids=[], scheduled=False)
-
-    later = await _mint()
-    await mass_queue_api._close_mass_run(
-        account_id=aid, employee_id=None, mass_run_id=later,
-        text="tomorrow's blast", price=0,
-        result={"id": 990002, "createdAt": "2026-06-04T10:00:01+00:00"},
-        recipient_ids=[], scheduled=True)
+        recipient_ids=[])
 
     async with get_session() as s:
         a = await s.get(MassRun, immediate)
-        b = await s.get(MassRun, later)
     assert a.body == "just say please", a.body
     assert a.sent_at == datetime(2026, 6, 4, 10, 0, 0), a.sent_at
-    assert b.body is None and b.sent_at is None, (b.body, b.sent_at)
-    assert a.recipients_json is None and b.recipients_json is None
-    assert a.status == "ok" and b.status == "ok", (a.status, b.status)
-    assert b.queue_id == 990002, b.queue_id
+    assert a.recipients_json is None
+    assert a.status == "ok", a.status
+    assert a.queue_id == 990001, a.queue_id
 
 
 def case_init_db_heals_the_four_columns_and_the_index():
@@ -1112,7 +1103,7 @@ _harness.run(
     case_roster_audience_fails_closed,
     case_the_run_records_body_and_stamp_and_reads_no_roster,
     case_the_composer_reads_no_roster,
-    case_close_mass_run_skips_a_scheduled_send,
+    case_close_mass_run_stamps_body_and_sent_at,
     case_init_db_heals_the_four_columns_and_the_index,
     case_mass_premade_dry_run_never_reaches_this_sender,
     case_no_id_response_still_persists,

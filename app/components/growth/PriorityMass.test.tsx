@@ -49,7 +49,7 @@ function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <PriorityMassComposer open onClose={() => {}} initialAccountId={ACCOUNT} />
+      <PriorityMassComposer onClose={() => {}} initialAccountId={ACCOUNT} />
     </QueryClientProvider>,
   );
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hey {name}" } });
@@ -140,7 +140,7 @@ describe("PriorityMassComposer — once touched, Escape stays off until it close
     const onClose = vi.fn();
     render(
       <QueryClientProvider client={qc}>
-        <PriorityMassComposer open onClose={onClose} initialAccountId={ACCOUNT} />
+        <PriorityMassComposer onClose={onClose} initialAccountId={ACCOUNT} />
       </QueryClientProvider>,
     );
     fireEvent.click(box("VIP", 1));
@@ -158,7 +158,7 @@ describe("PriorityMassComposer — once touched, Escape stays off until it close
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(
         <QueryClientProvider client={qc}>
-          <PriorityMassComposer open onClose={onClose} initialAccountId={ACCOUNT} />
+          <PriorityMassComposer onClose={onClose} initialAccountId={ACCOUNT} />
         </QueryClientProvider>,
       );
       await waitFor(() => expect(box("MASSDMEXCLUDE", 1)).toBeChecked());
@@ -178,7 +178,7 @@ describe("PriorityMassComposer — Escape never drops a typed draft", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <PriorityMassComposer open onClose={onClose} initialAccountId={ACCOUNT} />
+        <PriorityMassComposer onClose={onClose} initialAccountId={ACCOUNT} />
       </QueryClientProvider>,
     );
   }
@@ -290,7 +290,7 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <PriorityMassComposer open onClose={onClose} initialAccountId={ACCOUNT} preset={{ allModels: true }} />
+        <PriorityMassComposer onClose={onClose} initialAccountId={ACCOUNT} preset={{ allModels: true }} />
       </QueryClientProvider>,
     );
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: " hey {name} " } });

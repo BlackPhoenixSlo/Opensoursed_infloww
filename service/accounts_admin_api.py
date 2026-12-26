@@ -19,6 +19,7 @@ import etag_wire
 import leak_cells
 import left_creators
 import live_rev
+import platforms
 import proxies as proxy_registry
 import proxy_health
 import relay_cache
@@ -34,6 +35,7 @@ from auth import assert_account_owned, get_request_token, require_actor_account_
 from chat_window import held_window as held_window, patch_window as patch_window, provisional_window
 from chatters import get_request_chatter as _get_request_chatter
 from db import account_purge
+from platform_metadata import PASTED_SESSION_PLATFORMS
 from relay_host import assemble_chats_page as _assemble_chats_page
 from relay_host import chats_window_fetched_at as _chats_window_fetched_at
 from relay_host import get_request_user as _get_request_user
@@ -194,40 +196,22 @@ def bootstrap_session(request: Request, body: _BootstrapBody = Body(...)) -> dic
     }
 
 
-class _FanslySessionBody(BaseModel):
-    """The Fansly session blob the login-capture extension copies to the
-    clipboard (see loginExtensionMulti/fansly_bridge.js)."""
-    token: str = Field(..., description="Fansly authorization token")
-    id: str | None = Field(None, description="fansly-session-id")
-    accountId: str = Field(..., description="the creator account id (ours)")
-    device_id: str | None = Field(None, description="fansly-client-id")
-    user_agent: str = Field(..., description="must match the capturing browser")
-    accept_language: str | None = None
-    check_key: str | None = None
-    nickname: str | None = Field(None, description="friendly label for the switcher")
-    make_active: bool = Field(True)
+def paste_route(router: APIRouter, key: str, backend) -> None:
+    def endpoint(body=Body(...)):
+        try:
+            account_id, session = backend.paste_session(body)
+        except backend.SessionRefused as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return _link_pasted(key, backend, session, account_id, nickname=body.nickname, make_active=body.make_active)
+
+    endpoint.__name__ = endpoint.__qualname__ = f"bootstrap_{key}_session"
+    endpoint.__doc__ = backend.paste_session.__doc__
+    endpoint.__annotations__ = {"body": backend.PasteBody, "return": dict[str, Any]}
+    router.add_api_route(f"/admin/session/{key}", endpoint, methods=["POST"], dependencies=[Depends(credential_write)])
 
 
-@router.post("/admin/session/fansly", dependencies=[Depends(credential_write)])
-def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, Any]:
-    """Register a Fansly account from a captured session blob.
-
-    The Fansly twin of /admin/session/bootstrap's paste-curl mode — but there
-    is no curl and no signing to derive: the session is a small JSON blob the
-    extension lifts out of the fansly.com tab. Nothing is written until the
-    token's own `me()` answers as `accountId` (else 400) and the id is no other
-    Platform's Creator (else 409); then the blob lands beside the OF accounts,
-    the meta gets platform="fansly" + the creator's display name, and the same
-    post_bootstrap_hooks the OF path runs evict, reload and restart the pump."""
-    import fansly_backend
-
-    account_id = str(body.accountId)
-    session = fansly_backend.session_blob(
-        token=body.token, session_id=body.id, account_id=account_id, device_id=body.device_id,
-        user_agent=body.user_agent, accept_language=body.accept_language, check_key=body.check_key,
-    )
-    return _link_pasted("fansly", fansly_backend, session, account_id,
-                        nickname=body.nickname, make_active=body.make_active)
+for _key in PASTED_SESSION_PLATFORMS.values():
+    paste_route(router, _key, platforms.get(_key).backend)
 
 
 def _assert_paste_allowed(account_id: str | None, *, platform: str = "onlyfans") -> None:
@@ -314,32 +298,6 @@ def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, 
 
     return {"ok": True, "account_id": account_id, "platform": platform_key,
             "name": me.get("name") or me.get("username")}
-
-
-class _PrivacySessionBody(BaseModel):
-    token: str = Field(..., description="privacy.com.br session JWT")
-    accountId: str = Field(..., description="the creator account id (ours)")
-    user_agent: str = Field(..., description="the capturing browser's user agent")
-    nickname: str | None = Field(None, description="friendly label for the switcher")
-    make_active: bool = Field(True)
-
-
-@router.post("/admin/session/privacy", dependencies=[Depends(credential_write)])
-def bootstrap_privacy_session(body: _PrivacySessionBody = Body(...)) -> dict[str, Any]:
-    import privacy_backend
-
-    account_id = str(body.accountId)
-    session = privacy_backend.session_blob(token=body.token)
-    try:
-        token_id = privacy_backend.creator_id(session)
-    except privacy_backend.SessionRefused as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if token_id != account_id:
-        raise HTTPException(status_code=400,
-                            detail=f"this session belongs to privacy.com.br account {token_id}, not {account_id}")
-    return _link_pasted(privacy_backend.KEY, privacy_backend, session, account_id,
-                        nickname=body.nickname, make_active=body.make_active)
-
 
 
 @router.get("/admin/accounts")

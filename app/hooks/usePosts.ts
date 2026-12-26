@@ -82,7 +82,7 @@ export function usePosts(accountId: string | null) {
 
 export type FeedMediaType = "all" | "photo" | "video";
 
-interface FeedPage {
+export interface FeedPage {
   posts: OFPost[];
   hasMore: boolean;
   nextCursor: string | null;

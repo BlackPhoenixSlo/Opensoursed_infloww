@@ -61,14 +61,6 @@ export function enable(doc: Document, el: Element) {
   setAttr(doc, el, "title", null);
   setAttr(doc, el, "data-oi-wired", "");
 }
-export function currentTab(doc: Document, root: ParentNode, attr: string, key: string) {
-  for (const b of root.querySelectorAll<HTMLElement>(`[${attr}]`)) {
-    const on = b.getAttribute(attr) === key;
-    setClass(doc, b, "m-current", on);
-    setClass(doc, b, "m-no-pointer", on);
-    setAttr(doc, b, "tabindex", on ? "-1" : "0");
-  }
-}
 
 export function pickTabs(doc: Document, name: string, value: string) {
   for (const b of doc.querySelectorAll<HTMLElement>(`[data-oi-pick^='${name}:']:not([data-oi-href])`)) {

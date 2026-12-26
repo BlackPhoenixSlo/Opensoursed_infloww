@@ -18,7 +18,7 @@ from employees import AgencyContext, agency_contexts, cached_agency_contexts, ag
 import send_ops
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
-    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, RETIRED_FENCED_ROLE_IDS,
+    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, MANAGER_PAGES, RETIRED_FENCED_ROLE_IDS,
     RETIRED_ROLE_IDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
 )
 
@@ -389,52 +389,9 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/employees/shifts": ("Shift schedule", ("/admin/shifts", "/admin/stats/shift-sales", _BATCH_REASSIGN)),
 }
 
-FANSLY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "/fansly-manager/home": ("Homepage", (_ME, "/api/of/v2/posts")),
-    "/fansly-manager/profile": ("Profile", (_ME, "/api/of/v2/posts")),
-    "/fansly-manager/subscriptions": ("Subscriptions", (_ME,)),
-    "/fansly-manager/vault": ("Media Vault", (_ME, "/api/of/v2/vault/media", "/api/of/v2/vault/lists")),
-    "/fansly-manager/scheduled": ("Scheduled Posts", (_ME, "/api/of/v2/schedules", "/api/of/v2/messages/queue")),
-    "/fansly-manager/lists": ("Lists", (_ME, "/api/of/v2/lists")),
-    "/fansly-manager/bookmarks": ("Bookmarks", (_ME,)),
-    "/fansly-manager/messages": ("Messages", (_ME, "/api/of/v2/chats")),
-    "/fansly-manager/notifications": ("Notifications", (_ME,)),
-    "/fansly-manager/creator": ("Creator Dashboard", (
-        _ME, "/api/of/v2/subscriptions/count", "/admin/stats/revenue")),
-    "/fansly-manager/earning-statistics": ("Earning Statistics", (_ME, "/admin/stats/revenue")),
-    "/fansly-manager/statistics": ("Profile Statistics", (_ME,)),
-    "/fansly-manager/tracking-links": ("Tracking Links", (_ME,)),
-    "/fansly-manager/settings": ("Settings", (_ME,)),
-}
-FANVUE_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "/fanvue-manager/messages": ("Fanvue messages", (_ME, "/api/of/v2/chats")),
-    "/fanvue-manager/vault": ("Fanvue vault", (_ME, "/api/of/v2/vault/media", "/api/of/v2/vault/lists")),
-    "/fanvue-manager/lists": ("Fanvue lists", (_ME, "/api/of/v2/lists", "/api/of/v2/subscribers")),
-    "/fanvue-manager/insights": ("Fanvue insights", (
-        _ME, "/api/of/v2/earnings", "/api/of/v2/payouts/stats", _SUBS_CHART,
-        "/api/of/v2/subscriptions/subscribers/top", "/api/of/v2/insights")),
-    "/fanvue-manager/queue": ("Fanvue queue", (
-        _ME, "/api/of/v2/schedules", "/api/of/v2/schedules/later", "/api/of/v2/messages/queue")),
-    "/fanvue-manager/notifications": ("Fanvue notifications", (_ME,)),
-    "/fanvue-manager/tracking-links": ("Fanvue tracking links", ("/admin/of-tracking-links",)),
-}
-PRIVACY_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "/privacy-manager/home": ("Homepage", (_ME,)),
-    "/privacy-manager/profile": ("Profile", (_ME,)),
-    "/privacy-manager/chat": ("Messages", (_ME,)),
-    "/privacy-manager/myprivacy": ("Statements", (_ME,)),
-    "/privacy-manager/banco": ("Bank", (_ME,)),
-    "/privacy-manager/vault": ("Media Vault", (_ME,)),
-    "/privacy-manager/colecoes": ("Collections", (_ME,)),
-    "/privacy-manager/agendado": ("Scheduled Posts", (_ME,)),
-    "/privacy-manager/creator-hub": ("Notifications", (_ME,)),
-    "/privacy-manager/follow": ("Followers", (_ME,)),
-    "/privacy-manager/settings": ("Settings", (_ME,)),
-}
-PLATFORM_PAGES = (FANSLY_PAGES, FANVUE_PAGES, PRIVACY_PAGES)
-for _platform_pages in PLATFORM_PAGES:
-    PAGE_MAP.update(_platform_pages)
-_PAGE_PLATFORM = {page: page.split("/")[1].removesuffix("-manager") for pages in PLATFORM_PAGES for page in pages}
+for _manager_pages in MANAGER_PAGES.values():
+    PAGE_MAP.update({page: (label, prefixes) for page, (label, prefixes, _) in _manager_pages.items()})
+_PAGE_PLATFORM = {page: key for key, pages in MANAGER_PAGES.items() for page in pages}
 assert set(_PAGE_PLATFORM.values()) <= set(platforms.KEYS), _PAGE_PLATFORM
 
 UNMAPPED: dict[str, str] = {
@@ -529,9 +486,7 @@ READ_ONLY_GRANTS: dict[str, frozenset[str]] = {
                               "/admin/saved-replies/fan-sent"}),
     "/of-manager/home": frozenset({"/api/of/v2/lists"}),
     "/growth/tracking-links": frozenset({"/api/of/v2/lists"}),
-    **{href: frozenset(prefixes) for href, (_, prefixes) in FANSLY_PAGES.items()},
-    **{href: frozenset(prefixes) for href, (_, prefixes) in FANVUE_PAGES.items()},
-    **{href: frozenset(prefixes) for href, (_, prefixes) in PRIVACY_PAGES.items()},
+    **{href: frozenset(prefixes) for pages in MANAGER_PAGES.values() for href, (_, prefixes, _) in pages.items()},
 }
 
 
@@ -847,10 +802,10 @@ async def role_holders(role_id: str) -> set[int]:
     return out
 
 
-def _platform_fitted(pages: tuple[str, ...], account_ids: list[str | None]) -> tuple[str, ...]:
-    if not any(_PAGE_PLATFORM.get(p) for p in pages) or not (named := [a for a in account_ids if a]):
+def _platform_fitted(pages: tuple[str, ...], account_ids: list[str | None], chatter) -> tuple[str, ...]:
+    if not any(_PAGE_PLATFORM.get(p) for p in pages):
         return pages
-    keys = {platforms.for_account(a).key for a in named}
+    keys = {platforms.for_account(a).key for a in [a for a in account_ids if a] or chatter.account_ids}
     return tuple(p for p in pages if (key := _PAGE_PLATFORM.get(p)) is None or keys == {key})
 
 
@@ -880,7 +835,7 @@ async def route_refusal(
         return None, []
     try:
         action = route_action(method, path, query)
-        fitted = _platform_fitted(pages, account_ids)
+        fitted = _platform_fitted(pages, account_ids, chatter)
         for ctx in contexts:
             # a missing blob key raises (500) rather than allow
             blob = roles[ctx.agency_user_id]
@@ -932,6 +887,11 @@ async def is_retired_fenced_chatter(chatter_id: str, owner_ids: Iterable[str]) -
     return any(is_retired_fenced_assignment(roles[uid], eid) for uid, eid in emps)
 
 
+# These drop the agencies that do not grant the page themselves (`scoped_employee_ids`).
+_EMPLOYEE_SCOPED_STATS = frozenset({
+    "/admin/stats/per-employee", "/admin/stats/chatting-stats", "/admin/stats/sales-records"})
+
+
 async def role_enforcement_middleware(request, call_next):
     pages = route_pages(request.url.path, request.method)
     if not pages and (agency_chatter() is None or _retired_fenced_path_allowed(request.url.path)):
@@ -941,6 +901,11 @@ async def role_enforcement_middleware(request, call_next):
                             *request.query_params.getlist("account_id"),
                             _path_account_id(request.url.path),
                             *_ai_replies_account_ids(request)) or [None]
+    # Stats reads ignore the header: with no ?account_id= they sum every Creator the chatter has.
+    if (request.method == "GET" and request.url.path.startswith("/admin/stats/")
+            and request.url.path not in _EMPLOYEE_SCOPED_STATS
+            and not split_account_ids(request.query_params.get("account_id"))):
+        ids = [None]
     refusal, contexts = await route_refusal(pages, request.method, request.url.path, ids,
                                             request.query_params)
     if refusal is not None:

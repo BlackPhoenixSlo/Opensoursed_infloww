@@ -23,7 +23,6 @@ import {
   registerOpenFan,
   resetStoragePrefixOrder,
   STORAGE_LRU_PREFIX,
-  touchStorageKey,
   trimStoragePrefix,
 } from "@/lib/boundedStoragePrefix";
 import { useFanLanguage } from "@/lib/fanLanguage";
@@ -116,7 +115,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     const pref = "test:lru:";
     for (const id of ["a1:z9", "a1:m5", "a1:a1"]) {
       window.localStorage.setItem(`${pref}${id}`, "1");
-      touchStorageKey(pref, `${pref}${id}`, 3);
+      trimStoragePrefix(pref, `${pref}${id}`, 3);
     }
     expect(JSON.parse(window.localStorage.getItem(`${STORAGE_LRU_PREFIX}${pref}`)!)).toEqual(["a1:z9", "a1:m5", "a1:a1"]);
 
@@ -140,7 +139,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     for (let i = 1; i <= 5; i++) {
       const k = `${pref}a1:${i}`;
       window.localStorage.setItem(k, String(i));
-      touchStorageKey(pref, k, 5);
+      trimStoragePrefix(pref, k, 5);
     }
 
     vi.resetModules();
@@ -227,7 +226,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     for (let i = 1; i <= 4; i++) {
       const k = `${pref}a1:${i}`;
       window.localStorage.setItem(k, String(i));
-      touchStorageKey(pref, k, 4);
+      trimStoragePrefix(pref, k, 4);
     }
 
     vi.resetModules();
@@ -293,7 +292,7 @@ describe("NH4 bounded localStorage prefixes", () => {
     for (let i = 1; i <= 4; i++) {
       const k = `${pref}a1:${i}`;
       window.localStorage.setItem(k, String(i));
-      touchStorageKey(pref, k, 4);
+      trimStoragePrefix(pref, k, 4);
     }
     const release = registerOpenFan("a1", 1);
     try {

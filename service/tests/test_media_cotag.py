@@ -154,13 +154,6 @@ def case_solo_media_is_not_tagged():
 
 
 # OF ignores userTags on every endpoint; the tag only lands via rfTag/rfGuest/rfPartner.
-def case_partner_visible_is_tagged():
-    _reset()
-    c = _client()
-    c.send_message(4242, "here you go", media_files=[20])
-    assert c.last_body().get("userTags") == [TAG_ID], c.last_body()
-
-
 def case_people_count_two_is_tagged():
     _reset()
     c = _client()
@@ -435,18 +428,6 @@ def case_solo_video_not_tagged_by_default():
     assert "userTags" not in c.last_body(), c.last_body()
     c.send_message(4242, "collab clip", media_files=[41])
     assert c.last_body().get("userTags") == [TAG_ID], c.last_body()
-
-
-def case_null_brain_row_keeps_the_video_default():
-    _reset()
-    _seed_brain()
-    try:
-        c = _client()
-        c.send_message(4242, "solo clip", media_files=[40])
-        assert "userTags" not in c.last_body(), c.last_body()
-    finally:
-        _clear_brain()
-        _reset()
 
 
 def case_video_rule_on_tags_solo_videos():

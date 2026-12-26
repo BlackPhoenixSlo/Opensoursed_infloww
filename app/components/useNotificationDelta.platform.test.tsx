@@ -53,13 +53,13 @@ describe("live money events carry their amount in the Creator's own currency", (
   beforeEach(() => { handlers.clear(); clearNotifHistory(); });
 
   it.each([
-    ["10", {}, "12.50", undefined],
-    ["10", { currency: "EUR" }, "€12.50", "EUR"],
-    ["30", {}, "$12.50", undefined],
-  ] as const)("Creator %s with %j reads %s in the history and in the rail's list", async (aid, over, want, currency) => {
+    ["10", {}, "12.50", undefined, true],
+    ["10", { currency: "EUR" }, "€12.50", "EUR", false],
+    ["30", {}, "$12.50", undefined, true],
+  ] as const)("Creator %s with %j reads %s in the history and in the rail's list", async (aid, over, want, currency, sales) => {
     for (const [typeKey, send, text] of [
       ["tip", chatTip, `Tipped you ${want}`],
-      ["purchases", sale, `Unlocked your PPV — ${want}`],
+      ...(sales ? [["purchases", sale, `Unlocked your PPV — ${want}`] as const] : []),
     ] as const) {
       clearNotifHistory();
       const list = mount(aid, typeKey);

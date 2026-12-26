@@ -27,6 +27,7 @@ import manual_ppv
 import platforms
 import relay_hooks
 import tx_rollup
+from jsonsafe import load_dict as _safe_load_obj
 from of_coerce import json_list
 
 # Gross-paid, not settled-only: OF holds new PPV pending ~7 days, so settled-only hides a fresh purchase
@@ -104,8 +105,8 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
         "partner_name": f.partner_name,
         "has_kids": f.has_kids,
         "family_names": _safe_load_obj(f.family_names),
-        "pets": _safe_load_array(f.pets),
-        "recent_events_timeline": _safe_load_array(f.recent_events_timeline),
+        "pets": json_list(f.pets),
+        "recent_events_timeline": json_list(f.recent_events_timeline),
         "mood_at_last_message": f.mood_at_last_message,
         "sentiment_trend": f.sentiment_trend,
         "relationship_stage": f.relationship_stage,
@@ -159,16 +160,6 @@ def _pic_rating_json(raw: str | None) -> dict[str, Any] | None:
     return {"rating": ratings[0], "history": ratings[1:], "state": state}
 
 
-def _safe_load_obj(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        v = json.loads(raw)
-        return v if isinstance(v, dict) else {}
-    except (ValueError, TypeError):
-        return {}
-
-
 def _with_persona_claims(row: dict[str, Any], f: Fan) -> dict[str, Any]:
     # Both halves use parse_persona_claims (clips each claim), else the drawer shows a long claim as current and struck-through
     from automations._persona import parse_persona_claims, resolved_claims
@@ -181,16 +172,6 @@ def _with_persona_claims(row: dict[str, Any], f: Fan) -> dict[str, Any]:
             location_claimed=f.persona_location_claimed,
             job_claimed=f.persona_job_claimed),
     }
-
-
-def _safe_load_array(raw: str | None) -> list[Any]:
-    if not raw:
-        return []
-    try:
-        v = json.loads(raw)
-        return v if isinstance(v, list) else []
-    except (ValueError, TypeError):
-        return []
 
 
 _RELATIONSHIP_STATUSES = frozenset({

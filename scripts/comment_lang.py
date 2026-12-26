@@ -483,21 +483,10 @@ def tree_facts(tree: ast.Module) -> TreeFacts:
     return f
 
 
-def _facts(text: str) -> dict:
+def _facts_from_tree(tree: ast.Module, tf: TreeFacts) -> dict:
     classes: list[tuple[str, list[str]]] = []
     aliases: list[tuple[str, str]] = []
     endpoints: set[str] = set()
-    try:
-        tree = ast.parse(_split_bom(text)[1])
-    except (SyntaxError, ValueError):
-        for m in _CLASS_RE.finditer(text):
-            classes.append((m.group(1), re.findall(r"(\w+)\s*(?:\[[^\]]*\])?\s*(?:,|$)", m.group(2))))
-        endpoints |= set(re.findall(r"\b(\w+)\b", " ".join(
-            re.findall(rf"(?:{'|'.join(sorted(ENDPOINT_CALLS))})\(([^)]*)", text))))
-        return {"doc": set(), "self_doc": False, "unresolved": bool(DOC_FALLBACK.search(text)),
-                "classes": classes, "aliases": aliases, "endpoints": endpoints, "src": set(),
-                "src_unresolved": False, "doc_modules": set()}
-    tf = tree_facts(tree)
     for n in ast.walk(tree):
         if isinstance(n, ast.ClassDef):
             classes.append((n.name, [b for b in map(_name, n.bases) if b]
@@ -519,16 +508,26 @@ def _facts(text: str) -> dict:
             "doc_modules": tf.doc_modules}
 
 
+def _facts(text: str) -> dict:
+    try:
+        tree = ast.parse(_split_bom(text)[1])
+    except (SyntaxError, ValueError):
+        classes: list[tuple[str, list[str]]] = []
+        endpoints: set[str] = set()
+        for m in _CLASS_RE.finditer(text):
+            classes.append((m.group(1), re.findall(r"(\w+)\s*(?:\[[^\]]*\])?\s*(?:,|$)", m.group(2))))
+        endpoints |= set(re.findall(r"\b(\w+)\b", " ".join(
+            re.findall(rf"(?:{'|'.join(sorted(ENDPOINT_CALLS))})\(([^)]*)", text))))
+        return {"doc": set(), "self_doc": False, "unresolved": bool(DOC_FALLBACK.search(text)),
+                "classes": classes, "aliases": [], "endpoints": endpoints, "src": set(),
+                "src_unresolved": False, "doc_modules": set()}
+    return _facts_from_tree(tree, tree_facts(tree))
+
+
 _PY_FACTS: dict[str, dict] = {}
 
 
-def py_context(texts: list[str]) -> PyContext:
-    missing = [t for t in dict.fromkeys(texts) if t not in _PY_FACTS]
-    cached = {t: _PY_FACTS[t] for t in texts if t in _PY_FACTS}
-    cached.update(zip(missing, pmap(_facts, missing)))
-    _PY_FACTS.clear()
-    _PY_FACTS.update(cached)
-    facts = [cached[t] for t in texts]
+def _build_py_context(facts: list[dict]) -> PyContext:
     names = set(MODEL_BASES)
     for f in facts:
         if f["self_doc"]:
@@ -552,6 +551,15 @@ def py_context(texts: list[str]) -> PyContext:
                      {m for f in facts for m in f["doc_modules"]})
 
 
+def py_context(texts: list[str]) -> PyContext:
+    missing = [t for t in dict.fromkeys(texts) if t not in _PY_FACTS]
+    cached = {t: _PY_FACTS[t] for t in texts if t in _PY_FACTS}
+    cached.update(zip(missing, pmap(_facts, missing)))
+    _PY_FACTS.clear()
+    _PY_FACTS.update(cached)
+    return _build_py_context([cached[t] for t in texts])
+
+
 def _module_name(path: str) -> str:
     p = Path(path)
     return p.parent.name if p.stem == "__init__" else p.stem
@@ -567,21 +575,35 @@ def _keeps_doc(d: ast.expr) -> bool:
     return _decorator_attr(d) in ROUTE_ATTRS or _name(d) in TOOL_DECORATORS
 
 
-def protected_keys(path: str, tree: ast.Module, ctx: PyContext, tf: TreeFacts) -> set[str] | None:
-    if ctx.all_docs or tf.reads_docs or _module_name(path) in ctx.doc_names:
-        return None
+def py_comment_allowed(line: int, s: str) -> bool:
+    return bool(line == 1 and s.startswith("#!") or line <= 2 and PY_CODING.search(s) or PY_DIRECTIVE.search(s))
+
+
+def all_docs_protected(path: str, ctx: PyContext, reads_docs: bool) -> bool:
+    if ctx.all_docs or reads_docs or _module_name(path) in ctx.doc_names:
+        return True
     if ctx.doc_modules and path.endswith(".py"):
         module = "/" + path.removesuffix(".py").removesuffix("/__init__")
-        if any(module.endswith("/" + name) for name in ctx.doc_modules):
-            return None
+        return any(module.endswith("/" + name) for name in ctx.doc_modules)
+    return False
+
+
+def name_keeps_doc(is_class: bool, name: str, ctx: PyContext) -> bool:
+    if is_class:
+        return name in ctx.model_names or name in ctx.doc_names or name in ctx.endpoint_names
+    return name in ctx.endpoint_names or name in ctx.doc_names
+
+
+def protected_keys(path: str, tree: ast.Module, ctx: PyContext, tf: TreeFacts) -> set[str] | None:
+    if all_docs_protected(path, ctx, tf.reads_docs):
+        return None
     keep: set[str] = set()
     for key, n in owners(tree):
         if isinstance(n, ast.ClassDef):
-            if n.name in ctx.model_names or n.name in ctx.doc_names or n.name in ctx.endpoint_names:
+            if name_keeps_doc(True, n.name, ctx):
                 keep.add(key)
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if n.name in ctx.endpoint_names or n.name in ctx.doc_names or any(
-                    _keeps_doc(d) for d in n.decorator_list):
+            if name_keeps_doc(False, n.name, ctx) or any(_keeps_doc(d) for d in n.decorator_list):
                 keep.add(key)
     return keep
 
@@ -616,7 +638,7 @@ def py_scan(path: str, text: str, ctx: PyContext) -> Scan:
         a = offs[l - 1] + c
         if tok.type == tokenize.COMMENT:
             s = tok.string
-            allowed = bool(l == 1 and s.startswith("#!") or l <= 2 and PY_CODING.search(s) or PY_DIRECTIVE.search(s))
+            allowed = py_comment_allowed(l, s)
             scan.comments.append(Comment(off + a, off + offs[el - 1] + ec, l, el, s, allowed,
                                          bisect_left(code, a), not lines[l - 1][:c].strip(),
                                          min(l, 3) if allowed and PY_PLACED.search(s) else 0))

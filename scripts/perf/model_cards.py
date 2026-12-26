@@ -74,7 +74,7 @@ def _build_next(dist_dir: str) -> None:
     env["NEXT_DIST_DIR"] = dist_dir
     env["RELAY_URL"] = "http://127.0.0.1:18787"
     r = subprocess.run(
-        ["pnpm", "exec", "next", "build", "--turbopack"],
+        ["pnpm", "exec", "next", "build", "--webpack"],
         cwd=str(ROOT / "app"),
         env=env,
         capture_output=True,

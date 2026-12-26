@@ -17,9 +17,10 @@ let chatterOnly = false;
 vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => chatterOnly }));
 
 import Page from "./page";
+import { withFlags } from "@/test-support/flags";
 
 beforeEach(() => {
-  flags = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  flags = withFlags({ fansly_manager: true, fanvue_manager: true });
   granted = null;
   chatterOnly = false;
   nav.search = "";
@@ -56,7 +57,7 @@ describe("/fanvue-manager", () => {
   });
 
   it("with the flag off: not available, no landing", () => {
-    flags = { fansly_manager: true, fanvue_manager: false, leak_tracker: false, privacy_manager: false };
+    flags = withFlags({ fansly_manager: true });
     render(<Page />);
     expect(screen.getByText("Fanvue Manager is not available.")).toBeInTheDocument();
     expect(nav.replace).not.toHaveBeenCalled();

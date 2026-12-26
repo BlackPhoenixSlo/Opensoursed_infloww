@@ -6,13 +6,14 @@ from typing import Any
 
 import events_decide as ed
 from js_safe_json import js_safe_dumps
+from wire_shape import VIDEO_SOURCES, filled, media_files, obj, rows
 
 CONNECTED = b": connected\n\n"
 _COMPACT = (",", ":")
 
 _MSG_SCALAR_KEYS = (
     "id", "text", "createdAt", "mediaCount", "price", "isFree", "isTip",
-    "tipAmount", "tipText", "isOpened", "isLiked", "isPinned", "canBePinned",
+    "tipAmount", "currency", "tipText", "isOpened", "isLiked", "isPinned", "canBePinned",
     "chatUserId", "isFromQueue", "giphyId",
 )
 _USER_SLIM_KEYS = ("id", "name", "displayName", "username", "avatar")
@@ -21,122 +22,34 @@ _TOAST_SCALAR_KEYS = ("id", "type", "text", "description", "title", "createdAt",
 _CHAT_MSG_LINK_RE = re.compile(r"/chats/chat/\d+/?\?(?:[^\s\"'<>#]*&(?:amp;)?)?firstId=(\d+)")
 
 
-def _pick(src: dict, keys: tuple[str, ...]) -> dict[str, Any]:
-    return {k: src[k] for k in keys if k in src and src[k] is not None}
+_files = media_files()
 
 
-def _slim_file_variant(
-    v: Any, *, keep_options: bool = False, keep_duration: bool = False,
-) -> dict[str, Any] | None:
-    if not isinstance(v, dict):
-        return None
-    out: dict[str, Any] = {}
-    if v.get("url"):
-        out["url"] = v["url"]
-    if keep_duration and v.get("duration") is not None:
-        out["duration"] = v["duration"]
-    if keep_options and isinstance(v.get("options"), list) and v["options"]:
-        opts = [{"url": o["url"]} for o in v["options"] if isinstance(o, dict) and o.get("url")]
-        if opts:
-            out["options"] = opts
-    return out or None
-
-
-def slim_media(item: Any) -> Any:
-    if not isinstance(item, dict):
-        return item
-    out = _pick(item, _MEDIA_SCALAR_KEYS)
-    files = item.get("files")
-    if isinstance(files, dict):
-        sf: dict[str, Any] = {}
-        thumb = _slim_file_variant(files.get("thumb"))
-        preview = _slim_file_variant(files.get("preview"), keep_options=True)
-        full = _slim_file_variant(files.get("full"), keep_duration=True)
-        src = _slim_file_variant(files.get("source"))
-        if thumb:
-            sf["thumb"] = thumb
-        if preview:
-            sf["preview"] = preview
-        if not (thumb and thumb.get("url")) and not (preview and preview.get("url")):
-            sq = _slim_file_variant(files.get("squarePreview"))
-            if sq:
-                sf["squarePreview"] = sq
-        if full:
-            sf["full"] = full
-        if src:
-            sf["source"] = src
-        drm = files.get("drm")
-        if isinstance(drm, dict) and isinstance(drm.get("manifest"), dict):
-            man = {k: drm["manifest"][k] for k in ("hls", "dash") if drm["manifest"].get(k)}
-            if man:
-                sf["drm"] = {"manifest": man}
-        if sf:
-            out["files"] = sf
-    vs = item.get("videoSources")
-    if isinstance(vs, dict):
-        kept_vs = {k: v for k, v in vs.items() if k in ("240", "720") and v}
-        if kept_vs:
-            out["videoSources"] = kept_vs
+def _first_picture(files: Any) -> Any:
+    out = _files(files)
+    if out and "squarePreview" in out and ("thumb" in out or "url" in out.get("preview", ())):
+        del out["squarePreview"]
     return out
 
 
-def _slim_chat_message(msg: Any) -> Any:
-    if not isinstance(msg, dict):
-        return msg
-    out = _pick(msg, _MSG_SCALAR_KEYS)
-    fu = msg.get("fromUser")
-    if isinstance(fu, dict):
-        out["fromUser"] = _pick(fu, _USER_SLIM_KEYS)
-    tu = msg.get("toUser")
-    if isinstance(tu, dict) and tu.get("id") is not None:
-        out["toUser"] = {"id": tu["id"]}
-    media = msg.get("media")
-    if isinstance(media, list):
-        out["media"] = [slim_media(m) for m in media]
-    reply = msg.get("replyToMessage")
-    if isinstance(reply, dict):
-        r_out = _pick(reply, ("id", "text", "mediaCount"))
-        rfu = reply.get("fromUser")
-        if isinstance(rfu, dict):
-            r_out["fromUser"] = _pick(rfu, ("id", "name", "username"))
-        out["replyToMessage"] = r_out
-    return out
-
-
-def _slim_toast(t: Any) -> Any:
-    if not isinstance(t, dict):
-        return t
-    out = _pick(t, _TOAST_SCALAR_KEYS)
-    fu = t.get("fromUser")
-    if isinstance(fu, dict):
-        out["fromUser"] = _pick(fu, ("id", "name", "username", "avatar"))
-    ru = t.get("user")
-    if isinstance(ru, dict):
-        out["user"] = _pick(ru, ("id", "name", "username"))
-    data = t.get("data")
-    if isinstance(data, dict):
-        d_out: dict[str, Any] = {}
-        rel = data.get("relatedUser")
-        if isinstance(rel, dict):
-            r_slim = _pick(rel, ("id", "name", "username", "avatar"))
-            thumbs = rel.get("avatarThumbs")
-            if isinstance(thumbs, dict):
-                st = {k: thumbs[k] for k in ("c50", "c144") if thumbs.get(k)}
-                if st:
-                    r_slim["avatarThumbs"] = st
-            d_out["relatedUser"] = r_slim
-        if isinstance(data.get("replacements"), dict):
-            d_out["replacements"] = data["replacements"]
-        if d_out:
-            out["data"] = d_out
-        # Live WS toasts carry the subtype only as data.code.
-        if "subType" not in out and isinstance(data.get("code"), str):
-            out["subType"] = data["code"]
-    if t.get("type") in ("tip", "tips"):
-        mid = _chat_tip_message_id(t)
-        if mid is not None:
-            out["messageId"] = mid
-    return out
+slim_media = obj(*_MEDIA_SCALAR_KEYS, nulls=False, files=_first_picture, videoSources=VIDEO_SOURCES)
+_message = obj(
+    *_MSG_SCALAR_KEYS, nulls=False,
+    fromUser=obj(*_USER_SLIM_KEYS, nulls=False),
+    toUser=obj("id", nulls=False, keep_empty=False),
+    media=rows(slim_media, keep_others=True),
+    replyToMessage=obj("id", "text", "mediaCount", nulls=False, fromUser=obj("id", "name", "username", nulls=False)),
+)
+_toast_fields = obj(
+    *_TOAST_SCALAR_KEYS, nulls=False,
+    fromUser=obj("id", "name", "username", "avatar", nulls=False),
+    user=obj("id", "name", "username", nulls=False),
+    data=obj(
+        keep_empty=False,
+        relatedUser=obj("id", "name", "username", "avatar", nulls=False, avatarThumbs=filled("c50", "c144")),
+        replacements=lambda pairs: pairs if isinstance(pairs, dict) else None,
+    ),
+)
 
 
 def _chat_tip_message_id(t: dict) -> int | None:
@@ -152,15 +65,26 @@ def _chat_tip_message_id(t: dict) -> int | None:
     return None
 
 
+def _toast(t: Any) -> Any:
+    out = _toast_fields(t)
+    data = t.get("data")
+    # Live WS toasts carry the subtype only as data.code.
+    if "subType" not in out and isinstance(data, dict) and isinstance(data.get("code"), str):
+        out["subType"] = data["code"]
+    if t.get("type") in ("tip", "tips") and (mid := _chat_tip_message_id(t)) is not None:
+        out["messageId"] = mid
+    return out
+
+
+_queue = obj("id", "isCanceled", "total", "pending", "isDone", nulls=False)
+_CUTS = {"api2_chat_message": _message, "toasts": rows(_toast, keep_others=True), "chat_queue_update": _queue, "chat_queue_finish": _queue}
+
+
 def slim_sse_event(event: dict) -> dict:
     kind = ed.first_key(event)
-    if kind == "api2_chat_message" and isinstance(event.get(kind), dict):
-        return {**event, kind: _slim_chat_message(event[kind])}
-    if kind == "toasts" and isinstance(event.get(kind), list):
-        return {**event, kind: [_slim_toast(t) for t in event[kind]]}
-    if kind in ("chat_queue_update", "chat_queue_finish") and isinstance(event.get(kind), dict):
-        return {**event, kind: _pick(event[kind], ("id", "isCanceled", "total", "pending", "isDone"))}
-    return event
+    cut = _CUTS.get(kind)
+    slim = cut(event[kind]) if cut else None
+    return event if slim is None else {**event, kind: slim}
 
 
 class Frame(dict):

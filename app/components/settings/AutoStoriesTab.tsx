@@ -64,10 +64,7 @@ export default function AutoStoriesTab() {
   );
 
   const foldersQ = useVaultListsRevalidated(accountId);
-  const folders = useMemo(
-    () => (foldersQ.data?.list ?? []).filter((f) => (f.photosCount ?? 0) > 0),
-    [foldersQ.data],
-  );
+  const folders = (foldersQ.data?.list ?? []).filter((f) => (f.photosCount ?? 0) > 0);
 
   const [form, dispatch] = useReducer(autoStoriesReducer, DEFAULT_FORM);
   const set = (patch: Partial<FormState>) => dispatch({ type: "set", patch });

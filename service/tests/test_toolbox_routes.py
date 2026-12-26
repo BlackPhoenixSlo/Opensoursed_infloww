@@ -49,11 +49,6 @@ BODY_SAMPLES = {"auto_mass": {"account_id": "1", "every_hours": 24, "text": "hi"
                 "auto_story": {"account_id": "1", "every_hours": 24, "folder_id": 7}}
 
 
-def case_routes_exist() -> None:
-    for t in td.TOOLS:
-        _route(t)
-
-
 def case_args_match_route() -> None:
     for t in td.TOOLS:
         params = _route_params(t, _route(t))

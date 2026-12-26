@@ -41,7 +41,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
-const flags: FeatureFlags = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+const flags: FeatureFlags = withFlags({ fansly_manager: true, fanvue_manager: true });
 vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => flags }));
 
 const acct = (id: string, nickname: string): AccountMeta =>
@@ -56,6 +56,7 @@ vi.mock("@/components/ui/AccountAvatarPicture", () => ({ AccountAvatarPicture: (
 
 import Layout from "@/app/fanvue-manager/layout";
 import Page from "@/app/fanvue-manager/[section]/[[...path]]/page";
+import { withFlags } from "@/test-support/flags";
 
 let overrides: FixtureOverrides = {};
 let topImpl: ((p?: TopSpendersParams) => Promise<TopSpendersResp>) | null = null;

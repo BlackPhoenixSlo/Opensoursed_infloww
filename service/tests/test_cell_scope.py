@@ -364,7 +364,7 @@ def case_draft_states_name_what_release_1_switches_off():
     assert state("send_kinds", "story") == state("send_kinds", "vault_send") == state("send_kinds", "vault_carrier") == "works"
     assert f["S4S profiles and promo posts"]["state"] == "works"
     assert state("send_kinds", "composer") == state("routes", "GET /admin/full-ai/config") == "works"
-    assert f["Mass messages"]["state"] == "works"
+    assert f["Mass messages"]["state"] == "partial"
 
 
 

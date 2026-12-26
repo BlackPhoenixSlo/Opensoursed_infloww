@@ -180,9 +180,7 @@ export function MediaTile({
       }
     };
 
-    if (eager || cachedImg(identity)) {
-      start();
-    } else if (placeholderRef.current) {
+    if (!eager && !cachedImg(identity) && placeholderRef.current) {
       stopObserving = observeOnce(placeholderRef.current, () => {
         stopObserving = null;
         start();

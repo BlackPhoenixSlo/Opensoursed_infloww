@@ -158,6 +158,49 @@ def case_slim_vault_media_and_lists_on_fixtures():
     assert slim_vl["all"]["photosCount"] == vl["all"]["photosCount"]
 
 
+def case_wire_bytes_stay_at_the_measured_floor():
+    ceilings = {
+        ("slim_messages_page", "messages-thread.json"): 35_708,
+        ("slim_messages_page", "messages-chat-media-locked.json"): 10_509,
+        ("slim_chats_page", "messages-chats.json"): 9_443,
+        ("slim_chat_row", "messages-chat.json"): 1_216,
+        ("slim_vault_media", "vault-media-all.json"): 23_873,
+        ("slim_vault_lists", "vault-lists.json"): 6_475,
+    }
+    for (fn, fixture), most in ceilings.items():
+        out = getattr(of_chat_vault_slim, fn)(_load(fixture))
+        size = len(json.dumps(out, separators=(",", ":"), ensure_ascii=False).encode())
+        assert size <= most, (fn, fixture, size, most)
+
+
+def case_other_shapes_pass_through():
+    for fn in ("slim_messages_page", "slim_chats_page", "slim_chat_row", "slim_vault_media", "slim_vault_lists"):
+        for odd in (None, [], "x", {"error": {"code": 1}}, {"list": None}):
+            if fn in ("slim_chat_row", "slim_vault_media") and isinstance(odd, dict):
+                continue
+            assert getattr(of_chat_vault_slim, fn)(odd) is odd, (fn, odd)
+    assert of_chat_vault_slim.slim_chats_page({"chats": [{"id": 1, "x": 2}, None]}) == {"chats": [{"id": 1}, None]}
+    page = of_chat_vault_slim.slim_messages_page({"list": [{"id": 1, "media": [None, {"id": 2, "x": 1}]}]})
+    assert page == {"list": [{"id": 1, "media": [None, {"id": 2}]}]}
+
+
+def case_a_link_of_the_wrong_kind_is_dropped_and_a_blank_size_stays():
+    ok = {"url": "u", "width": 0, "height": "", "duration": ""}
+    for odd in (0, False, [], {}, ""):
+        bad = {"url": odd}
+        media = {"files": {"thumb": bad, "squarePreview": bad, "source": ok, "full": ok,
+                           "preview": {**bad, "options": [bad, {"url": "o"}, None]},
+                           "drm": {"manifest": {"hls": odd, "dash": "d"}}},
+                 "videoSources": {"720": odd, "240": "v"}}
+        files = {"preview": {"options": [{"url": "o"}]}, "full": ok, "source": {k: ok[k] for k in ("url", "width", "height")},
+                 "drm": {"manifest": {"dash": "d"}}}
+        assert of_chat_vault_slim.slim_media(media) == {"files": files, "videoSources": {"240": "v"}}, odd
+        assert of_chat_vault_slim.slim_media(media, has_stable_thumb=True)["files"] == files, odd
+    for odd in (0, False, [], {}, "", 7, ["x"]):
+        row = {"withUser": {"id": 1, "avatarThumbs": {"c50": odd, "c144": "a"}}}
+        assert of_chat_vault_slim.slim_chat_row(row) == {"withUser": {"id": 1, "avatarThumbs": {"c144": "a"}}}, odd
+
+
 def _ts_block_keys(rel_path: str, decl: str) -> set[str]:
     src = (REPO_ROOT / rel_path).read_text()
     m = re.search(rf"export {decl}\b[^{{]*\{{(.*?)\n\}};?", src, re.S)
@@ -208,6 +251,9 @@ def main():
     case_slim_messages_page_on_fixture()
     case_slim_chat_detail_on_fixture()
     case_slim_vault_media_and_lists_on_fixtures()
+    case_wire_bytes_stay_at_the_measured_floor()
+    case_other_shapes_pass_through()
+    case_a_link_of_the_wrong_kind_is_dropped_and_a_blank_size_stays()
     case_kept_keys_cover_app_readers()
     print("ALL PASS")
 

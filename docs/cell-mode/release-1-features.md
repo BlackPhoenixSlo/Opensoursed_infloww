@@ -9,14 +9,14 @@ Measured in the [10b container drill](../../deploy/fleet/tests/platforms-in-cont
 The replay probe boots a sibling Relay using the destination's DB, sessions, proxy registry and placement. The destination's Compose `.env` and `override.yml` are outside the replay check.
 
 Most of the app works as today.
-1 parts are switched off and 11 work with a gap.
+1 parts are switched off and 12 work with a gap.
 
 ## Switched off (1)
 
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-## Works with a gap (11)
+## Works with a gap (12)
 
 **Bio pages (link-in-bio sites)**
 Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
@@ -48,12 +48,15 @@ The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxi
 2 app call sites wait on this.
 
 **Connect a Creator (sessions)**
-OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. A Relay crash between binding the proxy and saving the session loses the pending binding held in memory. This can strand the proxy slot.
+OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. After a Relay crash between binding the proxy and saving the session, the next start keeps the proxy if the session was saved and frees it if not.
+
+**Mass messages**
+OnlyFans works everywhere. Fansly, Fanvue and Privacy mass works only in the new Cells; the old ones still refuse it. In Cells, Fansly mass messages (send, schedule, premade and the runners) work per Creator through the send-ledger claim, like OnlyFans; a send needs an op id there, and a scheduled cancel takes no claim but checks the send permit. Fanvue sends only immediate broadcasts, each to a one-fan list whose fan has a Live-check grant; scheduling and cancel are a Fanvue platform limit and premade mass is not on its allowlist. Privacy sends through the same claim, five mass sends per Creator per UTC day counted in the Cell's own database; a send refused by the quota can retry the next UTC day. The quota row moves with the Creator on carve or move.
 
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Creator. A Cell that does not answer leaves its move unconfirmed; it may have applied, and Retry is safe.
 
-## Works as today (47)
+## Works as today (46)
 
 - Agency calls without a front-door route
 - Public tracking links (/t/...)
@@ -79,7 +82,6 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 - Shifts and clock-in
 - Agency settings and alerts
 - Chat with a fan
-- Mass messages
 - Scheduled sends
 - Priority mass
 - Funnels
@@ -107,7 +109,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `e0c1238f5135dd33`).
+(short form: `a1a9c882fd5de319`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -284,6 +286,37 @@ Generated from `service/cell_features.json` by
 - `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
+
+</details>
+
+<details><summary>Mass messages (partial; 19 routes, 3 jobs, 4 send kinds)</summary>
+
+- `DELETE /admin/do-not-mass`
+- `DELETE /api/of/v2/messages/queue/{queue_id}`
+- `GET /admin/do-not-mass`
+- `GET /admin/mass-composer-settings`
+- `GET /admin/mass-messages`
+- `GET /admin/paid-messages`
+- `GET /api/of/v2/messages/queue`
+- `GET /api/of/v2/messages/queue/buyers`
+- `GET /api/of/v2/messages/queue/chart`
+- `GET /api/of/v2/messages/queue/{queue_id:int}`
+- `GET /api/of/v2/messages/templates`
+- `POST /admin/do-not-mass`
+- `POST /admin/mass-exclude/sync`
+- `POST /admin/mass-messages/refresh`
+- `POST /admin/messages/detect-mass`
+- `POST /api/of/v2/messages/queue`
+- `POST /api/of/v2/messages/queue/later`
+- `PUT /admin/mass-composer-settings`
+- `PUT /api/of/v2/messages/queue/{queue_id:int}`
+- `automation:mass_premade`
+- `automation:send_mass_message`
+- `automation:unsend_messages`
+- `manual_mass_schedule`
+- `manual_mass_send`
+- `mass_job`
+- `mass_premade`
 
 </details>
 
@@ -715,37 +748,6 @@ Generated from `service/cell_features.json` by
 - `composer_shim`
 - `native_schedule`
 - `restrict_ack`
-
-</details>
-
-<details><summary>Mass messages (works; 19 routes, 3 jobs, 4 send kinds)</summary>
-
-- `DELETE /admin/do-not-mass`
-- `DELETE /api/of/v2/messages/queue/{queue_id}`
-- `GET /admin/do-not-mass`
-- `GET /admin/mass-composer-settings`
-- `GET /admin/mass-messages`
-- `GET /admin/paid-messages`
-- `GET /api/of/v2/messages/queue`
-- `GET /api/of/v2/messages/queue/buyers`
-- `GET /api/of/v2/messages/queue/chart`
-- `GET /api/of/v2/messages/queue/{queue_id:int}`
-- `GET /api/of/v2/messages/templates`
-- `POST /admin/do-not-mass`
-- `POST /admin/mass-exclude/sync`
-- `POST /admin/mass-messages/refresh`
-- `POST /admin/messages/detect-mass`
-- `POST /api/of/v2/messages/queue`
-- `POST /api/of/v2/messages/queue/later`
-- `PUT /admin/mass-composer-settings`
-- `PUT /api/of/v2/messages/queue/{queue_id:int}`
-- `automation:mass_premade`
-- `automation:send_mass_message`
-- `automation:unsend_messages`
-- `manual_mass_schedule`
-- `manual_mass_send`
-- `mass_job`
-- `mass_premade`
 
 </details>
 

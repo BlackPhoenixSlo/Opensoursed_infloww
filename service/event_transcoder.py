@@ -20,6 +20,7 @@ import unread_total_decide as utd
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
 import relay_cache
 from jsonsafe import load_dict
+from of_coerce import int_or_none as _int_or_none
 from of_shapes import slim_frame
 
 # An outbound echo is the only signal for sends made outside our endpoint (OF web, other device); debounced so bursts don't keep caches cold.
@@ -570,13 +571,6 @@ def drop_unsent_thread_pages(account_id: Any, event: dict) -> None:
         relay_cache.invalidate("get_messages_tail", aid, match=lambda ex: ex[0] == chat)
         relay_cache.invalidate("list_chats", aid)
         relay_cache.invalidate("get_chat", aid, match=lambda ex: ex == (chat,))
-
-
-def _int_or_none(v: Any) -> int | None:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return None
 
 
 async def _transcode_ppv_unlock(

@@ -1585,9 +1585,6 @@ class CatalogItem(Base):
     )
 
 
-CATALOG_IS_SINGLE = CatalogItem.script_id.is_(None)
-
-
 class ContentOffer(Base):
     __tablename__ = "content_offers"
 

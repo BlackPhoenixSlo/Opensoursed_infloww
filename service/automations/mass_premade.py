@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import automation_executor as ax
 from automation_registry import register
-from automations._pools import has_media_source, pick_media, pick_text
+from automations._pools import has_media_source, pick_media, pick_text, pos_float as _pos_float
 import side_effect_gate
 from side_effect_gate import REFUSAL_PREFIXES
 
@@ -20,12 +20,6 @@ _SEND_KEYS = (
     "exclude_replied_hours", "exclude_inbound_hours", "exclude_last_chat_hours",
     "unread_limit",
 )
-
-
-def _pos_float(raw: object) -> float | None:
-    if isinstance(raw, (int, float)) and raw > 0:
-        return float(raw)
-    return None
 
 
 def _paid(raw: object) -> bool:

@@ -46,10 +46,10 @@ import {
   type Chan, type ColCtx, type Money, type RevResp, type Tab, CHANNELS,
   LEDGER_ROWS, STAT_COLS, TABS, agencyCentsOf, creatorDayRows, creatorName, creatorRows, dailyOf, datePresets, daysFrom, grossOf, hoursOf,
   chargebacksCents, forGrowth, isTab, oneCurrency, netOf, readOf, referralsUnavailableNote, revCurrency, rollUp, sumKinds, totalGrowthOf, totalOf,
-  rangeEndsNow, viewOf, wholeHistory, withUncountedIn,
+  rangeEndsNow, viewOf, wholeHistory,
 } from "./reportsMath";
 import { InfoTip } from "@/components/ui/InfoTip";
-import { nothingCounted } from "@/components/ui/UncountedSales";
+import { nothingCounted, withUncountedIn } from "@/lib/uncounted";
 
 export { bucketOf } from "./reportsMath";
 
@@ -208,7 +208,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const dayDates = useMemo(() => daysFrom(from, to), [from, to]);
 
   const perModel = usePerModel(fromIso, toIso, { engagement: true });
-  const allModels = useMemo(() => withUncountedIn(perModel.data?.per_model ?? EMPTY_MODELS, fromIso, toIso), [perModel.data, fromIso, toIso]);
+  const allModels = useMemo(() => withUncountedIn(perModel.data?.per_model ?? EMPTY_MODELS, toIso), [perModel.data, toIso]);
   const filterModels = useMemo(() => allModels.map((m) => ({ id: m.account_id, name: creatorName(m) })), [allModels]);
 
   const isAll = selectedIds === null;

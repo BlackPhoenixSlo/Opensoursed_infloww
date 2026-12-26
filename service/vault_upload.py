@@ -42,7 +42,6 @@ LOCK_DIR = SPOOL_ROOT / "locks"
 STAGE_ROOT = SPOOL_ROOT / "incoming"
 
 ITEM_STATUSES = ("pending", "uploading", "done", "failed", "skipped")
-RUN_PHASES = ("collecting", "uploading", "mirroring", "finished")
 
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}-\d{8}T\d{6}-[0-9a-f]{6}")
 

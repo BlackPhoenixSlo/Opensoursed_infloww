@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -55,7 +54,7 @@ def locked_fields(item: Any) -> set[str]:
     return set(raw) if isinstance(raw, (list, tuple, set)) else set()
 
 
-def effective_value(item: Any, field: str, config: Any = None, *, default: Any = None) -> Any:
+def effective_value(item: Any, field: str, *, default: Any = None) -> Any:
     ov = overrides(item)
     # Override present by KEY wins even if empty (blanking is intentional); the lock only matters at write time. Precedence: override > AI field > legacy column > default.
     if field in ov:
@@ -70,10 +69,5 @@ def effective_value(item: Any, field: str, config: Any = None, *, default: Any =
         legacy = load_json(legacy, [])
     if not _is_blank(legacy):
         return legacy
-
-    if isinstance(config, dict):
-        cfg_default = (config.get("defaults") or {}).get(field)
-        if not _is_blank(cfg_default):
-            return cfg_default
 
     return default

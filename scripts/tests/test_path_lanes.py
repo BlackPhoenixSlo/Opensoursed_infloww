@@ -21,6 +21,9 @@ import path_lanes as pl
         ("scripts/proxy-health/watch.py", ["proxy-health"]),
         ("deploy/fleet/fleet.py", ["deploy-fleet"]),
         ("deploy/fleet/bin/disk-sweep", ["deploy-fleet"]),
+        ("app/lib/cellRoute.ts", ["cell-route-mirror"]),
+        ("service/platforms.py", ["cell-route-mirror"]),
+        ("service/platform_metadata.py", ["cell-route-mirror"]),
     ],
 )
 def test_each_target_dir_selects_its_lane(touched, expected):
@@ -32,7 +35,9 @@ def test_each_target_dir_selects_its_lane(touched, expected):
     [
         "README.md",
         "app/app/page.tsx",
+        "app/lib/cellRouteNotes.md",
         "service/server.py",
+        "service/platforms_extra/a.py",
         "slop/run.py",
         "deploy/tests/test_compose.py",
         "scripts/run-tests.sh",
@@ -93,6 +98,10 @@ def test_lane_commands(monkeypatch, tmp_path):
     monkeypatch.setattr(pl.importlib.util, "find_spec", lambda _name: None)
     cmd, _ = pl.lane_command("deploy-fleet", tmp_path, "/py", 4, 300)
     assert cmd == ["/py", "-m", "pytest", "-q", str(tmp_path / "deploy/fleet/tests"), str(tmp_path / "deploy/fleet/bin")]
+
+    cmd, cwd = pl.lane_command("cell-route-mirror", tmp_path, "/py", 4, 300)
+    assert cmd == ["/py", "-m", "pytest", "-q", str(tmp_path / "deploy/fleet/tests/test_cell_route_mirror.py")]
+    assert cwd == tmp_path
 
     with pytest.raises(ValueError):
         pl.lane_command("nope", tmp_path, "/py", 4, 300)

@@ -19,7 +19,7 @@ from employees import owner_context
 from sales_attribution import NO_ONE, NonbillableClock, credit_context, credit_sales_rows, event_sales
 from route_wire import parse_utc, wire
 from shift_time import creator_spans, peer_spans
-from shifts_api import _own_row
+from shifts_common import own_agency_row as _own_row
 
 router = APIRouter(tags=["sales"])
 log = logging.getLogger("of-relay")

@@ -14,7 +14,7 @@ from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import delete, insert, select  # noqa: E402
 
 _FANSLY = Path(__file__).resolve().parents[2] / "fansly"
 sys.path.insert(0, str(_FANSLY))
@@ -44,14 +44,17 @@ account_registry.is_account = lambda aid: aid == ACC
 account_registry.get_platform = lambda _aid: "fansly"
 
 
+_MIRROR = [{"account_id": ACC, "media_id": int(m), "kind": "photo", "created_at": datetime(2026, 12, 1)}
+           for m in (VAULT, OTHER)]
+
+
 async def _setup() -> None:
     async with get_session() as s:
         owner = User(id=uuid.uuid4().hex, username="owner_vid", password="pw")
         s.add_all([owner, Account(id=ACC, nickname="vid")])
         await s.flush()
         s.add(UserAccount(user_id=owner.id, account_id=ACC))
-        s.add_all([VaultItem(account_id=ACC, media_id=int(m), kind="photo", created_at=datetime(2026, 12, 1))
-                   for m in (VAULT, OTHER)])
+        await s.execute(insert(VaultItem).values(_MIRROR))
         await s.commit()
 
 
@@ -61,7 +64,7 @@ assert C.post("/auth/login", json={"username": "owner_vid", "password": "pw"}).s
 HEADERS = {"X-Account-Id": ACC}
 
 
-def _shim(fan: str, *, vault_ids: bool = True) -> FanslyShimClient:
+def _shim(fan: str, *, vault_ids: bool = True, vault: list[dict] | None = None) -> FanslyShimClient:
     thread = copy.deepcopy(READS["/api/v1/message"])
     feed = copy.deepcopy(READS["/api/v1/notifications"])
     if not vault_ids:
@@ -75,6 +78,8 @@ def _shim(fan: str, *, vault_ids: bool = True) -> FanslyShimClient:
 
     def fake(method, path, **_kw):
         assert method == "GET", (method, path)
+        if path == "/media" and vault is not None:
+            return [m for m in vault if m["id"] == _kw["params"]["ids"]]
         return {"/message": thread, "/notifications": feed}[path]
 
     client._request = fake
@@ -112,10 +117,23 @@ def _backfill(fan: str, message_id: str, media_ids: list) -> dict:
     return r.json()
 
 
-def _sell(fan: str, media: str):
-    with _using(_shim(fan)):
+def _sell(fan: str, media: str, *, vault: list[dict] | None = None):
+    with _using(_shim(fan, vault=vault)):
         return C.post(f"/api/of/v2/chats/{fan}/messages", headers={**HEADERS, "X-Op-Id": uuid.uuid4().hex},
                       json={"text": "x", "price": 5, "media_files": [media]})
+
+
+class _never_collected:
+    def __enter__(self):
+        asyncio.run(self._mirror(delete(VaultItem)))
+
+    def __exit__(self, *_exc):
+        asyncio.run(self._mirror(insert(VaultItem).values(_MIRROR)))
+
+    async def _mirror(self, stmt) -> None:
+        async with get_session() as s:
+            await s.execute(stmt)
+            await s.commit()
 
 
 def case_thread_row_carries_the_grant_and_the_vault_id() -> None:
@@ -149,6 +167,90 @@ def case_a_thread_read_alone_makes_the_guard_refuse_a_resale() -> None:
     assert asyncio.run(go()) == [f"[{VAULT}]"]
     r = _sell(fan, VAULT)
     assert r.status_code == 409 and f'"owned_media":["{VAULT}"]' in r.text, (r.status_code, r.text)
+
+
+def case_a_vault_never_collected_still_refuses_a_resale() -> None:
+    for fan, kind, error in (("900000000000000009", 1, "mostly_owned_photos"),
+                             ("900000000000000010", 2, "owned_video")):
+        msg = _open_thread(fan)
+        _backfill(fan, msg["id"], [VAULT])
+        with _never_collected():
+            r = _sell(fan, VAULT, vault=[{"id": VAULT, "type": kind}])
+        assert r.status_code == 409 and r.json()["detail"]["error"] == error, (r.status_code, r.text)
+        assert f'"owned_media":["{VAULT}"]' in r.text, r.text
+
+
+def case_a_vault_never_collected_does_not_refuse_what_is_not_a_resale() -> None:
+    fan, stranger = "900000000000000011", "900000000000000012"
+    msg = _open_thread(fan)
+    _backfill(fan, msg["id"], [VAULT])
+    owned, fresh = {"id": VAULT, "type": 1}, {"id": OTHER, "type": 1}
+
+    def guard(buyer: str, *media: str, vault: list[dict] | None, price: int = 5) -> None:
+        body = server.SendMessageBody(text="x", price=price, media_files=list(media))
+        with _using(_shim(buyer, vault=vault)):
+            asyncio.run(server._reject_if_resale(ACC, int(buyer), body))
+
+    with _never_collected():
+        guard(stranger, VAULT, vault=[owned])
+        guard(fan, VAULT, vault=[owned], price=0)
+        guard(fan, VAULT, OTHER, vault=[owned])
+        guard(fan, VAULT, OTHER, vault=[owned, fresh])
+        guard(fan, VAULT, vault=None)
+        try:
+            guard(fan, VAULT, vault=[owned])
+        except server.HTTPException as e:
+            assert e.status_code == 409, e
+        else:
+            raise AssertionError("the same guard call must refuse a readable resale")
+
+
+def case_an_owned_video_read_live_still_blocks_beside_an_unreadable_id() -> None:
+    fan = "900000000000000014"
+    _backfill(fan, _open_thread(fan)["id"], [VAULT])
+    with _never_collected(), _using(_shim(fan, vault=[{"id": VAULT, "type": 2}])):
+        body = server.SendMessageBody(text="x", price=5, media_files=[VAULT, OTHER])
+        try:
+            asyncio.run(server._reject_if_resale(ACC, int(fan), body))
+        except server.HTTPException as e:
+            assert e.status_code == 409 and e.detail["error"] == "owned_video", e.detail
+        else:
+            raise AssertionError("an owned video read live must block even when another id is unreadable")
+
+
+def case_an_onlyfans_paid_send_never_reads_kinds_live() -> None:
+    fan = "900000000000000013"
+    _backfill(fan, _open_thread(fan)["id"], [VAULT])
+    calls: list = []
+
+    async def live(*args):
+        calls.append(args)
+        return {}
+
+    orig_live, orig_platform = server._live_media_kinds, account_registry.get_platform
+    server._live_media_kinds, account_registry.get_platform = live, lambda _aid: "onlyfans"
+    try:
+        with _never_collected():
+            body = server.SendMessageBody(text="x", price=5, media_files=[int(VAULT)])
+            asyncio.run(server._reject_if_resale(ACC, int(fan), body))
+    finally:
+        server._live_media_kinds, account_registry.get_platform = orig_live, orig_platform
+    assert calls == [], calls
+
+
+def case_a_slow_client_load_stays_inside_the_live_read_budget() -> None:
+    import time
+    orig_load, orig_budget = server._load_client, server._LIVE_KINDS_BUDGET_S
+    server._load_client, server._LIVE_KINDS_BUDGET_S = lambda _aid: time.sleep(2), 0.2
+    async def timed() -> tuple[dict, float]:
+        t0 = time.monotonic()
+        return await server._live_media_kinds(ACC, [int(VAULT)]), time.monotonic() - t0
+
+    try:
+        got, took = asyncio.run(timed())
+    finally:
+        server._load_client, server._LIVE_KINDS_BUDGET_S = orig_load, orig_budget
+    assert got == {} and took < 1.5, (got, took)
 
 
 async def _stored_ids(fan: str) -> list[str]:

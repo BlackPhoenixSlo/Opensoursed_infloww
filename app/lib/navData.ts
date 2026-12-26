@@ -1,6 +1,7 @@
 import type { FeatureFlag, FeatureFlags } from "@/lib/appliedSettings";
 import { BRAND_NAME } from "@/lib/brand";
 import { NAV_LINK_SLOTS } from "@/lib/chatSlots";
+import { MANAGER_PLATFORMS, managerFlag, type ManagerPlatform } from "@/lib/featureFlags";
 import type { ControlId } from "@/lib/fanvueControls";
 
 export interface NavLinkData {
@@ -182,10 +183,6 @@ export const FANSLY_PAGES = [
   { label: "Settings", href: "/fansly-manager/settings", of: "/of-manager/settings" },
 ] as const;
 
-export const FANSLY_MANAGER_LINKS: NavLinkData[] = FANSLY_PAGES.map(({ label, href }) => ({
-  label, href, flag: "fansly_manager",
-}));
-
 export const AUTOMATION_PAGES = [
   "/full-ai-chatter", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-story", "/growth/auto-funnel", "/growth/gen-info",
 ] as const;
@@ -234,9 +231,26 @@ export const PRIVACY_PAGES = [
   { label: "Settings", href: "/privacy-manager/settings", of: "/of-manager/settings" },
 ] as const;
 
-export const PRIVACY_MANAGER_LINKS: NavLinkData[] = PRIVACY_PAGES.map(({ label, href }) => ({
-  label, href, flag: "privacy_manager",
-}));
+export interface ManagerNavData {
+  group: string;
+  tab: string;
+  pages: readonly { label: string; href: string; of: string }[];
+  links: NavLinkData[];
+  fullAi?: boolean;
+}
+
+const pageLinks = (p: ManagerPlatform, pages: readonly { label: string; href: string }[]): NavLinkData[] =>
+  pages.map(({ label, href }) => ({ label, href, flag: managerFlag(p) }));
+
+export const MANAGER_NAV_DATA = {
+  fansly: { group: "Fansly Manager", tab: "Fansly", pages: FANSLY_PAGES, links: pageLinks("fansly", FANSLY_PAGES), fullAi: true },
+  fanvue: { group: "Fanvue Manager", tab: "Fanvue", pages: FANVUE_PAGES, links: FANVUE_ENTRIES_DATA },
+  privacy: { group: "Privacy Manager", tab: "Privacy", pages: PRIVACY_PAGES, links: pageLinks("privacy", PRIVACY_PAGES), fullAi: true },
+} as const satisfies Record<ManagerPlatform, ManagerNavData>;
+
+export const MANAGER_NAVS = MANAGER_PLATFORMS.map((p) => MANAGER_NAV_DATA[p]);
+
+export const MANAGER_PAGES = MANAGER_NAVS.flatMap((m): ManagerNavData["pages"] => m.pages);
 
 export const SIDEBAR_DATA: NavNodeData[] = [...ONLYFANS_NAV_DATA, { divider: true }, ...COMMON_NAV_DATA];
 
@@ -268,9 +282,7 @@ export const SETTINGS_TABS_DATA: NavLinkData[] = [
 const ALL_DATA_LINKS: NavLinkData[] = (() => {
   const nodes: NavNodeData[] = [
     ...SIDEBAR_DATA,
-    ...FANSLY_MANAGER_LINKS,
-    ...FANVUE_ENTRIES_DATA,
-    ...PRIVACY_MANAGER_LINKS,
+    ...MANAGER_NAVS.flatMap((m) => m.links),
     ...BUILT_PAGES_DATA,
     FULL_AI_GROUP_DATA,
   ];
@@ -294,9 +306,7 @@ export const PERMISSION_PAGES: ReadonlySet<string> = new Set([
   ...SIDEBAR_DATA.flatMap((n) =>
     isDivider(n) ? [] : (isGroup(n) ? n.children : [n]).filter(isPermissionPage).map((l) => l.href),
   ),
-  ...FANSLY_PAGES.map((p) => p.href),
-  ...FANVUE_PAGES.map((p) => p.href),
-  ...PRIVACY_PAGES.map((p) => p.href),
+  ...MANAGER_PAGES.map((p) => p.href),
 ]);
 
 const PERMISSION_OF: ReadonlyMap<string, string> = new Map([

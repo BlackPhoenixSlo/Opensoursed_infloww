@@ -40,7 +40,7 @@ import push_scope  # noqa: E402
 import push_send  # noqa: E402
 from db import of_writer, repo  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import ChatterUser, EventInbox, PushSent, PushSubscription, User  # noqa: E402
+from db.models import ChatterUser, EventInbox, Fan, PushSent, PushSubscription, Transaction, User  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 A, B = IDS["creator_a"], IDS["creator_b"]
@@ -117,6 +117,8 @@ async def _boot(browsers, svc) -> None:
     await push_send.stop()
     push_scope.clear()
     push_send._platforms.clear()
+    push_send._currencies.clear()
+    push_send._currency_reads.clear()
     push_send._marks = None
     push_send._n.clear()
     push_send._lat_ms.clear()
@@ -1058,6 +1060,127 @@ def test_cold_fansly_privacy_names_from_the_account_fan_row():
         assert got[f"{A}:m902"]["title"] == "joao_p", got
         await push_send.stop()
     asyncio.run(go())
+
+
+def test_money_push_uses_the_creators_currency():
+    async def go(n, platform, ledger, own, want):
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": platform})
+        b = Browser(OWNER_A)
+        async with get_session() as s:
+            await s.execute(delete(Transaction).where(Transaction.account_id == A))
+            if await s.get(Fan, (A, 4242)) is None:
+                s.add(Fan(account_id=A, fan_id=4242))
+                await s.flush()
+            if ledger:
+                s.add(Transaction(account_id=A, fan_id=4242, kind="tip", amount_cents=100, currency=ledger,
+                                  occurred_at=datetime.utcnow(), provider_transaction_id=f"cur:{n}"))
+        await _boot([b], PushService([b]))
+        try:
+            tip, sale = dm(n, tip=True), purchase(n + 1, cents=1250)
+            if own:
+                tip["api2_chat_message"]["currency"] = sale["purchase_notified"]["currency"] = own
+            await events.broadcast(tip)
+            await events.broadcast(sale)
+            await _settle(lambda: len(b.got) >= 2)
+            got = sorted(p["body"] for p in b.got)
+            assert got == [f"Tipped you {want[0]}", f"Unlocked your PPV — {want[1]}"], (platform, ledger, own, got)
+        finally:
+            await push_send.stop()
+
+    cases = [("privacy", "BRL", None, ("R$5.00", "R$12.50")), ("privacy", "USD", None, ("$5", "$12.50")),
+             ("privacy", None, "BRL", ("R$5.00", "R$12.50")), ("privacy", None, None, ("5", "12.50"))]
+    cases += [(p, "BRL", "BRL", ("$5", "$12.50")) for p in ("onlyfans", "fansly", "fanvue")]
+    try:
+        for i, case in enumerate(cases):
+            asyncio.run(go(9300 + 10 * i, *case))
+    finally:
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": "onlyfans"})
+
+        async def clean():
+            async with get_session() as s:
+                await s.execute(delete(Transaction).where(Transaction.account_id == A))
+        asyncio.run(clean())
+
+
+def test_a_failing_ledger_read_is_retried_only_after_the_ttl():
+    import tx_rollup
+    calls = []
+
+    async def broken(_s, _ids):
+        calls.append(1)
+        raise RuntimeError("ledger down")
+
+    async def go():
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": "privacy"})
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        try:
+            await events.broadcast(dm(9400, tip=True))
+            await events.broadcast(purchase(9401, cents=1250))
+            await _settle(lambda: len(b.got) >= 2)
+            assert sorted(p["body"] for p in b.got) == ["Tipped you 5", "Unlocked your PPV — 12.50"], b.got
+        finally:
+            await push_send.stop()
+
+    try:
+        with mock.patch.object(tx_rollup, "ledger", broken):
+            asyncio.run(go())
+    finally:
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": "onlyfans"})
+    assert len(calls) == 1, calls
+
+
+def test_a_slow_ledger_read_never_holds_a_push_and_lands_for_the_next_one():
+    import tx_rollup
+    real, calls = tx_rollup.ledger, []
+
+    async def slow(s, ids):
+        calls.append(1)
+        await asyncio.to_thread(time.sleep, 1.5)
+        return await real(s, ids)
+
+    async def go():
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": "privacy"})
+        async with get_session() as s:
+            await s.execute(delete(Transaction).where(Transaction.account_id == A))
+            if await s.get(Fan, (A, 4242)) is None:
+                s.add(Fan(account_id=A, fan_id=4242))
+                await s.flush()
+            s.add(Transaction(account_id=A, fan_id=4242, kind="tip", amount_cents=100, currency="BRL",
+                              occurred_at=datetime.utcnow(), provider_transaction_id="cur:slow"))
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        try:
+            t0 = time.monotonic()
+            await events.broadcast(dm(9500, tip=True))
+            while not b.got and time.monotonic() - t0 < 3.0:
+                await asyncio.sleep(0.01)
+            assert [p["body"] for p in b.got] == ["Tipped you 5"], b.got
+            while push_send._currencies.get(A, (0, None))[1] != "BRL" and time.monotonic() - t0 < 4.0:
+                await asyncio.sleep(0.01)
+            await events.broadcast(dm(9502, tip=True))
+            await _settle(lambda: len(b.got) >= 2)
+            assert [p["body"] for p in b.got][1:] == ["Tipped you R$5.00"], b.got
+            push_send._currencies[A] = (time.monotonic() - push_send.PLATFORM_TTL_S - 1, "BRL")
+            await events.broadcast(dm(9504, tip=True))
+            t1 = time.monotonic()
+            while len(b.got) < 3 and time.monotonic() - t1 < 3.0:
+                await asyncio.sleep(0.01)
+            assert [p["body"] for p in b.got][2:] == ["Tipped you R$5.00"], b.got
+        finally:
+            await push_send.stop()
+
+    try:
+        with mock.patch.object(tx_rollup, "ledger", slow):
+            asyncio.run(go())
+    finally:
+        registry.save_meta(A, {"id": A, "nickname": f"c{A}", "platform": "onlyfans"})
+
+        async def clean():
+            async with get_session() as s:
+                await s.execute(delete(Transaction).where(Transaction.account_id == A))
+        asyncio.run(clean())
+    assert len(calls) == 2, calls
 
 
 def test_platform_mark_only_when_creator_names_clash():

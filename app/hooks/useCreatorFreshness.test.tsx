@@ -7,8 +7,8 @@ vi.mock("@/hooks/useEmployeeKey", async (orig) => ({
   ...await orig<typeof import("@/hooks/useEmployeeKey")>(), usePrincipalId: () => "owner-A",
 }));
 
-import { dispatchCreatorFreshness, useCreatorFreshness } from "@/hooks/useCreatorFreshness";
-import type { Freshness } from "@/lib/creatorFreshness";
+import { dispatchCreatorFreshness, useFreshnessSelect } from "@/hooks/useCreatorFreshness";
+import { of as freshnessOf, type Freshness } from "@/lib/creatorFreshness";
 import { makeTestQueryClient } from "@/test-utils";
 
 const IDS = Array.from({ length: 30 }, (_, i) => String(i));
@@ -21,7 +21,7 @@ function mountReaders(qc: QueryClient) {
   const seen = new Map<string, unknown>();
   function Reader({ id }: { id: string }) {
     renders.set(id, (renders.get(id) ?? 0) + 1);
-    seen.set(id, useCreatorFreshness(id));
+    seen.set(id, useFreshnessSelect((s) => (s ? freshnessOf(s, id) : null), { server: null }));
     return null;
   }
   const wrap = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;

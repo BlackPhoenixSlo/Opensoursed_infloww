@@ -6,7 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 
 let mockQuery = "";
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), back: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), back: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
   useSearchParams: () => new URLSearchParams(mockQuery),
   usePathname: () => "/settings/about",
 }));

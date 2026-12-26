@@ -12,7 +12,7 @@ import automation_executor as ax
 from db.engine import get_session
 from db.models import PromoCampaign, PromoListSetting
 from isotime import parse_iso
-from of_coerce import cents_or_zero
+from of_coerce import cents_or_zero, int_or_none as coerce_of_id
 
 log = logging.getLogger("of-relay.of_promos")
 
@@ -31,13 +31,6 @@ def safe_int(v, default: int = 0) -> int:
         return int(float(v))
     except (TypeError, ValueError):
         return default
-
-
-def coerce_of_id(v) -> int | None:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return None
 
 
 to_cents = cents_or_zero

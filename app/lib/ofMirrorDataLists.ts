@@ -5,9 +5,11 @@ import type { OFUserMini } from "@/lib/relay";
 import { ORDER_GROUP, showMenu, type MenuOption } from "@/lib/ofMirrorMenu";
 import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { MASS_SEND } from "@/lib/ofMirrorPick";
-import { formatCount } from "@/lib/ofMirrorIdentity";
+import { listSubline, type UserList } from "@/lib/ofFanLists";
 import { avatarOf, type MirrorImg } from "@/lib/ofMirrorAvatar";
-import { fill, handleOf, linkUser, make, markOpen, nameOf, ROW_MARKS, sameId, setAttr, setAvatar, setClass, setText, track, unit, userHref } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, fill, handleOf, linkUser, make, markOpen, nameOf, ROW_MARKS, sameId, setAttr, setAvatar, setClass, setText, track, unit, userHref } from "@/lib/ofMirrorDom";
+
+export { listSubline, type UserList };
 
 export const LIST_POSTS = "collections/user-lists/list/posts";
 
@@ -18,14 +20,6 @@ export const listPostsPath = (list: string, type: string | null) => `/api/of/v2/
 export const FANS_EXPIRED = "expired";
 export const subscribersPath = (type: string | null) => `/api/of/v2/subscribers?type=${type === FANS_EXPIRED ? FANS_EXPIRED : "active"}&limit=50`;
 
-export interface UserList {
-  id: number | string;
-  name?: string;
-  usersCount?: number;
-  postsCount?: number;
-  users?: (OFUserMini & { avatarThumbs?: { c50?: string | null; c144?: string | null } | null })[];
-}
-
 export interface PostLabel {
   id: number | string;
   name?: string;
@@ -34,18 +28,6 @@ export interface PostLabel {
 
 const listHref = (id: number | string) => `/of-manager/collections/user-lists/list?list=${encodeURIComponent(String(id))}`;
 const labelHref = (id: number | string) => `/of-manager/collections/post-labels/archived?label=${encodeURIComponent(String(id))}`;
-const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
-const SUBLINE: Record<string, { empty?: string; counts?: [none: string, one: string, many: string] }> = {
-  recent: { empty: "No new subscribers in the last 24 hours" },
-  purchased: { counts: ["No purchase", "purchase", "purchases"] },
-};
-export function listSubline(l: UserList): string[] {
-  const own = SUBLINE[String(l.id)];
-  if (!l.usersCount) return [own?.empty ?? "empty"];
-  const n = l.postsCount ?? 0;
-  const second = own?.counts ? (n ? plural(n, own.counts[1], own.counts[2]) : own.counts[0]) : n ? plural(n, "post", "posts") : null;
-  return [plural(l.usersCount, "user", "users"), ...(second ? [second] : [])];
-}
 export const LISTS_COLUMN = ".b-user-lists__list";
 export const USERS_COLUMN = ".l-main-content.m-r-side";
 export const LABELS_COLUMN = ".b-post-labels__list";
@@ -55,16 +37,7 @@ export function hideEmpty(doc: Document, scope: string) {
 }
 
 export function applyColumnStatus(doc: Document, scope: string, error: string | null) {
-  const text = doc.querySelector<HTMLElement>(`${scope} [data-oi-empty] > span`);
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading…" : `Could not load: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, doc.querySelector<HTMLElement>(`${scope} [data-oi-empty] > span`), error);
 }
 
 function setHeading(doc: Document, name: string) {

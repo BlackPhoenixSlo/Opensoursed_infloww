@@ -328,8 +328,9 @@ class FanslyClient:
                 response, sent_at,
             ) from None
 
-        if not payload.get("success"):
-            error = payload.get("error") or {}
+        if not isinstance(payload, dict) or not payload.get("success"):
+            error = payload.get("error") if isinstance(payload, dict) else None
+            error = error if isinstance(error, dict) else {}
             raise self._error(
                 f"{method} {path} -> {response.status_code} "
                 f"code={error.get('code')} {error.get('details')!r}",

@@ -7,7 +7,7 @@ import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
-import { floatLabel, objectOf } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, floatLabel, objectOf } from "@/lib/ofMirrorDom";
 import { applyAccount, applyEmailFrequency, applyMessaging, applySecurity } from "@/lib/ofMirrorSettingsPages";
 import { drawLinks, LISTS } from "@/lib/ofMirrorProfileLinks";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
@@ -350,15 +350,10 @@ export function useOfSettings(frameRef: RefObject<HTMLIFrameElement | null>, src
     const frame = frameRef.current;
     if (!frame || !page) return;
     const data = Object.fromEntries(key.split(",").map((s, i) => [s, values[i]]));
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (!doc?.body) return;
+    return bindMirrorFrame(frame, (doc) => {
       applyLayout(doc, root);
       applySettings(doc, page, data);
       applyPageExtras(doc, page, data, newWrites, mirrorImg(accountId));
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => frame.removeEventListener("load", apply);
+    });
   }, [frameRef, src, page, key, values, accountId, root, newWrites]);
 }

@@ -411,10 +411,49 @@ def _needs_fresh_python(path: Path) -> bool:
     return b"import _clock" in head or b"from _clock" in head
 
 
+def resolve_targets(targets: list[str]) -> tuple[list[Path], Path, bool, str]:
+    if not targets:
+        raise ValueError("tests_dir or file list is required")
+    first = Path(targets[0])
+    if len(targets) == 1 and first.is_dir():
+        return discover_scripts(first), first, True, ""
+    if len(targets) == 2 and first.is_dir():
+        second = Path(targets[1])
+        if "/" not in targets[1] and not (second.is_file() and second.suffix == ".py"):
+            pat = targets[1]
+            match_pat = pat if any(c in pat for c in "*?[") else f"*{pat}*"
+            scripts = [p for p in discover_scripts(first) if fnmatch.fnmatch(p.name, match_pat)]
+            return scripts, first, False, pat
+    scripts: list[Path] = []
+    seen: set[Path] = set()
+    dirs: list[Path] = []
+    for raw in targets:
+        p = Path(raw)
+        if p.is_file():
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                scripts.append(p)
+                dirs.append(p.parent)
+        elif p.is_dir():
+            found = discover_scripts(p)
+            if not found:
+                raise ValueError(f"no {p}/test_*.py found")
+            for s in found:
+                rs = s.resolve()
+                if rs not in seen:
+                    seen.add(rs)
+                    scripts.append(s)
+            dirs.append(p)
+        else:
+            raise FileNotFoundError(raw)
+    common = dirs[0] if dirs else Path(".")
+    return scripts, common, False, ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("tests_dir", nargs="?", type=Path)
-    ap.add_argument("pattern", nargs="?", default="", help="substring or glob on the script name")
+    ap.add_argument("targets", nargs="*", help="tests dir [pattern], or one or more test files/dirs")
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--slowest", type=int, default=10)
@@ -424,15 +463,20 @@ def main() -> int:
     a = ap.parse_args()
     if a._zygote is not None:
         return _zygote_main(a._zygote)
-    if a.tests_dir is None:
-        ap.error("tests_dir is required")
+    if not a.targets:
+        ap.error("tests_dir or test files required")
 
-    pat = a.pattern
-    if pat and not any(c in pat for c in "*?["):
-        pat = f"*{pat}*"
-    scripts = [p for p in discover_scripts(a.tests_dir) if not pat or fnmatch.fnmatch(p.name, pat)]
+    try:
+        scripts, cache_dir, is_full_dir, pat = resolve_targets(a.targets)
+    except FileNotFoundError as exc:
+        print(f"✗ path not found: {exc}")
+        return 1
+    except ValueError as exc:
+        print(f"✗ {exc}")
+        return 1
     if not scripts:
-        print(f"✗ no {a.tests_dir}/test_*.py matches {a.pattern!r}")
+        hint = f" (pass {pat}/ to run that directory)" if Path(pat).is_dir() else ""
+        print(f"✗ no {cache_dir}/test_*.py matches {pat!r}{hint}")
         return 1
     py = sys.executable
     if os.environ.get("CELL_PROBE"):
@@ -446,7 +490,7 @@ def main() -> int:
         for stale in Path(out).glob("*.jsonl"):
             stale.unlink()
         (Path(out) / "_scripts.txt").write_text("".join(s.stem + "\n" for s in scripts))
-    cache = times_path(a.tests_dir, a.pytest)
+    cache = times_path(cache_dir, a.pytest)
     times = load_times(cache)
     par = longest_first([s for s in scripts if s.name not in SERIAL], times)
     ser = [s for s in scripts if s.name in SERIAL]
@@ -522,7 +566,7 @@ def main() -> int:
         if zygote is not None:
             zygote.close()
     pt.join()
-    if not pat:
+    if is_full_dir:
         recorded = {s.name: results[s][1] for s in order if results[s][0] == 0 or results[s][3]}
         if recorded:
             save_times(cache, recorded)

@@ -19,7 +19,6 @@ import vault_ingest
 import vault_runs
 from db.engine import get_session
 from db.models import VaultItem
-from jsonsafe import load_json
 from vault_of_folders_decide import next_folder_ids, parse_folder_ids
 
 log = logging.getLogger("of-relay.vault_drift")

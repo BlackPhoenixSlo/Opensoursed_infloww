@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
-import { floatLabel } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, floatLabel } from "@/lib/ofMirrorDom";
 import { applySettings, settingsEntriesFor, SOURCE_PATHS, type SettingsData, type SettingsSource } from "@/lib/ofMirrorSettings";
 import { toast } from "@/lib/ofMirrorPost";
 import { message, note, NOT_YET, ofConfirm, SAVED_TOAST, SELECT_MODEL, type Ask } from "@/lib/ofMirrorWrites";
@@ -424,18 +424,9 @@ export function useOfSettingsWrites(frameRef: RefObject<HTMLIFrameElement | null
         qc.invalidateQueries({ queryKey: ["of-settings"] });
         return r;
       });
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
+    return bindMirrorFrame(frame, (doc) => {
       const confirm = (text: string) => frame.contentWindow?.confirm(text) ?? false;
-      unbind = doc?.body ? bindSettingsWrites(doc, path, data, me, accountId ? { send, confirm, standIn: !!standIn } : null, newWrites) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      return bindSettingsWrites(doc, path, data, me, accountId ? { send, confirm, standIn: !!standIn } : null, newWrites);
+    });
   }, [frameRef, src, path, accountId, qc, me, standIn, newWrites]);
 }

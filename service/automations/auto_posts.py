@@ -11,7 +11,14 @@ import account_page
 import automation_executor as ax
 import send_ops
 from automation_registry import register
-from automations._pools import has_media_source, pick_media, pick_text
+from automations._pools import (
+    has_media_source,
+    int_list as _int_list,
+    of_entity_id as _post_id,
+    pick_media,
+    pick_text,
+    pos_float as _pos_float,
+)
 from db.engine import get_session
 from db.models import Post
 from job_queue import send_anchor
@@ -25,23 +32,6 @@ _KIND, _TARGET = "feed_post", "feed"
 
 async def publication_started(account_id: str, anchor: str) -> bool:
     return await asyncio.to_thread(send_ops.started_automated, account_id, _KIND, _TARGET, anchor)
-
-
-def _int_list(raw: object) -> list[int]:
-    out: list[int] = []
-    if isinstance(raw, list):
-        for v in raw:
-            try:
-                out.append(int(v))
-            except (TypeError, ValueError):
-                continue
-    return out
-
-
-def _pos_float(raw: object) -> float | None:
-    if isinstance(raw, (int, float)) and raw > 0:
-        return float(raw)
-    return None
 
 
 def _to_cents(price: object) -> int:
@@ -208,17 +198,6 @@ async def _employee_id() -> int | None:
     except Exception:
         log.debug("automation employee lookup failed; post attribution NULL", exc_info=True)
     return employee_id
-
-
-def _post_id(result) -> int | None:
-    value = result.get("id") if isinstance(result, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, str)):
-        return None
-    try:
-        post_id = int(value)
-    except ValueError:
-        return None
-    return post_id if 0 < post_id <= 2**63 - 1 else None
 
 
 def _checked_result(result):

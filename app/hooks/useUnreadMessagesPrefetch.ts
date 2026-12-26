@@ -80,11 +80,14 @@ export function useUnreadMessagesPrefetch(
   useEffect(() => {
     if (!ready) return;
     const warmFirst = () => {
+      const turn = chain.current;
+      const reads: Promise<void>[] = [];
       for (const w of latest.current.firstTier) {
         if (!claim(qc, tried.current, w)) continue;
         void qc.prefetchQuery(seedQueryOptions(w.aid, w.fid, undefined, true));
-        chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
+        reads.push(turn.then(() => prefetchChatMessages(qc, w.aid, w.fid)));
       }
+      if (reads.length) chain.current = Promise.all(reads).then(() => {});
     };
     const d = burstStep(burstRef.current, Date.now(), FIRST_TIER_LEADING);
     burstRef.current = d.next;

@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+
 from comment_gate_common import JS, OTHER, PY, PY_PRUNED, commit, git, repo, run, write
 
 
@@ -288,3 +292,256 @@ def test_scanner_changed_uses_shared_path_rule(repo):
     (repo / "scripts" / "comment_tools.mjs").write_text("\n")
     r = run(repo, "comment_budget.py", "--scanner-changed", base)
     assert r.returncode == 0 and r.stdout == "1\n"
+
+
+def test_cache_matches_uncached_and_handles_ctx_and_invalidation(repo, monkeypatch):
+    import json
+    import sqlite3
+    commit(repo, {"other.py": OTHER})
+    _based(repo)
+    cache_file = repo / ".git" / "comment-budget-cache.sqlite"
+    assert cache_file.exists()
+    with sqlite3.connect(cache_file) as con:
+        rows = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    assert rows >= 5
+
+    cached = json.loads(run(repo, "comment_budget.py", "--report", "--json").stdout)
+    monkeypatch.setenv("COMMENT_BUDGET_NO_CACHE", "1")
+    uncached = json.loads(run(repo, "comment_budget.py", "--report", "--json").stdout)
+    monkeypatch.delenv("COMMENT_BUDGET_NO_CACHE")
+    assert cached == uncached
+
+    monkeypatch.setenv("COMMENT_TOOLS_TS", "/nonexistent/ts.js")
+    r = run(repo, "comment_budget.py", "--check")
+    assert r.returncode == 1 and "comment_tools.mjs failed" in r.stderr
+    monkeypatch.delenv("COMMENT_TOOLS_TS")
+
+    write(repo, "reader.py", "from other import g\nhelp(g)\n")
+    after_reader = json.loads(run(repo, "comment_budget.py", "--report", "--json").stdout)
+    assert after_reader["src/other.py"] == 0
+    (repo / "src" / "reader.py").unlink()
+    after_unlink = json.loads(run(repo, "comment_budget.py", "--report", "--json").stdout)
+    assert after_unlink["src/other.py"] == cached["src/other.py"]
+
+    tool = repo / "scripts" / "comment_tools.mjs"
+    tool.write_text(tool.read_text() + "\n")
+    monkeypatch.setenv("COMMENT_TOOLS_TS", "/nonexistent/ts.js")
+    r = run(repo, "comment_budget.py", "--check")
+    assert r.returncode == 1 and "comment_tools.mjs failed" in r.stderr
+
+
+def test_cache_no_toctou_poisoning_when_file_edited_after_hash(repo, monkeypatch):
+    import importlib
+    import sqlite3
+    import sys
+
+    _based(repo)
+    cache_file = repo / ".git" / "comment-budget-cache.sqlite"
+    cache_file.unlink(missing_ok=True)
+    scripts_dir = str(repo / "scripts")
+    sys.path.insert(0, scripts_dir)
+    try:
+        for mod in ("comment_cache", "comment_lang"):
+            sys.modules.pop(mod, None)
+        monkeypatch.setenv("COMMENT_BUDGET_CACHE", str(cache_file))
+        cl = importlib.import_module("comment_lang")
+        cc = importlib.import_module("comment_cache")
+        cl.ROOT = repo
+        cc.ROOT = repo
+
+        orig_working_hashes = cc.working_hashes
+        old_py = (repo / "src" / "a.py").read_bytes()
+        old_py_sha = cc.git_blob_sha1(old_py)
+        old_sh = (repo / "src" / "c.sh").read_bytes()
+        old_sh_sha = cc.git_blob_sha1(old_sh)
+        mutated = False
+
+        def racing_working_hashes(paths):
+            nonlocal mutated
+            hashes, texts = orig_working_hashes(paths)
+            if not mutated:
+                assert "src/a.py" in hashes and "src/a.py" not in texts
+                assert "src/c.sh" in hashes and "src/c.sh" not in texts
+                (repo / "src" / "a.py").write_text("x = 1\n# added1\n# added2\n# added3\n")
+                (repo / "src" / "c.sh").write_text("#!/bin/sh\n# s1\n# s2\n# s3\n# s4\necho 1\n")
+                mutated = True
+            return hashes, texts
+
+        monkeypatch.setattr(cc, "working_hashes", racing_working_hashes)
+        counts, _, errs = cc.count_paths_cached(cc.tracked(untracked=True), cc.ScanCache())
+        assert not errs
+        assert counts["src/a.py"] == 3
+        assert counts["src/c.sh"] == 4
+        with sqlite3.connect(cache_file) as con:
+            old_py_row = con.execute("SELECT val FROM entries WHERE kind = 'py' AND blob = ?", (old_py_sha,)).fetchone()
+            old_sh_row = con.execute("SELECT val FROM entries WHERE kind = 'sh' AND blob = ?", (old_sh_sha,)).fetchone()
+        assert old_py_row is None, "old py blob hash must not be poisoned with edited content"
+        assert old_sh_row is None, "old sh blob hash must not be poisoned with edited content"
+
+        (repo / "src" / "a.py").write_bytes(old_py)
+        (repo / "src" / "c.sh").write_bytes(old_sh)
+        monkeypatch.setattr(cc, "working_hashes", orig_working_hashes)
+        reverted, _, errs2 = cc.count_paths_cached(["src/a.py", "src/c.sh"], cc.ScanCache())
+        assert not errs2 and reverted["src/a.py"] != 3 and reverted["src/c.sh"] != 4
+    finally:
+        sys.path.remove(scripts_dir)
+        for mod in ("comment_cache", "comment_lang"):
+            sys.modules.pop(mod, None)
+
+
+def test_cache_keeps_multiple_fps_tracks_shfmt_and_heals_corrupt_db(repo, tmp_path, monkeypatch):
+    import os
+    import shutil
+    import sqlite3
+
+    _based(repo)
+    cache_file = repo / ".git" / "comment-budget-cache.sqlite"
+    assert cache_file.exists()
+
+    with sqlite3.connect(cache_file) as con:
+        fp1 = con.execute("SELECT DISTINCT fp FROM entries").fetchone()[0]
+
+    tool = repo / "scripts" / "comment_tools.mjs"
+    tool.write_text(tool.read_text() + "\n")
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        fps = {r[0] for r in con.execute("SELECT DISTINCT fp FROM entries").fetchall()}
+    assert len(fps) == 2 and fp1 in fps
+
+    real_shfmt = shutil.which("shfmt")
+    assert real_shfmt
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_shfmt = fake_bin / "shfmt"
+    fake_shfmt.write_text(f"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v9.9.9-fake; exit 0; fi\nexec \"{real_shfmt}\" \"$@\"\n")
+    fake_shfmt.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ['PATH']}")
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        fps_after_shfmt = {r[0] for r in con.execute("SELECT DISTINCT fp FROM entries").fetchall()}
+    assert len(fps_after_shfmt) == 3
+
+    cache_file.write_bytes(b"corrupt garbage bytes not sqlite")
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert con.execute("SELECT COUNT(*) FROM entries").fetchone()[0] >= 5
+
+
+def test_cache_ts_version_only_locked_db_preserved_and_warm_lru_refresh(repo, tmp_path, monkeypatch):
+    import sqlite3
+
+    _based(repo)
+    cache_file = repo / ".git" / "comment-budget-cache.sqlite"
+    with sqlite3.connect(cache_file) as con:
+        fp_main = con.execute("SELECT DISTINCT fp FROM entries").fetchone()[0]
+
+    wt = tmp_path / "wt-own-ts"
+    git(repo, "worktree", "add", "-q", "-b", "wt-own-ts", str(wt))
+    own_ts = wt / "app" / "node_modules" / "typescript"
+    if (wt / "app" / "node_modules").is_symlink():
+        (wt / "app" / "node_modules").unlink()
+    own_ts.mkdir(parents=True)
+    main_ts_pkg = repo / "app" / "node_modules" / "typescript" / "package.json"
+    (own_ts / "package.json").write_bytes(main_ts_pkg.read_bytes())
+    assert run(wt, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        fps_after_wt = {r[0] for r in con.execute("SELECT DISTINCT fp FROM entries").fetchall()}
+    assert fps_after_wt == {fp_main}
+
+    ino_before = cache_file.stat().st_ino
+    with sqlite3.connect(cache_file) as con:
+        rows_before = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    locker = sqlite3.connect(cache_file, isolation_level=None)
+    monkeypatch.setenv("COMMENT_BUDGET_LOCK_TIMEOUT", "0.05")
+    try:
+        locker.execute("BEGIN EXCLUSIVE")
+        assert run(repo, "comment_budget.py", "--check").returncode == 0
+    finally:
+        locker.execute("ROLLBACK")
+        locker.close()
+    monkeypatch.delenv("COMMENT_BUDGET_LOCK_TIMEOUT")
+    assert cache_file.exists() and cache_file.stat().st_ino == ino_before
+    with sqlite3.connect(cache_file) as con:
+        assert con.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == rows_before
+
+    monkeypatch.setenv("COMMENT_BUDGET_MAX_FPS", "2")
+    tool = repo / "scripts" / "comment_tools.mjs"
+    orig_tool = tool.read_text()
+    tool.write_text(orig_tool + "\n")
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        fps_2 = {r[0] for r in con.execute("SELECT DISTINCT fp FROM entries").fetchall()}
+    fp_two = next(f for f in fps_2 if f != fp_main)
+
+    tool.write_text(orig_tool)
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+
+    tool.write_text(orig_tool + "\n\n")
+    assert run(repo, "comment_budget.py", "--check").returncode == 0
+    with sqlite3.connect(cache_file) as con:
+        fps_final = {r[0] for r in con.execute("SELECT DISTINCT fp FROM entries").fetchall()}
+    assert fp_main in fps_final and fp_two not in fps_final and len(fps_final) == 2
+
+
+def test_comment_tools_falls_back_to_main_checkout_typescript(repo, tmp_path, monkeypatch):
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "wt-ts-fallback", str(wt))
+    nm = wt / "app" / "node_modules"
+    if nm.is_symlink() or nm.exists():
+        nm.unlink()
+    assert not nm.exists()
+    monkeypatch.setenv("COMMENT_BUDGET_NO_CACHE", "1")
+    r = run(wt, "comment_budget.py", "--rebaseline")
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run(wt, "comment_budget.py", "--check")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+PARITY = {
+    "tool.py": '#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"""Mod."""\nimport x  # type: ignore\n# plain\n\n\n'
+               '@agent.tool\ndef t():\n    """Tool doc."""\n\n\n@tool\ndef u():\n    """Bare tool doc."""\n\n\n'
+               'def v():\n    """Plain doc."""\n',
+    "routes.py": 'def handler():\n    """Endpoint doc."""\n\n\nclass View:\n    """Endpoint class doc."""\n\n\n'
+                 'def other():\n    """Other doc."""\n\n\napp.add_api_route("/h", handler)\nRoute("/v", View)\n',
+    "other.py": OTHER + '\n\nclass Named:\n    """Named doc."""\n\n\ndef h():\n    """H doc."""\n',
+    "reader.py": 'from other import g, Named\nhelp(g)\nhelp(Named)\nhelp("pkg.docmod")\n',
+    "pkg/docmod.py": '"""Doc module."""\n\n\ndef k():\n    """K doc."""\n',
+    "clicky.py": 'import click\n\n\ndef c():\n    """Click doc."""\n',
+    "named_mod.py": '"""Self doc."""\n\n\ndef n():\n    """N doc."""\n',
+    "mod_reader.py": 'import named_mod\nhelp(named_mod)\n',
+    "dc.py": 'from dataclasses import dataclass\n\n\n@dataclass\nclass D:\n    """Dataclass doc."""\n    a: int\n',
+}
+
+PARITY_SCRIPT = '''
+import json, sys
+from dataclasses import replace
+sys.path.insert(0, "scripts")
+import comment_cache as C
+import comment_lang as L
+paths = [p for p in L.tracked(untracked=True) if p.startswith("src/") and p.endswith(".py")]
+ctx = replace(L.py_context_at(None, untracked=True), all_docs=False)
+ref = {p: L.py_scan(p, L.read_text(p), ctx).lines for p in paths}
+out = []
+for _ in range(2):
+    _, lines, errs = C.count_paths_cached(paths, C.ScanCache())
+    out.append({p: lines.get(p) for p in paths})
+print(json.dumps({"ref": ref, "cached": out}))
+'''
+
+
+def test_cached_python_counts_match_comment_lang_scan(repo):
+    import json
+    (repo / "src" / "pkg").mkdir()
+    commit(repo, PARITY)
+    r = subprocess.run([sys.executable, "-c", PARITY_SCRIPT], cwd=repo, capture_output=True, text=True,
+                       env={**os.environ, "COMMENT_BUDGET_CACHE": str(repo / ".git" / "parity.sqlite")})
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["cached"][0] == got["ref"]
+    assert got["cached"][1] == got["ref"]
+    ref = got["ref"]
+    assert ref["src/tool.py"] == [3, 5, 19]
+    assert ref["src/routes.py"] == [10]
+    assert ref["src/other.py"] == [11]
+    assert ref["src/pkg/docmod.py"] == ref["src/clicky.py"] == ref["src/named_mod.py"] == ref["src/dc.py"] == []

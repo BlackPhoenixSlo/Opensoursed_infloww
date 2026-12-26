@@ -26,7 +26,6 @@ export function useJumpToMessage({ accountId, fanId, handle, loadOlder, onJump }
   }
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
     const want = new URLSearchParams(window.location.search).get("msg");
     if (!want) return;
     const key = `${accountId}:${fanId}:${want}`;

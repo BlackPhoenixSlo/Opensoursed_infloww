@@ -6,17 +6,13 @@ from datetime import datetime
 from typing import Any, Literal, Union
 
 from events_decide import first_key
+from isotime import parse_iso as _parse_iso
 from of_shapes import giphy_dm_id
 from of_coerce import cents_or_zero as to_cents, strip_tags as strip_html  # noqa: F401 — td.strip_html (event_transcoder, tests)
 
 
 def parse_iso(s: str | None) -> datetime | None:
-    if not s:
-        return None
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
-    except Exception:
-        return None
+    return _parse_iso(s, utc=False)
 
 
 def media_ids(media: list | None) -> list[int]:

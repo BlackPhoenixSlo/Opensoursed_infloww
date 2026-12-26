@@ -36,6 +36,7 @@ import {
   SwitchHorizontal01Line,
   UserSquareLine,
 } from "@/components/shell/inflowwIcons";
+import { MANAGER_PLATFORMS, type ManagerPlatform } from "@/lib/featureFlags";
 import { fanvueControl, greyOf, type ControlId, type ControlStatus } from "@/lib/fanvueControls";
 import { DEFAULT_PLATFORM, PLATFORMS, platformRow, type Platform } from "@/lib/platformTable";
 import {
@@ -43,14 +44,12 @@ import {
   BUILT_PAGES_DATA,
   CHATTER_OPT_IN_PAGES,
   COMMON_NAV_DATA,
-  FANSLY_MANAGER_LINKS,
   FANSLY_PAGES,
-  FANVUE_ENTRIES_DATA,
   FANVUE_PAGES,
   FULL_AI_LINKS,
+  MANAGER_NAV_DATA,
   ONLYFANS_NAV_DATA,
   PERMISSION_PAGES,
-  PRIVACY_MANAGER_LINKS,
   PRIVACY_PAGES,
   SETTINGS_TABS_DATA,
   SIDEBAR_FOOTER_DATA,
@@ -64,6 +63,7 @@ import {
   type NavDivider,
   type NavFilter,
   type NavGroupData,
+  type ManagerNavData,
   type NavLinkData,
   type NavNodeData,
 } from "@/lib/navData";
@@ -161,12 +161,6 @@ const COMMON_NAV: NavNode[] = withIcons(COMMON_NAV_DATA);
 
 const BUILT_PAGES: NavNode[] = BUILT_PAGES_DATA.map((l) => ({ ...l, icon: BUILT_ICONS[l.href] }));
 
-export const FANSLY_NAV: NavNode[] = [
-  { label: "Fansly Manager", icon: Heart, children: FANSLY_MANAGER_LINKS },
-  ...BUILT_PAGES,
-  FULL_AI_GROUP,
-];
-
 export function withControls(links: NavLink[], resolve: (id: ControlId) => ControlStatus = fanvueControl): NavLink[] {
   return links.flatMap((l) => {
     if (!l.control) return [l];
@@ -177,20 +171,28 @@ export function withControls(links: NavLink[], resolve: (id: ControlId) => Contr
   });
 }
 
-export const FANVUE_NAV: NavNode[] = [
-  { label: "Fanvue Manager", icon: Leaf, children: withControls(FANVUE_ENTRIES_DATA) },
-  ...BUILT_PAGES,
-];
+const MANAGER_ICON: Record<ManagerPlatform, LucideIcon> = { fansly: Heart, fanvue: Leaf, privacy: ShieldCheck };
 
-export const PRIVACY_MANAGER_GROUP: NavGroup = {
-  label: "Privacy Manager",
-  icon: ShieldCheck,
-  children: PRIVACY_MANAGER_LINKS,
+const managerGroup = (p: ManagerPlatform): NavGroup => {
+  const { group, links }: ManagerNavData = MANAGER_NAV_DATA[p];
+  return { label: group, icon: MANAGER_ICON[p], children: withControls(links) };
 };
 
-export const PRIVACY_NAV: NavNode[] = [PRIVACY_MANAGER_GROUP, ...BUILT_PAGES, FULL_AI_GROUP];
+export const MANAGER_GROUP = Object.fromEntries(MANAGER_PLATFORMS.map((p) => [p, managerGroup(p)])) as Record<ManagerPlatform, NavGroup>;
 
-export const PLATFORM_NAV: Record<Platform, NavNode[]> = { onlyfans: ONLYFANS_NAV, fansly: FANSLY_NAV, fanvue: FANVUE_NAV, privacy: PRIVACY_NAV };
+const managerNav = (p: ManagerPlatform): NavNode[] => {
+  const { fullAi }: ManagerNavData = MANAGER_NAV_DATA[p];
+  return [MANAGER_GROUP[p], ...BUILT_PAGES, ...(fullAi ? [FULL_AI_GROUP] : [])];
+};
+
+export const PLATFORM_NAV = {
+  [DEFAULT_PLATFORM]: ONLYFANS_NAV,
+  ...Object.fromEntries(MANAGER_PLATFORMS.map((p) => [p, managerNav(p)])),
+} as Record<Platform, NavNode[]>;
+
+export const FANSLY_NAV = PLATFORM_NAV.fansly;
+export const FANVUE_NAV = PLATFORM_NAV.fanvue;
+export const PRIVACY_NAV = PLATFORM_NAV.privacy;
 
 export const SIDEBAR: NavNode[] = [...ONLYFANS_NAV, { divider: true }, ...COMMON_NAV];
 
@@ -244,7 +246,7 @@ export function drawnSidebar(nodes: NavNode[], f: NavFilter): NavNode[] {
 export function allNavLinks(): NavLink[] {
   const links: NavLink[] = [];
   const seen = new Set<string>();
-  for (const n of [...SIDEBAR, ...FANSLY_NAV, ...FANVUE_NAV, ...PRIVACY_NAV]) {
+  for (const n of [...SIDEBAR, ...PLATFORMS.flatMap((p) => PLATFORM_NAV[p.key])]) {
     for (const l of isDivider(n) ? [] : isGroup(n) ? n.children : [n]) {
       if (seen.has(l.href)) continue;
       seen.add(l.href);

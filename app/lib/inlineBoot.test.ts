@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { inlineKey, INLINE_KEEP_MS, resetInline, seedInline, takeInline, type InlineAnswer } from "./inlineBoot";
 import { inlinePaths, INLINE_TIMEOUT_MS, startInline } from "./inlineBoot.server";
+import { resetCellFlagForTests } from "./cellFlag";
+import { forgetCellMap, refreshCellMap } from "./cellMap";
 import { relay } from "./relay";
 
-const jar = (entry?: string, scope?: string) => (n: string) =>
-  ({ chatterly_entry: entry, chatterly_scope: scope })[n];
+const jar = (entry?: string, scope?: string, actor?: string) => (n: string) =>
+  ({ chatterly_entry: entry, chatterly_scope: scope, oi_actor: actor })[n];
 const STALE_ENTRY = JSON.stringify({ tz: "Asia/Tokyo", weekStart: "sunday", grid: true });
 const DASH_ONLY = ["/auth/me", "/chatter/me", "/admin/settings/applied"];
+const CELLS_BOOT = ["/auth/me", "/chatter/me", "/auth/cells", "/admin/settings/applied"];
 
 const INBOX_LOCAL = ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/accounts/roster-counts"];
 
@@ -30,16 +33,18 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
   });
 
   it.each<[string, string[]]>([
-    ["/messages-pro", DASH_ONLY],
-    ["/messages-pro/193/604", DASH_ONLY],
-    ["/", DASH_ONLY],
-    ["/messages-pro/193/604?t=tok", ["/auth/me", "/chatter/me"]],
+    ["/messages-pro", CELLS_BOOT],
+    ["/messages-pro/193/604", CELLS_BOOT],
+    ["/", CELLS_BOOT],
+    ["/messages-pro/193/604?t=tok", ["/auth/me", "/chatter/me", "/auth/cells"]],
     ["/creators", []],
-  ])("cell mode %s: control's probes and agency applied settings only, never a bundle or a fan-in seed", (path, want) => {
+  ])("cell mode %s: control's probes, the Cell map and agency applied settings only, never a bundle or a fan-in seed", (path, want) => {
     vi.stubEnv("OI_CELL_MAP", "/cells/placement.json");
     try {
-      const got = inlinePaths(path, jar(undefined, "all"));
+      const got = inlinePaths(path, jar(undefined, "all", "tok"));
       expect(got).toEqual(want);
+      expect(inlinePaths(path, jar(undefined, "all")), "a Cell answers empty before the first oi_actor").toEqual(
+        want.filter((p) => p !== "/auth/cells"));
       expect(got.filter((p) => p.startsWith("/admin/screens/") || p.startsWith("/admin/accounts") || p.startsWith("/admin/chats/"))).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
@@ -97,8 +102,9 @@ describe("startInline: this request's GETs on the relay", () => {
     try {
       for (const status of [401, 403, 409]) {
         vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response('{"detail":"x"}', { status }))));
-        const d = startInline(["/auth/me", "/admin/settings/applied"], "c=1", "http://r")!;
+        const d = startInline(["/auth/me", "/auth/cells", "/admin/settings/applied"], "c=1", "http://r")!;
         expect(await d["/admin/settings/applied"]).toBeNull();
+        expect(await d["/auth/cells"]).toBeNull();
         expect(await d["/auth/me"]).toEqual({ status, body: '{"detail":"x"}' });
       }
       vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response('{"ok":1}', { status: 200 }))));
@@ -166,6 +172,26 @@ describe("takeInline: the browser's first GET of each", () => {
     expect(await relay.get("/admin/settings/applied")).toEqual({ net: true });
     expect(await relay.get("/admin/accounts", { accountId: "9" })).toEqual({ net: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cell mode: the first Cell map read takes the inlined answer, the next one asks Control", async () => {
+    document.head.innerHTML = '<meta name="oi-cells" content="1">';
+    resetCellFlagForTests();
+    const map = { actor: "user:1", grant_gen: 1, placement_gen: 1, control: "s01", cells: ["s02"],
+      accounts: [{ platform: "onlyfans", account_id: "9", cell: "s02" }] };
+    const fetchMock = vi.fn((_url: string) => Promise.resolve(new Response(JSON.stringify({ ...map, grant_gen: 2 }), { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      seedInline({ "/auth/cells": ok(map) });
+      expect((await refreshCellMap()).grant_gen).toBe(1);
+      expect(fetchMock.mock.calls.filter(([u]) => u.startsWith("/auth/cells"))).toEqual([]);
+      forgetCellMap();
+      expect((await refreshCellMap()).grant_gen).toBe(2);
+    } finally {
+      forgetCellMap();
+      document.head.innerHTML = "";
+      resetCellFlagForTests();
+    }
   });
 
   it("a chat bundle asked with a subset of inlined lacks reuses the inline superset; missing lacks or other fan go to the network", async () => {

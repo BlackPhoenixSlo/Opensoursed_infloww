@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import type { NextConfig } from "next";
-import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants";
 
 
 const RELAY_URL = process.env.RELAY_URL || "http://127.0.0.1:8787";
@@ -41,6 +41,7 @@ const nextConfig: NextConfig = {
       to("/stats", "/analytics/employee-reports"),
       to("/vault", "/growth/vault-pro"),
       to("/setup", "/creators"),
+      to("/settings/balance", "/settings/account"),
       to("/employees/org-chart", "/employees"),
       tab("/growth", "smart", "/growth/smart-lists"),
       tab("/growth", "trial", "/growth/free-trial-links"),
@@ -121,16 +122,31 @@ function listDir(dir: string): string[] {
   }
 }
 
+interface BrotliStatic {
+  compress: (dist: string) => Promise<void>;
+  install: (dist: string) => void;
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const brotliStatic = () => require("./lib/brotliStatic.js") as BrotliStatic;
+
 export default function config(phase: string): NextConfig {
+  if (phase === PHASE_PRODUCTION_SERVER) brotliStatic().install(path.join(__dirname, nextConfig.distDir!));
   // Dev/build only: `next start` (Docker runner has no lib/pluginBarrel.js) loads this file too.
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { writePluginBarrel } = require("./lib/pluginBarrel.js") as { writePluginBarrel: (appRoot: string) => string[] };
     writePluginBarrel(__dirname);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { shareChunks } = require("./lib/splitChunks.js") as { shareChunks: (splitChunks: object) => object };
     return {
       ...nextConfig,
+      webpack: (cfg, { dev, isServer }) => {
+        if (!dev && !isServer) cfg.optimization.splitChunks = shareChunks(cfg.optimization.splitChunks);
+        return cfg;
+      },
       // Via process.env so build workers that reload this file inherit one id.
       env: { ...mirrorEnv(existsSync, __dirname), NEXT_PUBLIC_BUILD_ID: (process.env.NEXT_PUBLIC_BUILD_ID ||= Date.now().toString(36)) },
+      compiler: { runAfterProductionCompile: ({ distDir }) => brotliStatic().compress(distDir) },
     };
   }
   return nextConfig;

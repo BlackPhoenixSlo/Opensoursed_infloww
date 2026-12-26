@@ -1,13 +1,15 @@
 import { type Gran, fmtDollars } from "@/components/stats/chart";
-import { nothingCounted } from "@/components/ui/UncountedSales";
 import { referralsGap, type ReferralsResp } from "@/hooks/useReferrals";
-import type { PerModelRow, UncountedEntry } from "@/hooks/useStats";
+import type { PerModelRow } from "@/hooks/useStats";
 import type { CellPartial } from "@/lib/cellStats";
 import { presetRange, todayISO } from "@/lib/dateRange";
-import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, parseUtc, plainAmount, type Subtotal } from "@/lib/format";
+import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, plainAmount, type Subtotal } from "@/lib/format";
 import { type Cell, mapLimit, usd } from "@/lib/reportExport";
+import { nothingCounted } from "@/lib/uncounted";
 
 import { nssKeyFor, nssText, nssTip } from "./newSubsSpent";
+
+export { rangeEndsNow } from "@/lib/uncounted";
 
 export interface RevKindRow {
   kind: string | null; total_cents: number; count: number; net_cents?: number; net_missing_count?: number;
@@ -90,11 +92,6 @@ export const agencyCentsOf = (rows: readonly PerModelRow[], net: boolean): numbe
 
 
 export interface ColCtx { hours: number; agencyCents: number; net: boolean; endsNow: boolean }
-export const rangeEndsNow = (toIso: string | null, now = Date.now()): boolean => !toIso || Date.parse(toIso) >= now;
-export const uncountedIn = (e: UncountedEntry | undefined, fromIso: string | null, toIso: string | null): UncountedEntry | undefined =>
-  (e && rangeEndsNow(toIso) && !(fromIso && Date.parse(fromIso) > (parseUtc(e.as_of)?.getTime() ?? Date.now())) ? e : undefined);
-export const withUncountedIn = (rows: PerModelRow[], fromIso: string | null, toIso: string | null): PerModelRow[] =>
-  rows.map((m) => (m.uncounted ? { ...m, uncounted: uncountedIn(m.uncounted, fromIso, toIso) } : m));
 const NSS_PAST_TIP = "Rolling windows ending now; pick a range ending today";
 type ColRead = (m: PerModelRow, c: ColCtx) => number | null;
 interface StatColBase {

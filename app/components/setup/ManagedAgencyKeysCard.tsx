@@ -8,21 +8,10 @@ import { perRelay } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
 import { mergeKeyStatus, type Merged } from "@/lib/relayParts";
 import { Badge, Card } from "@/components/ui/primitives";
-import { AgencyKeyBadges, needsKey } from "@/components/setup/AgencyKeyBadges";
+import { AgencyKeyBadges, needsKey, type AgencyKeyStatus } from "@/components/setup/AgencyKeyBadges";
 import { useUser } from "@/contexts/UserContext";
 import { AgencyKeysForm } from "@/components/setup/AgencyKeysForm";
 import { errText } from "@/lib/errText";
-
-interface AgencyKeyStatus {
-  user_id: string;
-  username: string;
-  is_admin: boolean;
-  accounts: number;
-  live_accounts: number;
-  blocked_accounts: number;
-  providers_set: string[];
-  missing_providers: string[];
-}
 
 export default function ManagedAgencyKeysCard() {
   const { user: me } = useUser();

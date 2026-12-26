@@ -27,7 +27,10 @@ import {
 } from "@/hooks/useAccounts";
 import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
 import { modelGroupStorageKey } from "@/lib/modelGroups";
-import { useCreatorFreshness } from "@/hooks/useCreatorFreshness";
+import { useFreshnessSelect } from "@/hooks/useCreatorFreshness";
+import { of as freshnessOf } from "@/lib/creatorFreshness";
+
+const useSlot = (id: string) => useFreshnessSelect((s) => (s ? freshnessOf(s, id) : null), { server: null });
 import { relay } from "@/lib/relay";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { useCanOrFallback } from "@/hooks/useCan";
@@ -186,7 +189,7 @@ describe("freshness (the Shared refresher's snapshot on each row)", () => {
   it("owner rows keep `freshness` and seed the store from the network answer", async () => {
     relayGet.mockResolvedValueOnce({ accounts: [{ id: "c1", freshness: snap("c1", 2) }, { id: "c2" }], active_account_id: "c1" });
     mockUser = { user_id: "owner-A", username: "owner-a" };
-    const reader = renderHook(() => ({ c1: useCreatorFreshness("c1"), c2: useCreatorFreshness("c2") }), { wrapper });
+    const reader = renderHook(() => ({ c1: useSlot("c1"), c2: useSlot("c2") }), { wrapper });
     expect(reader.result.current).toEqual({ c1: null, c2: null });
     const { result } = renderHook(() => useAccounts(), { wrapper });
     await waitFor(() => expect(result.current.data?.accounts.length).toBe(2));
@@ -244,7 +247,7 @@ describe("freshness (the Shared refresher's snapshot on each row)", () => {
       .mockResolvedValueOnce({ accounts: [{ id: "c1", freshness: snap("c1", 3) }, { id: "c2" }], active_account_id: "c1" })
       .mockResolvedValueOnce({ accounts: [{ id: "c1" }, { id: "c2" }], active_account_id: "c1" });
     mockUser = { user_id: "owner-A", username: "owner-a" };
-    const reader = renderHook(() => ({ c1: useCreatorFreshness("c1"), c2: useCreatorFreshness("c2") }), { wrapper });
+    const reader = renderHook(() => ({ c1: useSlot("c1"), c2: useSlot("c2") }), { wrapper });
     renderHook(() => useAccounts(), { wrapper });
     await waitFor(() => expect(Object.keys(store("owner-A") ?? {}).sort()).toEqual(["c1", "c2", "c3"]));
     await client.refetchQueries({ queryKey: ["accounts", "owner-A"] });

@@ -2,6 +2,7 @@
 
 
 import { PartialCells } from "@/components/ui/PartialCells";
+import { UncountedSales } from "@/components/ui/UncountedSales";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
@@ -13,14 +14,16 @@ import { mergeReportRevenue, mergeTopFans, mergeTopTippers, type ReportRevResp }
 import { mergePerModel, oneOrAcrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import type { TopTippersResp } from "@/hooks/useTopTippers";
-import type { PerModelResp } from "@/hooks/useStats";
+import type { PerModelResp, UncountedEntry } from "@/hooks/useStats";
 import { CREATOR_POOL, settlePool } from "@/lib/settlePool";
+import { uncountedIn } from "@/lib/uncounted";
 import {
   METRIC_LABEL, metricPath, WINDOW_LABEL, windowRange,
   type ChatMarker, type DataMarker, type Marker,
 } from "./markers";
 
-type Reading = CellPartial & ({ total: string } | { rows: Array<{ name: string; value: string }>; more?: number });
+type Counted = { cents?: number; uncounted?: (UncountedEntry | undefined)[] };
+type Reading = CellPartial & ({ total: string; others?: string } & Counted | { rows: Array<{ name: string; value: string } & Counted>; more?: number });
 
 interface FanReportResp { top_fans?: Array<{ fan_name?: string | null; username?: string | null; fan_id: number | string; total_cents?: number | null; currency: string }> }
 
@@ -39,20 +42,26 @@ async function read(m: DataMarker, account: string | null, accounts: string[], t
     if (counts.some((c) => typeof c !== "number")) throw new Error("no unread count");
     return { total: (counts as number[]).reduce((a, b) => a + b, 0).toLocaleString("en-US") };
   }
-  const path = metricPath(m.metric, windowRange(m.window, tz)!, account);
+  const range = windowRange(m.window, tz)!;
+  const path = metricPath(m.metric, range, account);
+  const scoped = (e: UncountedEntry | undefined) => uncountedIn(e, range[1]);
   switch (m.metric) {
     case "revenue": {
       const r = await oneOrAcrossCellsPartial<ReportRevResp>(path, account, mergeReportRevenue, BG);
       const own = r.currency ?? "USD";
       const sum = r.rows.reduce((a, x) => a + x.total_cents, 0);
-      return { failedCells: r.failedCells, total: [money(sum, own, fmtCents), otherSubtotals(r.subtotals, own)].filter(Boolean).join(" · ") };
+      return { failedCells: r.failedCells, total: money(sum, own, fmtCents), others: otherSubtotals(r.subtotals, own),
+        cents: sum, uncounted: Object.values(r.uncounted ?? {}).map(scoped) };
     }
     case "per_model": {
       const r = await oneOrAcrossCellsPartial<PerModelResp>(path, account, mergePerModel, BG);
       const all = r.per_model ?? [];
       return {
         failedCells: r.failedCells,
-        rows: all.slice(0, SHOWN).map((x) => ({ name: x.display_name || x.account_id, value: money(x.total_revenue_cents ?? 0, x.currency, fmtCents) })),
+        rows: all.slice(0, SHOWN).map((x) => ({
+          name: x.display_name || x.account_id, value: money(x.total_revenue_cents ?? 0, x.currency, fmtCents),
+          cents: x.total_revenue_cents ?? 0, uncounted: [scoped(x.uncounted)],
+        })),
         more: Math.max(0, all.length - SHOWN),
       };
     }
@@ -65,6 +74,10 @@ async function read(m: DataMarker, account: string | null, accounts: string[], t
       return { failedCells: r.failedCells, rows: r.rows.slice(0, 5).map((x) => ({ name: fan(x.fan?.display_name, x.fan?.username, x.fan_id), value: money(x.total_cents ?? 0, x.currency === undefined ? "USD" : x.currency, fmtCents) })) };
     }
   }
+}
+
+function Shown({ r, text, brief }: { r: Counted; text: string; brief?: boolean }) {
+  return r.uncounted ? <UncountedSales entries={r.uncounted} cents={r.cents ?? 0} brief={brief}>{text}</UncountedSales> : <>{text}</>;
 }
 
 const statusOf = (e: unknown): number | undefined => (e as { status?: unknown } | null)?.status as number | undefined;
@@ -87,7 +100,7 @@ function DataCard({ marker, account, accounts }: { marker: DataMarker; account: 
   if (allUnread && accounts?.length === 0) body = <p className="text-fg-dim">No models connected</p>;
   else if (q.isError) body = <p className="text-fg-dim">{statusOf(q.error) === 403 ? "Not available for your role" : "Couldn't load this right now"}</p>;
   else if (!q.data) body = <p className="text-fg-dim animate-pulse">Loading…</p>;
-  else if ("total" in q.data) body = <p className="text-[18px] font-semibold text-fg">{q.data.total}</p>;
+  else if ("total" in q.data) body = <p className="text-[18px] font-semibold text-fg"><Shown r={q.data} text={q.data.total} />{q.data.others && ` · ${q.data.others}`}</p>;
   else if (q.data.rows.length === 0) body = <p className="text-fg-dim">Nothing in this window</p>;
   else body = (
     <>
@@ -95,7 +108,7 @@ function DataCard({ marker, account, accounts }: { marker: DataMarker; account: 
         {q.data.rows.map((r, i) => (
           <li key={i} className="flex justify-between gap-3">
             <span className="truncate">{r.name}</span>
-            <span className="font-medium text-fg tabular-nums">{r.value}</span>
+            <span className="font-medium text-fg tabular-nums"><Shown r={r} text={r.value} brief /></span>
           </li>
         ))}
       </ol>

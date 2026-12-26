@@ -97,13 +97,7 @@ export function takeInline(url: string): Promise<Response | null> | null {
   const cg = clearGen;
   const kg = droppedGen.get(hitKey) ?? 0;
   const pg = prefixEpoch(hitKey);
-  return new Promise<InlineAnswer>((res) => {
-    try {
-      p.then(res, () => res(null));
-    } catch {
-      res(null);
-    }
-  }).then((a) => {
+  return Promise.resolve(p).catch(() => null).then((a) => {
     if (!a || clearGen !== cg || (droppedGen.get(hitKey) ?? 0) !== kg || prefixEpoch(hitKey) !== pg) return null;
     const empty = a.status === 204 || a.status === 205;
     const headers: Record<string, string> = { "content-type": "application/json" };

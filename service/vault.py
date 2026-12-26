@@ -12,7 +12,7 @@ from db.engine import get_session
 from db.models import Message, VaultItem, VaultSend
 from auth import assert_account_owned
 from chatters import allowed_folder_ids_for_chatter
-from of_coerce import json_list
+from of_coerce import int_or_none as _media_id, json_list
 from vault_mirror import in_of_folders
 
 log = logging.getLogger("of-relay.vault")
@@ -113,13 +113,6 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
         vis_ids = {str(mid) for mid in vis}
         by_media = {k: v for k, v in by_media.items() if k in vis_ids}
     return {"by_media": by_media}
-
-
-def _media_id(v: Any) -> int | None:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return None
 
 
 @router.get("/admin/vault/used-media")

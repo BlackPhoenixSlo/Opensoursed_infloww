@@ -17,6 +17,7 @@ import type { CellMap } from "./cellInbox";
 import { resetInline, seedInline } from "./inlineBoot";
 import { inlinePaths, startInline } from "./inlineBoot.server";
 import { relay, RelayError } from "./relay";
+import { withFlags } from "@/test-support/flags";
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "s01",
@@ -104,12 +105,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const BASE_FLAGS: FeatureFlags = {
-  fansly_manager: true,
-  fanvue_manager: true,
-  leak_tracker: false,
-  privacy_manager: true,
-};
+const BASE_FLAGS: FeatureFlags = withFlags({ fansly_manager: true, fanvue_manager: true, privacy_manager: true });
 
 function applied(flags: Partial<FeatureFlags> = {}, aiTranslation = false): AppliedSettings {
   return {

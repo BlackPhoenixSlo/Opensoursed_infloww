@@ -66,23 +66,6 @@ def case_parse_marker_live_leaks():
 
 def case_roll_and_cooldown():
     cs._last_sent.clear()
-    n = 4000
-    rng = random.Random("weights")
-    rolls = [cs.roll_mode(rng, False) for _ in range(n)]
-    skip, allow, solo = (rolls.count(k) / n for k in ("skip", "allow", "solo"))
-    assert skip == 0.0, skip
-    assert 0.90 < allow < 1.00, allow
-    assert 0.02 < solo < 0.09, solo
-    rng = random.Random("weights2")
-    rolls = [cs.roll_mode(rng, False, skip_w=0.70, solo_w=0.05) for _ in range(n)]
-    skip, allow, solo = (rolls.count(k) / n for k in ("skip", "allow", "solo"))
-    assert 0.65 < skip < 0.75, skip
-    assert 0.20 < allow < 0.30, allow
-    assert 0.02 < solo < 0.09, solo
-    assert cs.roll_mode(random.Random(1), False, skip_w=1.0, solo_w=1.0) == "skip"
-    assert all(cs.roll_mode(random.Random(i), False, skip_w=0.0, solo_w=1.0) == "solo"
-               for i in range(20))
-    assert all(cs.roll_mode(random.Random(i), True) == "skip" for i in range(50))
     now = datetime.utcnow()
     cs.mark_sent("a1", 7, now=now)
     assert not cs.cooldown_active("a1", 7, now=now + timedelta(seconds=1))

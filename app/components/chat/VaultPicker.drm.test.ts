@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { VaultMedia } from "@/lib/relay";
-import { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo, evenFrameIndex } from "./VaultPicker";
+import { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo } from "@/lib/vaultVideoSrc";
+import { evenFrameIndex } from "./vaultTilePreview";
 
 const drmVideo: VaultMedia = {
   id: 4340233385,

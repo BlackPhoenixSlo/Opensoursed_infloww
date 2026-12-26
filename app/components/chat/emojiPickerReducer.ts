@@ -1,5 +1,7 @@
 import { ALL_ENTRIES, CATEGORIES } from "./emojiData";
 
+export const EMOJI_PANEL_SIZE = { width: 384, height: 400 } as const;
+
 export interface PickerState {
   tab: string;
   search: string;

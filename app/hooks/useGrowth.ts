@@ -4,8 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ofMeQuery } from "@/lib/ofMe";
-import type { BundleForm, BundleSettings } from "@/lib/ofMirrorOffers";
-import type { Bundle } from "@/lib/ofMirrorSubscription";
+import type { Bundle, BundleForm, BundleSettings } from "@/lib/ofOfferRules";
 import { SUB_ROUTES } from "@/lib/ofSubRoutes";
 
 import { relay, RelayError } from "@/lib/relay";

@@ -352,14 +352,8 @@ async def attribution_coverage(
     import stats
     account_ids = (await report_scope_ids(account_id))[0]
     zone = await stats._report_zone(account_id)
-    if from_:
-        start = _parse_date(from_, field="from", zone=zone)
-    else:
-        start = datetime.utcnow() - timedelta(days=7)
-    if to:
-        end = _parse_date(to, field="to", zone=zone)
-    else:
-        end = datetime.utcnow()
+    start = _parse_date(from_, field="from", zone=zone) if from_ else datetime.utcnow() - timedelta(days=7)
+    end = _parse_date(to, field="to", zone=zone) if to else datetime.utcnow()
 
     async with get_session() as s:
         auto_present_row = (await s.execute(

@@ -65,6 +65,7 @@ vi.mock("@/components/ui/AccountAvatarPicture", () => ({ AccountAvatarPicture: (
 
 import Layout from "@/app/fanvue-manager/layout";
 import Page from "@/app/fanvue-manager/[section]/[[...path]]/page";
+import { withFlags } from "@/test-support/flags";
 
 const A: AccountMeta = { id: "fv-a", nickname: "Creator A", platform: "fanvue", has_session: true, is_active: true, proxy_down: false };
 
@@ -83,7 +84,7 @@ const viewport = { wide: true };
 const realMatchMedia = window.matchMedia;
 let ai: ReturnType<typeof aiFixtureFetch>;
 beforeEach(() => {
-  flags = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  flags = withFlags({ fansly_manager: true, fanvue_manager: true });
   accounts = [A];
   overrides = {};
   tweaks = {};

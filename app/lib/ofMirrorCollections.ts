@@ -12,7 +12,7 @@ import { USER_LISTS, usersListPath } from "@/lib/ofMirrorDataQueries";
 import { FANS_EXPIRED, LIST_POSTS, LIST_TABS, usersLabel } from "@/lib/ofMirrorDataLists";
 import { afterChatWrite } from "@/lib/ofMirrorKeys";
 import { message, note, NOT_YET, SELECT_MODEL } from "@/lib/ofMirrorWrites";
-import { floatLabel } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, floatLabel } from "@/lib/ofMirrorDom";
 import { canRename, chatToolWrites, fanTools, field, type FanState, type FanToolsContext, type ToolsMe } from "@/lib/ofMirrorChatTools";
 import { wasSubscriber } from "@/lib/fanDiscount";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
@@ -569,17 +569,8 @@ export function useOfCollections(frameRef: RefObject<HTMLIFrameElement | null>, 
           navigate: (href) => router.push(href),
         }
       : null;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindCollections(doc, page, { lists: accountId ? (rowsOf<CollectionList>(lists.data) ?? null) : null, list, query }, handlers) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) =>
+      bindCollections(doc, page, { lists: accountId ? (rowsOf<CollectionList>(lists.data) ?? null) : null, list, query }, handlers),
+    );
   }, [frameRef, src, page, accountId, list, query, lists.data, qc, router]);
 }

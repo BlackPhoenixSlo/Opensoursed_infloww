@@ -312,13 +312,6 @@ html, body {
   }
 }
 
-/* Spinner used by the loading-state UI. Kept global because it's tiny
- * and styled inline via animations the rest of the app doesn't need.  */
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to   { transform: rotate(360deg); }
-}
-
 /* Toast slide-in for NotificationToaster cards. */
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(-6px) scale(0.98); }

@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import queue
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor as _Pool
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -135,10 +134,7 @@ class UploadMixin:
                          watermark_position: str = "bottom_right",
                          upload_args: dict | None = None,
                          timeout_s: int | None = None) -> dict:
-        try:
-            from curl_cffi import CurlMime
-        except ImportError as e:
-            raise RuntimeError("curl_cffi.CurlMime missing — pip install curl_cffi") from e
+        from curl_cffi import CurlMime
 
         args = upload_args or {}
         mp = CurlMime()

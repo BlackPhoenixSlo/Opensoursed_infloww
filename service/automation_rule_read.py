@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import json
-
 from sqlalchemy import select
 
 from db.models import AutomationRule
+from jsonsafe import load_dict
 
 
 async def rules_of_kind(s, account_id: str, kind: str) -> list[AutomationRule]:
@@ -21,10 +20,4 @@ def primary_rule(rules: list[AutomationRule]) -> AutomationRule | None:
 
 
 def rule_steps(rule: AutomationRule | None) -> dict:
-    if rule is None or not rule.steps_json:
-        return {}
-    try:
-        steps = json.loads(rule.steps_json)
-    except Exception:
-        return {}
-    return steps if isinstance(steps, dict) else {}
+    return load_dict(rule.steps_json if rule is not None else None)

@@ -15,12 +15,10 @@ export function CopyButton({
   const [done, setDone] = useState<"shared" | "copied" | null>(null);
   const onClick = async () => {
     if (done) return;
-    try {
-      const how = await shareOrCopy(text);
-      if (!how) return;
-      setDone(how);
-      setTimeout(() => setDone(null), holdMs);
-    } catch { }
+    const how = await shareOrCopy(text);
+    if (!how) return;
+    setDone(how);
+    setTimeout(() => setDone(null), holdMs);
   };
   const shown = done === "shared" ? "Shared" : done ? doneLabel : label;
   const ariaLabel = children ? shown : undefined;

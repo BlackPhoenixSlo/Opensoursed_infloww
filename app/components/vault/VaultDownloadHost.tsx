@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
@@ -28,14 +28,8 @@ const IDLE_DOWNLOAD: VaultDownload = {
 
 export function VaultDownloadHost({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const [everLoaded, setEverLoaded] = useState(() => pathname === VAULT_PRO_PATH);
   const [dl, setDl] = useState<VaultDownload | null>(null);
-
-  useEffect(() => {
-    if (pathname === VAULT_PRO_PATH) setEverLoaded(true);
-  }, [pathname]);
-
-  const mod = useLazyModule(panelMod, everLoaded);
+  const mod = useLazyModule(panelMod, pathname === VAULT_PRO_PATH);
 
   return (
     <DownloadCtx.Provider value={dl ?? IDLE_DOWNLOAD}>

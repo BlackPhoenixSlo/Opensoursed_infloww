@@ -12,7 +12,7 @@ import client_pool
 import platforms
 import settings_api
 import sub_cohort
-from cadence import boot_grace
+from cadence import run_periodic
 
 log = logging.getLogger("of-relay.of_new_subs")
 
@@ -108,12 +108,5 @@ async def tick(*, now: datetime | None = None, pause_s: float = PAUSE_S) -> int:
 
 
 async def run_loop() -> None:
-    await boot_grace(BOOT_GRACE_S, name="of-new-subs")
-    while True:
-        try:
-            await tick()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("of-new-subs tick failed")
-        await asyncio.sleep(TICK_S)
+    await run_periodic(lambda: tick(), TICK_S, logger=log, error_msg="of-new-subs tick failed",
+                       level=logging.ERROR, boot_grace_s=BOOT_GRACE_S, name="of-new-subs")

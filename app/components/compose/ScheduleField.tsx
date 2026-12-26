@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useId, useMemo, useState, useEffect } from "react";
+import { useId, useMemo } from "react";
 import { Clock } from "lucide-react";
 
 import { IfButton, IfHelp, IfLabel } from "@/components/ui/infloww";
@@ -13,15 +13,11 @@ import {
   describePrediction,
   loadHistory,
   predictNext,
-  type HistoryEntry,
   type Prediction,
 } from "@/lib/scheduleHistory";
 
 export function useSchedulePrediction(scope: string | null) {
-  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory(scope));
-  // A same-tab storage event is not guaranteed after the parent's recordSchedule, so re-read on mount and scope change.
-  useEffect(() => { setHistory(loadHistory(scope)); }, [scope]);
-  return useMemo(() => predictNext(history), [history]);
+  return useMemo(() => predictNext(loadHistory(scope)), [scope]);
 }
 
 export function ScheduleClear({ onClear }: { onClear: () => void }) {
@@ -55,34 +51,32 @@ export function SchedulePredictionChip({
 }
 
 export function ScheduleField({
-  scope, value, onChange, label = "Schedule", blocked,
+  scope, value, onChange, label = "Schedule",
 }: {
   scope: string | null;
   value: string;
   onChange: (next: string) => void;
   label?: string;
-  blocked?: string;
 }) {
   const prediction = useSchedulePrediction(scope);
   const id = useId();
   const helpId = useId();
   return (
-    <div title={blocked} aria-disabled={blocked ? true : undefined} className={cn(blocked && "opacity-60")}>
+    <div>
       <IfLabel htmlFor={id}>{label}</IfLabel>
       <div className="flex items-center gap-3">
         <IfDateInput
           id={id}
           type="datetime-local"
           value={value}
-          disabled={!!blocked}
           onChange={(e) => onChange(e.target.value)}
           aria-describedby={helpId}
           className={cn(IF_FIELD, "h-8 min-w-0 flex-1 px-[11px] outline-none focus:border-accent max-md:text-base")}
         />
         {value && <ScheduleClear onClear={() => onChange("")} />}
       </div>
-      <IfHelp id={helpId}>{blocked ?? "Optional: leave empty to send now."}</IfHelp>
-      {prediction && !blocked && (
+      <IfHelp id={helpId}>Optional: leave empty to send now.</IfHelp>
+      {prediction && (
         <SchedulePredictionChip prediction={prediction} onPick={onChange} className="mt-2" />
       )}
     </div>

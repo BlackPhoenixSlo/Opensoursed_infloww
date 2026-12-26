@@ -85,7 +85,6 @@ function GroupChatRow({ accountId, fanId }: { accountId: string; fanId: FanId })
     );
     if (
       (res.kind === "broadcast" || res.kind === "focused") &&
-      typeof window !== "undefined" &&
       /^\/chat\//.test(window.location.pathname)
     ) {
       // 80ms lets the broadcast reach the group tab before this window dies

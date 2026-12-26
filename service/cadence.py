@@ -35,9 +35,6 @@ async def cadence(interval_s: float, *, floor_s: float = DEFAULT_FLOOR_S,
             await asyncio.sleep(delay)
 
 
-DEFAULT_BOOT_GRACE_S = 0.0
-
-
 # Holds the first cycle: at t=0 the relay is starting pumps/executor/seed scrape on the same cores, and a fleet-wide walk there contends with its own startup.
 async def boot_grace(delay_s: float, *, name: str = "") -> None:
     if delay_s <= 0:
@@ -45,3 +42,22 @@ async def boot_grace(delay_s: float, *, name: str = "") -> None:
     if name:
         log.info("boot_grace loop=%s holding %.0fs before first cycle", name, delay_s)
     await asyncio.sleep(delay_s)
+
+
+async def run_periodic(
+    tick_fn, interval_s: float, *, logger: logging.Logger, error_msg: str,
+    level: int = logging.WARNING, wait_ready: bool = False, boot_grace_s: float = 0.0, name: str = "",
+) -> None:
+    if wait_ready:
+        import boot_defer
+        await boot_defer.wait_ready()
+    elif boot_grace_s > 0:
+        await boot_grace(boot_grace_s, name=name)
+    while True:
+        try:
+            await tick_fn()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.log(level, error_msg, exc_info=True, stacklevel=2)
+        await asyncio.sleep(interval_s)

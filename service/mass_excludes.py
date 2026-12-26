@@ -201,48 +201,37 @@ async def viewed_media_fan_ids(
     return out
 
 
-async def unread_chat_db_fan_ids(
-    account_id: str,
-    *,
-    fan_ids: Iterable[int] | None = None,
+async def _chunked_fan_ids(
+    fan_col, *where, fan_ids: Iterable[int] | None = None,
 ) -> set[int]:
     _, fan_chunks = _fan_scope_chunks(fan_ids)
     if not fan_chunks:
         return set()
-    aid = str(account_id)
     out: set[int] = set()
     async with get_session() as s:
         for fchunk in fan_chunks:
-            q = select(Chat.fan_id).where(
-                Chat.account_id == aid,
-                Chat.unread_count > 0,
-            )
+            q = select(fan_col).where(*where)
             if fchunk is not None:
-                q = q.where(Chat.fan_id.in_(fchunk))
+                q = q.where(fan_col.in_(fchunk))
             out.update(int(x) for x in (await s.execute(q)).scalars().all() if x is not None)
     return out
+
+
+async def unread_chat_db_fan_ids(
+    account_id: str, *, fan_ids: Iterable[int] | None = None,
+) -> set[int]:
+    return await _chunked_fan_ids(
+        Chat.fan_id, Chat.account_id == str(account_id), Chat.unread_count > 0, fan_ids=fan_ids,
+    )
 
 
 async def creator_fan_ids(
-    account_id: str,
-    *,
-    fan_ids: Iterable[int] | None = None,
+    account_id: str, *, fan_ids: Iterable[int] | None = None,
 ) -> set[int]:
-    _, fan_chunks = _fan_scope_chunks(fan_ids)
-    if not fan_chunks:
-        return set()
-    aid = str(account_id)
-    out: set[int] = set()
-    async with get_session() as s:
-        for fchunk in fan_chunks:
-            q = select(Fan.fan_id).where(
-                Fan.account_id == aid,
-                or_(Fan.is_performer.is_(True), Fan.source == text("'creator_we_follow'")),
-            )
-            if fchunk is not None:
-                q = q.where(Fan.fan_id.in_(fchunk))
-            out.update(int(x) for x in (await s.execute(q)).scalars().all() if x is not None)
-    return out
+    return await _chunked_fan_ids(
+        Fan.fan_id, Fan.account_id == str(account_id),
+        or_(Fan.is_performer.is_(True), Fan.source == text("'creator_we_follow'")), fan_ids=fan_ids,
+    )
 
 
 async def mass_flag_excludes(

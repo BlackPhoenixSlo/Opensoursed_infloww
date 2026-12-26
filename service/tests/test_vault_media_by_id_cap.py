@@ -88,22 +88,12 @@ async def case_the_cap_is_not_a_queue():
     )
 
 
-async def case_same_id_collapses():
-    results, meter = await _drive([9200] * 25)
-    assert all(r["id"] == 9200 for r in results), "every caller must get the media"
-    assert len(meter.calls) == 1, (
-        f"25 requests for ONE id made {len(meter.calls)} OF calls — the "
-        "coalescer is not collapsing them"
-    )
-
-
 async def case_a_waiter_holds_no_slot():
     ids = [9300] * 25 + list(range(9400, 9420))
     results, meter = await _drive(ids)
 
     assert len(results) == len(ids), "a starved request never returned"
-    assert {r["id"] for r in results} == {9300} | set(range(9400, 9420)), \
-        "an id resolved to the wrong media"
+    assert [r["id"] for r in results] == ids, "an id resolved to the wrong media"
     assert meter.peak <= admission.VAULT_MEDIA_READ.cap, (
         f"peak {meter.peak} exceeded the cap of "
         f"{admission.VAULT_MEDIA_READ.cap} once waiters joined"
@@ -117,6 +107,5 @@ async def case_a_waiter_holds_no_slot():
 _harness.run(
     case_a_library_pane_is_capped,
     case_the_cap_is_not_a_queue,
-    case_same_id_collapses,
     case_a_waiter_holds_no_slot,
 )

@@ -1,8 +1,6 @@
 "use client";
 
 
-import { useMemo } from "react";
-
 import { Button } from "@/components/ui/primitives";
 import { PostCard } from "@/components/messages/PostCard";
 import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
@@ -14,10 +12,7 @@ export default function PostsTab() {
   const { accounts, accountId, setAccountId } = usePickedModel();
 
   const q = usePosts(accountId);
-  const posts = useMemo(
-    () => (q.data?.pages ?? []).flatMap((p) => p.posts),
-    [q.data],
-  );
+  const posts = (q.data?.pages ?? []).flatMap((p) => p.posts);
 
   return (
     <div className="space-y-3">

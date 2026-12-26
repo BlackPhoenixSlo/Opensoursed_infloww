@@ -23,6 +23,7 @@ import agency_context as agency_ctx  # noqa: E402
 import employees  # noqa: E402
 import permissions  # noqa: E402
 import server  # noqa: E402
+import settings_schema  # noqa: E402
 from chatters import _CHATTER_BLOCKED_ADMIN_PREFIXES  # noqa: E402
 from db.engine import engine, get_session  # noqa: E402
 from db.models import Action, AiDecision, ChatterAccountAccess, ChatterUser, Employee, Message, SavedReply, Transaction  # noqa: E402
@@ -732,9 +733,8 @@ SHARED_ONLY = {
     "/share-for-share/settings": "its S4S profiles and the rail's requests are the other S4S pages' too",
     "/of-manager/collections": "its lists, labels, fans and user lookups are other pages' too; bookmarks are Bookmarks'",
     "/of-manager/queue": "Fanvue queue reads its every prefix; its writes stay Queue's",
-    **{h: "a Fansly page only reads prefixes an OnlyFans page also grants" for h in permissions.FANSLY_PAGES},
-    **{h: "a Fanvue page only reads prefixes an OnlyFans page also grants" for h in permissions.FANVUE_PAGES},
-    **{h: "a Privacy page only reads prefixes an OnlyFans page also grants" for h in permissions.PRIVACY_PAGES},
+    **{h: f"a {key} manager page only reads prefixes an OnlyFans page also grants"
+       for key, pages in settings_schema.MANAGER_PAGES.items() for h in pages},
 }
 
 

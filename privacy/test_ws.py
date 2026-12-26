@@ -620,6 +620,20 @@ def list_chats_401_counts_403_does_not(fails):
         check(err is None, f"list_chats {name} neither counts nor parks: {err!r}", fails)
 
 
+def superseded_401_never_kills_the_refreshed_session(fails):
+    c = client()
+
+    def replaced():
+        c.session.token = NEW
+        return Resp(401, {})
+
+    c.http.responses[ROOMS_1] = [replaced]
+    ws, conn, _c, _s = make([[OPEN, REFUSE]] * (DEAD_RETRIES - 1) + [HANDSHAKE], c=c, stop_after=DEAD_RETRIES)
+    _out, err = asyncio.run(drain(ws))
+    check(err is None and len(conn.urls) == DEAD_RETRIES,
+          f"a 401 issued on a replaced token never expires the fresh one: {err!r} after {len(conn.urls)}", fails)
+
+
 def network_errors_never_park(fails):
     sessions = [OSError("net")] * 3 + [HANDSHAKE + [SETTLE, ConnectionError("drop")]] * 3 + [OSError("net")] * 3
     ws, _conn, _c, sleeper = make(sessions, rooms_seq=[Resp(403, {}), Resp(429, {}), Resp(502, {})],
@@ -940,6 +954,7 @@ def main() -> int:
                  reconcile_emits_a_creator_head_as_an_echo, unknown_sender_and_bad_room_are_dropped,
                  first_connect_is_a_baseline, baseline_skips_an_unknown_sender_head, one_refusal_then_good_reconcile_resets,
                  dead_retries_refusals_raise_session_dead, list_chats_401_counts_403_does_not,
+                 superseded_401_never_kills_the_refreshed_session,
                  network_errors_never_park, reconcile_failure_keeps_the_socket_live,
                  good_reconcile_resets_the_backoff, stale_rest_head_is_not_a_new_message,
                  newer_rest_head_with_a_lower_id_is_new, missing_token_surfaces,

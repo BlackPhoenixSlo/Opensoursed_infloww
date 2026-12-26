@@ -77,14 +77,11 @@ function MediaLightboxDialog({
   onIndex: (next: number) => void;
 }) {
   const palette = useInflowwPalette();
-  const [loaded, setLoaded] = useState(false);
+  const [loadedIndex, setLoadedIndex] = useState<number | null>(null);
+  const loaded = loadedIndex === index;
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, onClose);
   useBodyScrollLock();
-
-  useEffect(() => {
-    setLoaded(false);
-  }, [index]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -173,7 +170,7 @@ function MediaLightboxDialog({
             <img
               src={full}
               alt=""
-              onLoad={() => setLoaded(true)}
+              onLoad={() => setLoadedIndex(index)}
               className={cn(
                 MP.ours.MessageList.zoomImage, "object-contain transition-opacity duration-150",
                 loaded ? "opacity-100" : "opacity-0",

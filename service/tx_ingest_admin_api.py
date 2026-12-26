@@ -188,11 +188,7 @@ async def admin_ingest_tx_run(
     queued_at = datetime.utcnow()
 
     async def _trigger() -> None:
-        try:
-            from transaction_ingest import supervised_tick  # type: ignore[import-not-found]
-        except ImportError:
-            log.info("admin_ingest_tx_run: transaction_ingest not yet available; no-op")
-            return
+        from transaction_ingest import supervised_tick  # type: ignore[import-not-found]
         try:
             await supervised_tick(account_id, mode)
         except Exception:

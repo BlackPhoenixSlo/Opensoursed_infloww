@@ -9,6 +9,8 @@ import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel, Field
+
 import accounts as account_registry
 import cell_mode
 import proxies
@@ -37,6 +39,7 @@ Shim = FanslyShimClient
 PRE_SEND_REFUSALS = (FanslyUnsupported, FanslyBlocked, FanslyInputRefused)
 
 SESSION_FILENAME = FANSLY.session_file
+CDN_SUFFIXES = (".fansly.com",)
 
 _lock = threading.Lock()
 _pool: dict[str, FanslyShimClient] = {}
@@ -71,14 +74,22 @@ def get_client(account_id: str) -> FanslyShimClient:
         if not session.device_id:
             client.ensure_device_id()
         _loaded_at[client] = (account_id, _saves.get(account_id, 0))
-        client.is_current = lambda: _current(client) and _pool.get(account_id) in (None, client)
+        client.is_current = lambda: _current(client, pooled=True)
         _pool[account_id] = client
         return client
 
 
-def _current(client: FanslyShimClient) -> bool:
-    loaded = _loaded_at.get(client)
-    return loaded is None or _saves.get(loaded[0], 0) == loaded[1]
+def _current(client: Any, *, pooled: bool = False) -> bool:
+    with _lock:
+        loaded = _loaded_at.get(client) if isinstance(client, FanslyShimClient) else None
+        if loaded is None:
+            return True
+        if _saves.get(loaded[0], 0) != loaded[1] or (pooled and _pool.get(loaded[0]) not in (None, client)):
+            return False
+    try:
+        return json.loads(session_path(loaded[0]).read_text()).get("token") == client.session.token
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def identify(session: dict) -> tuple[dict, dict]:
@@ -93,6 +104,40 @@ def identify(session: dict) -> tuple[dict, dict]:
 
 class SessionRefused(ValueError):
     pass
+
+
+class _FanslySessionBody(BaseModel):
+    """The Fansly session blob the login-capture extension copies to the
+    clipboard (see loginExtensionMulti/fansly_bridge.js)."""
+    token: str = Field(..., description="Fansly authorization token")
+    id: str | None = Field(None, description="fansly-session-id")
+    accountId: str = Field(..., description="the creator account id (ours)")
+    device_id: str | None = Field(None, description="fansly-client-id")
+    user_agent: str = Field(..., description="must match the capturing browser")
+    accept_language: str | None = None
+    check_key: str | None = None
+    nickname: str | None = Field(None, description="friendly label for the switcher")
+    make_active: bool = Field(True)
+
+
+PasteBody = _FanslySessionBody
+
+
+def paste_session(body: PasteBody) -> tuple[str, dict]:
+    """Register a Fansly account from a captured session blob.
+
+    The Fansly twin of /admin/session/bootstrap's paste-curl mode — but there
+    is no curl and no signing to derive: the session is a small JSON blob the
+    extension lifts out of the fansly.com tab. Nothing is written until the
+    token's own `me()` answers as `accountId` (else 400) and the id is no other
+    Platform's Creator (else 409); then the blob lands beside the OF accounts,
+    the meta gets platform="fansly" + the creator's display name, and the same
+    post_bootstrap_hooks the OF path runs evict, reload and restart the pump."""
+    account_id = str(body.accountId)
+    return account_id, session_blob(
+        token=body.token, session_id=body.id, account_id=account_id, device_id=body.device_id,
+        user_agent=body.user_agent, accept_language=body.accept_language, check_key=body.check_key,
+    )
 
 
 def session_blob(*, token: str, session_id: str | None, account_id: str, device_id: str | None,
@@ -202,13 +247,18 @@ def write_refused(exc: BaseException) -> bool:
 
 
 def session_dead_reason(exc: BaseException) -> str | None:
-    dead = isinstance(exc, APIError) and exc.session_refused and _current(exc.of_client)
+    client = getattr(exc, "of_client", None)
+    dead = isinstance(exc, APIError) and exc.session_refused and _current(client)
     return "session_expired" if dead else None
 
 
 def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]] | None:
     if session_dead_reason(exc):
         return 401, {"detail": {"error": "reauth_required", "message": "Reconnect Fansly"}}, {}
+    client = getattr(exc, "of_client", None)
+    if isinstance(exc, APIError) and _status(exc) == 401 and isinstance(client, FanslyShimClient) and not _current(
+            client, pooled=True):
+        return 409, {"detail": {"error": "session_changed", "message": "Fansly session changed; retry"}}, {}
     return None
 
 

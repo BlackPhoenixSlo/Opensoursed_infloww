@@ -10,7 +10,7 @@ import { bindComposer, GIF_ALONE, isMobile } from "@/lib/ofMirrorComposer";
 import { markTypeTabs, TYPES, vaultHref, type VaultView } from "@/lib/ofMirrorVault";
 import { note } from "@/lib/ofMirrorWrites";
 import { PRICE_NOTE, VAULT_PICK_MAX, readPrice } from "@/lib/sendGuards";
-export { load, loadVaultPick, vaultPickKey } from "@/lib/ofMirrorPick";
+export { load, vaultPickKey } from "@/lib/ofMirrorPick";
 
 export interface ChatDraft {
   text: string;

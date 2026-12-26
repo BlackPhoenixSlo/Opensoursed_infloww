@@ -129,9 +129,6 @@ async def _recent_expired_fan_rows(client) -> tuple[list[int], dict[int, dict]]:
     return out, prefetched
 
 
-async def _recent_expired_fan_ids(client) -> list[int]:
-    return (await _recent_expired_fan_rows(client))[0]
-
 
 async def _owned_rules(smart_list_id, account_id: str) -> dict | None:
     from smart_lists_api import _rules_of, live_row

@@ -20,7 +20,7 @@ from auth import assert_account_owned
 from of_coerce import cents_or_zero
 from of_client import OFAPIError
 from relay_host import load_client as _load_client
-from relay_shim import vault_id
+from relay_shim import media_vault_id, vault_id
 from side_effect_gate import refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay.vault_sends")
@@ -623,8 +623,7 @@ def _sync_item(m: Any, creator_id: str) -> _VaultBackfillItem | None:
     if isinstance(sender, dict) and sender.get("id") is not None and str(sender["id"]) != creator_id:
         return None
     msg_id = vault_id(m)
-    media_ids = [i for x in (m.get("media") or [])
-                 if isinstance(x, dict) and (i := vault_id(x.get("vaultMediaId")) or vault_id(x))]
+    media_ids = [i for x in (m.get("media") or []) if (i := media_vault_id(x))]
     if msg_id is None or not media_ids:
         return None
     price = max(cents_or_zero(m.get("price")), 0)

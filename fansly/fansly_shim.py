@@ -722,6 +722,16 @@ def of_posts_page(timeline: dict, *, limit: int) -> dict:
     return {"list": rows, "hasMore": len(posts) >= limit}
 
 
+def _mark_bought(item: dict, media: list, bundle_by_id: dict,
+                 purchased_ids: AbstractSet[str] | None) -> list:
+    bought = set(purchased_ids or ())
+    for a in item.get("attachments") or []:
+        cid = str(a.get("contentId") or "")
+        if a.get("contentType") == 2 and cid in bundle_by_id and cid in bought:
+            bought.update(_bundle_media_ids(bundle_by_id[cid]))
+    return [{**m, "grantBought": m.get("id") in bought} for m in media]
+
+
 def of_messages_page(message_response: dict, *, account_id: str, limit: int,
                      purchased_ids: AbstractSet[str] | None = None) -> dict:
     raw = message_response.get("messages") or []
@@ -729,15 +739,17 @@ def of_messages_page(message_response: dict, *, account_id: str, limit: int,
     _klipy_prewarm(msgs)
     am_by_id, bundle_by_id = _media_indexes(message_response)
 
-    def _resolve(msg: dict) -> list:
-        return _resolve_attachments(msg, am_by_id, bundle_by_id)
+    def _of(msg: dict) -> dict:
+        media = _resolve_attachments(msg, am_by_id, bundle_by_id)
+        price = _attachment_price_usd(msg, am_by_id, bundle_by_id)
+        if price:
+            media = _mark_bought(msg, media, bundle_by_id, purchased_ids)
+        return of_message(msg, account_id=account_id, media=media, price=price,
+                          previews=_preview_grant_ids(msg, am_by_id, bundle_by_id),
+                          purchased_ids=purchased_ids)
 
     return {
-        "list": [of_message(m, account_id=account_id, media=_resolve(m),
-                            price=_attachment_price_usd(m, am_by_id, bundle_by_id),
-                            previews=_preview_grant_ids(m, am_by_id, bundle_by_id),
-                            purchased_ids=purchased_ids)
-                 for m in msgs],
+        "list": [_of(m) for m in msgs],
         "hasMore": len(raw) >= limit,
     }
 
@@ -790,6 +802,7 @@ def _klipy_to_giphy(items: Any, *, offset: int = 0) -> dict:
 class PurchaseFeed(TypedDict):
     sales: list[dict]
     unbanked_seen: dict[str, int]
+    unbanked: list[tuple[str, Any]]
 
 
 def _observed_ignore_state(state: Any) -> bool:
@@ -1010,7 +1023,9 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                 "GET", "/message",
                 params={"groupId": str(group_id), "limit": "25"},
             )
-        except Exception:
+        except Exception as e:
+            if getattr(e, "session_refused", False):
+                raise
             return None
         last = self._previews.put(str(group_id), asked_at, (resp or {}).get("messages") or [])
         if retry and asked_at <= self._previews.dropped_at:
@@ -1413,41 +1428,50 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             "fanslyPriceUsd": price,
         }
 
+    @staticmethod
+    def _purchase_row(row: dict) -> tuple[dict | None, list[tuple[str, Any]]]:
+        notes: list[tuple[str, Any]] = []
+        code = _exact_int(row.get("type"))
+        if code is None:
+            return None, [("invalid_type", row.get("createdAt"))]
+        if code in _UNBANKED_WATCHED:
+            notes.append((str(code), row.get("createdAt")))
+        key = _BANKING_SET.get(code)
+        if key is None:
+            return None, notes
+        units = _meta_units(_price_metadata(row), key)
+        if units == 0:
+            return None, notes
+        if units is None or units > _MAX_PURCHASE_UNITS:
+            return None, [*notes, (f"{code}_unpriced", row.get("createdAt"))]
+        nid = row.get("id")
+        if not nid or _exact_int(nid) is None:
+            return None, [*notes, (f"{code}_malformed", row.get("createdAt"))]
+        return {
+            "id": str(nid),
+            "fan_id": str(row.get("correlationGroupId") or ""),
+            "grant_id": str(row.get("correlationId") or ""),
+            "price_usd": units / FANSLY_PRICE_UNIT,
+            "created_at": row.get("createdAt"),
+            "code": code,
+        }, notes
+
     def purchases(self) -> PurchaseFeed:
-        sales: list[dict] = []
-        seen: dict[str, int] = {}
-        for row in self._notification_rows():
+        by_id: dict[Any, tuple[dict | None, list[tuple[str, Any]]]] = {}
+        for i, row in enumerate(self._notification_rows()):
             if not isinstance(row, dict):
                 continue
-            code = _exact_int(row.get("type"))
-            if code is None:
-                seen["invalid_type"] = seen.get("invalid_type", 0) + 1
-                continue
-            if code in _UNBANKED_WATCHED:
-                seen[str(code)] = seen.get(str(code), 0) + 1
-            key = _BANKING_SET.get(code)
-            if key is None:
-                continue
-            meta = _price_metadata(row)
-            units = _meta_units(meta, key)
-            if units == 0:
-                continue
-            if units is None or units > _MAX_PURCHASE_UNITS:
-                seen[f"{code}_unpriced"] = seen.get(f"{code}_unpriced", 0) + 1
-                continue
-            nid = row.get("id")
-            if not nid or _exact_int(nid) is None:
-                seen[f"{code}_malformed"] = seen.get(f"{code}_malformed", 0) + 1
-                continue
-            sales.append({
-                "id": str(nid),
-                "fan_id": str(row.get("correlationGroupId") or ""),
-                "grant_id": str(row.get("correlationId") or ""),
-                "price_usd": units / FANSLY_PRICE_UNIT,
-                "created_at": row.get("createdAt"),
-                "code": code,
-            })
-        return PurchaseFeed(sales=sales, unbanked_seen=seen)
+            nid = _exact_int(row.get("id"))
+            slot = ("id", nid) if nid is not None else ("row", i)
+            got = self._purchase_row(row)
+            if slot not in by_id or (got[0] is not None and by_id[slot][0] is None):
+                by_id[slot] = got
+        sales = [sale for sale, _ in by_id.values() if sale is not None]
+        unbanked = [n for sale, notes in by_id.values() if sale is None for n in notes]
+        seen: dict[str, int] = {}
+        for k, _ in unbanked:
+            seen[k] = seen.get(k, 0) + 1
+        return PurchaseFeed(sales=sales, unbanked_seen=seen, unbanked=unbanked)
 
     def notifications(self, *, limit: int = 10, offset: int = 0,
                       type: str | None = None, **_ignored: Any) -> dict:
@@ -1554,6 +1578,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         valid = isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
         return rows if valid else None, stats if isinstance(stats, dict) else {}
 
+    _SUB_ROWS = 1000
+
     def _subscriptions(self) -> tuple[list[dict], Any, int]:
         first, stats = self._subscribers_page()
         rows, size = list(first or []), len(first or [])
@@ -1565,7 +1591,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         if not (rows and _count(total) and _count(every) and short()):
             return rows, None if first is None else total, size
         limit = max(size, 2)
-        for offset in range(size - 1, every - 1, limit - 1):
+        for offset in range(size - 1, every - 1, limit - 1)[:self._SUB_ROWS // (limit - 1)]:
             try:
                 page, now = self._subscribers_page(limit=str(limit), offset=str(offset))
             except FanslyAPIError as e:
@@ -1601,7 +1627,9 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         try:
             for i in range(0, len(wanted), size or 1):
                 users.update(self.list_users(wanted[i:i + size]) or {})
-        except FanslyAPIError:
+        except FanslyAPIError as e:
+            if e.session_refused:
+                raise
             log.warning("subscribers: profile hydration failed", exc_info=True)
         fans = [self._of_subscriber(r, users) for r in rows]
         if online:

@@ -97,10 +97,7 @@ export function MassMessageComposer({
     gifFailures, taggedCreators, pickedGifs, gifPickerOpen,
   } = form;
   const locked = fanOutLocked(form);
-  const set = useCallback(
-    <K extends MassField>(k: K) => (v: MassForm[K]) => dispatch(fieldAction(k, v)),
-    [dispatch],
-  );
+  const set = <K extends MassField>(k: K) => (v: MassForm[K]) => dispatch(fieldAction(k, v));
   // Stable per roster: AccountPicker's auto-seed effect depends on it.
   const setAccountId = useCallback((id: string) => {
     const a = platformAccounts.find((x) => x.id === id);

@@ -7,7 +7,7 @@ import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { FOLLOW_UP_MS } from "@/lib/cellInbox";
 import { CELL_QUIET_MS } from "@/lib/cellUpdating";
-import { forgetCellMap, setStreamGrey, useGreyAccounts, setCellQuietMsForTests } from "@/lib/cellMap";
+import { forgetCellMap, setStreamGrey, useInboxCellStatus, setCellQuietMsForTests } from "@/lib/cellMap";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { FanList } from "./FanList";
@@ -203,7 +203,7 @@ it.each([
   await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
   if (listed) expect(await screen.findByText(/Not loaded right now: Nova Down\./, undefined, { timeout: 4_000 })).toBeInTheDocument();
   else {
-    const grey = renderHook(useGreyAccounts);
+    const grey = renderHook(() => useInboxCellStatus(undefined).grey);
     await waitFor(() => expect(grey.result.current.has(DOWN.id)).toBe(true));
     expect(screen.queryByText(/Not loaded right now/)).toBeNull();
   }

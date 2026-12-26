@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 
@@ -71,10 +71,7 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
   const [deleting, setDeleting] = useState<AutomationRule | null>(null);
   const [rowErr, setRowErr] = useState<{ id: number; msg: string } | null>(null);
 
-  const rules = useMemo(
-    () => (rulesQ.data ?? []).filter((r) => r.kind === only),
-    [rulesQ.data, only],
-  );
+  const rules = (rulesQ.data ?? []).filter((r) => r.kind === only);
 
   const closeEditor = () => setEditor(null);
 

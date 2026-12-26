@@ -20,10 +20,6 @@ interface Props {
   chatterOnly?: boolean;
 }
 
-function fmtKindCents(c: number): string {
-  return fmtCentsBlankZero(c);
-}
-
 export default function PerEmployeeTable({ from, to, chatterOnly = false }: Props) {
   const [byAccount, setByAccount] = useState(true);
   const [hideZeroRev, setHideZeroRev] = useState(true);
@@ -201,7 +197,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
                         {r.ppv_conversions.toLocaleString()}
                       </td>
                       <td className="hidden md:table-cell px-2 md:px-4 py-2.5 text-right tabular-nums">
-                        {fmtKindCents(r.revenue_by_kind.ppv)}
+                        {fmtCentsBlankZero(r.revenue_by_kind.ppv)}
                       </td>
                       <td
                         className={cn(
@@ -209,7 +205,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
                           !isOrphan && r.revenue_by_kind.tip > 0 && "text-ok font-medium",
                         )}
                       >
-                        {fmtKindCents(r.revenue_by_kind.tip)}
+                        {fmtCentsBlankZero(r.revenue_by_kind.tip)}
                       </td>
                       <td className="px-2 md:px-4 py-2.5 text-right tabular-nums font-medium">
                         {fmtCentsBlankZero(r.revenue_cents)}
@@ -296,7 +292,7 @@ function SubRow({ sub, orphanParent }: { sub: PerEmployeeAccountRow; orphanParen
         {sub.ppv_conversions.toLocaleString()}
       </td>
       <td className="hidden md:table-cell px-2 md:px-4 py-1.5 text-right tabular-nums text-xs text-fg-dim">
-        {fmtKindCents(sub.revenue_by_kind.ppv)}
+        {fmtCentsBlankZero(sub.revenue_by_kind.ppv)}
       </td>
       <td
         className={cn(
@@ -304,7 +300,7 @@ function SubRow({ sub, orphanParent }: { sub: PerEmployeeAccountRow; orphanParen
           !orphanParent && sub.revenue_by_kind.tip > 0 ? "text-ok" : "text-fg-dim",
         )}
       >
-        {fmtKindCents(sub.revenue_by_kind.tip)}
+        {fmtCentsBlankZero(sub.revenue_by_kind.tip)}
       </td>
       <td className="px-2 md:px-4 py-1.5 text-right tabular-nums text-xs text-fg-dim">
         {fmtCentsBlankZero(sub.revenue_cents)}

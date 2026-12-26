@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindChat, chatDraftKey, collectMessage, loadChatDraft, loadVaultPick, vaultPickKey, NO_CHAT, NO_SCHEDULED_FORMS, NO_SCHEDULED_GIF } from "./ofMirrorChat";
+import { bindChat, chatDraftKey, collectMessage, loadChatDraft, NO_CHAT, NO_SCHEDULED_FORMS, NO_SCHEDULED_GIF } from "./ofMirrorChat";
+import { loadVaultPick, vaultPickKey } from "./ofMirrorPick";
 import { NO_EDIT_GIF, type ChatContext, type ChatDraft } from "./ofMirrorChatShared";
 import { bindMass, collectMass, loadMassDraft, massDraftKey, NO_MASS_FORMS, type MassDraft } from "./ofMirrorMass";
 import { applyData } from "./ofMirrorData";

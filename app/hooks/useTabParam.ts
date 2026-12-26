@@ -9,12 +9,7 @@ export function useTabParam<T extends string>(
 ): void {
   useEffect(() => {
     // Reads window.location in an effect, not useSearchParams: that suspends and would force a Suspense boundary on every caller.
-    let raw: string | null = null;
-    try {
-      raw = new URLSearchParams(window.location.search).get(param);
-    } catch {
-      return;
-    }
+    const raw = new URLSearchParams(window.location.search).get(param);
     if (raw && isValid(raw)) onFound(raw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import logging
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 _SERVICE = Path(__file__).resolve().parents[1]
 for _p in (_SERVICE, _SERVICE.parent):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from cadence import cadence  # noqa: E402
+from cadence import cadence, run_periodic  # noqa: E402
 
 _failures: list[str] = []
 
@@ -150,11 +152,108 @@ def case_zero_floor_is_rejected() -> None:
     _expect("floor_s=0 is rejected (that IS the bug)", isinstance(err, ValueError))
 
 
+def case_run_periodic_contract() -> None:
+    import badge_reads
+    import boot_defer
+    import cadence as cadence_mod
+
+    records: list[logging.LogRecord] = []
+
+    class _Cap(logging.Handler):
+        def emit(self, r: logging.LogRecord) -> None:
+            records.append(r)
+
+    async def run():
+        events: list[str] = []
+
+        async def fake_wait_ready():
+            events.append("wait_ready")
+
+        async def fake_tick_1():
+            events.append("tick1")
+            raise RuntimeError("boom")
+
+        async def fake_tick_2():
+            events.append("tick2")
+            raise asyncio.CancelledError
+
+        cap = _Cap()
+        badge_reads.log.addHandler(cap)
+        try:
+            with patch.object(boot_defer, "wait_ready", fake_wait_ready), \
+                 patch.object(badge_reads, "TICK_S", 0.01), \
+                 patch.object(badge_reads, "tick", fake_tick_1):
+                calls = 0
+
+                async def switcher():
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        await fake_tick_1()
+                    badge_reads.tick = fake_tick_2
+
+                badge_reads.tick = switcher
+                try:
+                    await badge_reads._loop()
+                except asyncio.CancelledError:
+                    events.append("cancelled")
+        finally:
+            badge_reads.log.removeHandler(cap)
+
+        grace_events: list[str] = []
+        err_records: list[logging.LogRecord] = []
+
+        class _ErrCap(logging.Handler):
+            def emit(self, r: logging.LogRecord) -> None:
+                err_records.append(r)
+
+        err_log = logging.getLogger("of-relay.test_periodic_err")
+        ecap = _ErrCap()
+        err_log.addHandler(ecap)
+        try:
+            async def fake_grace(delay_s, *, name=""):
+                grace_events.append(f"grace:{delay_s}:{name}")
+
+            n = 0
+
+            async def err_tick():
+                nonlocal n
+                n += 1
+                if n == 1:
+                    raise ValueError("err")
+                raise asyncio.CancelledError
+
+            with patch.object(cadence_mod, "boot_grace", fake_grace):
+                try:
+                    await run_periodic(err_tick, 0.01, logger=err_log, error_msg="err tick failed",
+                                       level=logging.ERROR, boot_grace_s=5.0, name="demo")
+                except asyncio.CancelledError:
+                    grace_events.append("cancelled")
+        finally:
+            err_log.removeHandler(ecap)
+        return events, grace_events, err_records
+
+    events, grace_events, err_records = asyncio.run(run())
+    _expect("wait_ready runs before tick, call-time tick swap works, CancelledError exits",
+            events == ["wait_ready", "tick1", "tick2", "cancelled"], detail=str(events))
+    _expect("warning logger name, level, message, funcName, and exc_info preserved",
+            len(records) == 1 and records[0].name == "of-relay.badge_reads"
+            and records[0].levelno == logging.WARNING and records[0].getMessage() == "badge_reads_tick_failed"
+            and records[0].funcName == "_loop" and records[0].filename == "badge_reads.py"
+            and records[0].exc_info is not None, detail=f"{records} {[(r.filename, r.funcName) for r in records]}")
+    _expect("boot_grace runs before tick and error level preserved",
+            grace_events == ["grace:5.0:demo", "cancelled"]
+            and len(err_records) == 1 and err_records[0].levelno == logging.ERROR
+            and err_records[0].name == "of-relay.test_periodic_err" and err_records[0].exc_info is not None,
+            detail=f"{grace_events} {err_records}")
+
+
 for c in (case_no_unguarded_computed_sleeps,
           case_guard_actually_detects_the_2026_08_21_bug,
           case_floor_holds_when_the_body_raises,
           case_cancellation_is_not_delayed,
-          case_zero_floor_is_rejected):
+          case_zero_floor_is_rejected,
+          case_run_periodic_contract):
     c()
 
 print()

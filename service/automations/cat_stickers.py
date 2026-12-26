@@ -121,20 +121,6 @@ def parse_marker(raw: str) -> tuple[str, str | None]:
     return clean, None
 
 
-def roll_mode(rng, on_cooldown: bool,
-              skip_w: float = DEFAULT_SKIP,
-              solo_w: float = DEFAULT_SOLO) -> str:
-    if on_cooldown:
-        return "skip"
-    skip_w = min(max(float(skip_w), 0.0), 1.0)
-    solo_w = min(max(float(solo_w), 0.0), 1.0 - skip_w)
-    r = rng.random()
-    if r < solo_w:
-        return "solo"
-    if r < 1.0 - skip_w:
-        return "allow"
-    return "skip"
-
 
 def cooldown_active(account_id: str, fan_id: int,
                     now: datetime | None = None,

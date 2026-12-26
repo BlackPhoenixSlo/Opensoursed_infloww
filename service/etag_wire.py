@@ -61,7 +61,8 @@ def weak_etag(body: bytes, encoding: str = "") -> str:
 
 def json_etag_sized(value: Any) -> tuple[str, int]:
     raw = js_safe_dumps(
-        jsonable_encoder(value),
+        value,
+        default=jsonable_encoder,
         ensure_ascii=False,
         allow_nan=False,
         indent=None,

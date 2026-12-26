@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { relayNow, setRelayOffset } from "@/lib/ageClock";
 
-import { MONEY_ROWS_CAP, MONEY_TYPES, actionText, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor, stripLeadingFanName, stripLeadingFanNameParts } from "@/lib/notifText";
+import { MONEY_ROWS_CAP, MONEY_TYPES, actionText, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stripLeadingFanName, stripLeadingFanNameParts } from "@/lib/notifText";
 
 describe("renderText", () => {
   const html = 'Hi <a href="x">{NAME}</a><b>sent</b>  you   a <i>$5</i> tip';
@@ -139,21 +139,19 @@ describe("notifPath / parseList", () => {
   });
 });
 
-describe("stickerFor / labelFor", () => {
+describe("labelFor", () => {
   it.each([
-    ["message", "💬", "New message"],
-    ["purchases", "💰", "Purchase"],
-    ["tip", "💸", "Tip received"],
-    ["subscribed", "⭐", "New subscriber"],
-    ["mentioned", "@", "Mentioned you"],
-    ["commented", "💭", "Commented"],
-    ["favorited", "♡", "Liked"],
-  ] as const)("%s", (k, sticker, label) => {
-    expect(stickerFor(k)).toBe(sticker);
+    ["message", "New message"],
+    ["purchases", "Purchase"],
+    ["tip", "Tip received"],
+    ["subscribed", "New subscriber"],
+    ["mentioned", "Mentioned you"],
+    ["commented", "Commented"],
+    ["favorited", "Liked"],
+  ] as const)("%s", (k, label) => {
     expect(labelFor(k, "raw")).toBe(label);
   });
   it("an unknown type keeps OF's raw type, else a generic label", () => {
-    expect(stickerFor(null)).toBe("🔔");
     expect(labelFor(null, "Shift reminder")).toBe("Shift reminder");
     expect(labelFor(null, "")).toBe("Notification");
   });

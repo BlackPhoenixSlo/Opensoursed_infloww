@@ -143,7 +143,7 @@ def case_process_shutdown_flushes():
                 raise AssertionError("bio did not start")
             lock = sqlite3.connect(_harness.DB_PATH, timeout=0)
             lock.execute("BEGIN IMMEDIATE")
-            with httpx.Client(base_url=f"http://127.0.0.1:{port}") as cl:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=20) as cl:
                 for _ in range(20):
                     assert cl.post("/v/alice").status_code == 204
                     r = cl.get("/.netlify/functions/reveal?id=k00000000001",

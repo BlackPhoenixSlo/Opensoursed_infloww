@@ -85,9 +85,6 @@ def post_bootstrap_hooks(account_id: str):
     return live_server().post_bootstrap_hooks(account_id)
 
 
-def sync_and_link_after_bootstrap(account_id: str):
-    return live_server()._sync_and_link_after_bootstrap(account_id)
-
 
 def assemble_chats_page(client, **kwargs):
     return live_server()._assemble_chats_page(client, **kwargs)
@@ -120,12 +117,6 @@ def gate_request_account(request) -> str | None:
 def current_aid() -> str:
     return live_server()._current_aid()
 
-
-def request_account_header() -> str | None:
-    request = live_server()._request_ctx.get()
-    if request is None:
-        return None
-    return request.headers.get("x-account-id") or request.query_params.get("account_id")
 
 
 async def annotate_chat_rows(account_id: str, rows):

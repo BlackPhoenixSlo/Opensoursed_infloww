@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { toast } from "@/lib/ofMirrorToast";
 import { mirrorPageOfPath } from "@/lib/of-mirror-route";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { note, NOT_YET, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { closeMenu, showMenu } from "@/lib/ofMirrorMenu";
 import { drawObsServer, fieldByLabel, OBS_SERVERS, obsPair, obsSelect, shownObsServer, type ObsServer } from "@/lib/ofMirrorObsServer";
@@ -125,18 +126,7 @@ export function useOfStreamCopy(frameRef: RefObject<HTMLIFrameElement | null>, s
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
     const settings = () => qc.getQueryData(["of-settings", "settings", accountId]);
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindStreamCopy(doc, settings, selected) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindStreamCopy(doc, settings, selected));
   }, [frameRef, on, qc, accountId, selected]);
 }

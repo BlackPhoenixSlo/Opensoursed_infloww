@@ -57,7 +57,7 @@ class _FeedStub:
 
     def purchases(self):
         self.calls += 1
-        return {"sales": list(self._rows), "unbanked_seen": {}}
+        return {"sales": list(self._rows), "unbanked_seen": {}, "unbanked": []}
 
 
 class _quiet_lane_errors:

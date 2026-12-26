@@ -22,6 +22,23 @@ def int_list(raw: object) -> list[int]:
     return out
 
 
+def pos_float(raw: object, *, allow_bool: bool = True) -> float | None:
+    if isinstance(raw, (int, float)) and (allow_bool or not isinstance(raw, bool)) and raw > 0:
+        return float(raw)
+    return None
+
+
+def of_entity_id(result: object) -> int | None:
+    value = result.get("id") if isinstance(result, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        eid = int(value)
+    except ValueError:
+        return None
+    return eid if 0 < eid <= 2**63 - 1 else None
+
+
 def pick_text(item: dict) -> str:
     texts = item.get("texts")
     if isinstance(texts, list):
@@ -68,9 +85,6 @@ def _folder_photos(client, folder_id: int, *, account_id: str | None = None) -> 
             return out
     return []
 
-
-def _folder_photo_ids(client, folder_id: int, *, account_id: str | None = None) -> list[int]:
-    return [mid for mid, _ in _folder_photos(client, folder_id, account_id=account_id)]
 
 
 def pick_media_with_urls(

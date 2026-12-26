@@ -8,6 +8,7 @@ import { useOptionalUser } from "@/contexts/UserContext";
 import { cacheSummaryKey, type VaultCacheSummary } from "@/hooks/useVaultCacheRead";
 import { vaultWholeSource } from "@/hooks/vaultRefresh";
 import type { FanId } from "@/lib/fanId";
+import { whenVisible } from "@/lib/idle";
 import { lazyModule } from "@/lib/lazyModule";
 import { isChatterOnly } from "@/lib/session";
 
@@ -32,20 +33,6 @@ function scopeFor(qc: QueryClient): ActiveScope {
   let s = activeScopes.get(qc);
   if (!s) activeScopes.set(qc, s = { gen: 0, accountId: null, stopVis: null });
   return s;
-}
-
-function whenVisible(fn: () => void): () => void {
-  if (typeof document === "undefined" || !document.hidden) {
-    fn();
-    return () => {};
-  }
-  const onChange = () => {
-    if (document.hidden) return;
-    document.removeEventListener("visibilitychange", onChange);
-    fn();
-  };
-  document.addEventListener("visibilitychange", onChange);
-  return () => document.removeEventListener("visibilitychange", onChange);
 }
 
 function loadPrefetch() {

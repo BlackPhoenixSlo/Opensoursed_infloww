@@ -73,6 +73,51 @@ async def _gate(path: str, query: bytes = b"", *, signed_in: bool = True,
         auth._request_user.reset(token)
 
 
+async def _case_img_needs_sign_in() -> None:
+    import httpx
+    import img_api
+
+    account_registry.upsert_account(_MINE)
+    fetched: list[str] = []
+
+    def _http_get(url: str, **_kw) -> SimpleNamespace:
+        fetched.append(url)
+        raise RuntimeError("reached the CDN")
+
+    http = SimpleNamespace(get=_http_get)
+    of = SimpleNamespace(http=http, timeout_s=1, account_id=_MINE)
+    signed = "https://cdn2.onlyfans.com/files/a/isogate.jpg?Signature=x"
+    static = "https://static2.onlyfans.com/isogate.png"
+    by_hash = f"/img/by-hash/{img_api._img_hash_remember(_MINE, signed)}"
+    asks = [(path, {"account_id": _MINE, **q}, hdrs)
+            for path, q in (("/img", {"u": signed}), ("/img", {"u": signed, "media_id": 7}), ("/img", {"u": static}),
+                            (by_hash, {}))
+            for hdrs in ({}, {"x-account-id": _MINE})]
+    with patch.object(server, "_load_client", lambda _aid: of), patch.object(img_api, "_DIRECT_HTTP", http):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as c:
+            for path, q, hdrs in asks:
+                r = await c.get(path, params=q, headers=hdrs)
+                assert (r.status_code, fetched) == (401, []), \
+                    f"img: signed-out {path} {q} answered {r.status_code}, fetched {fetched}"
+            os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
+            try:
+                for path, q, hdrs in asks:
+                    fetched.clear()
+                    r = await c.get(path, params=q, headers=hdrs)
+                    assert r.status_code == 502 and fetched, f"img: escape hatch did not open {path}: {r.status_code}"
+            finally:
+                del os.environ["ALLOW_ANONYMOUS_ADMIN"]
+
+    for path in ("/img", by_hash, "/img/scrub"):
+        for aid, want in ((_MINE, 200), (_THEIRS, 403)):
+            res = await _gate(path, f"account_id={aid}".encode())
+            assert res.status_code == want, f"img: signed-in {path} for {aid}: {res.status_code}, want {want}"
+    res = await _gate("/img/scrub", signed_in=False)
+    assert res.status_code == 401, f"img: signed-out /img/scrub: {res.status_code}"
+    res = await _gate("/imgx", signed_in=False)
+    assert res.status_code == 200, f"img: the gate escaped its prefix: {res.status_code}"
+
+
 async def main() -> None:
     _sandbox_accounts()
 
@@ -314,6 +359,8 @@ async def main() -> None:
             f"case14: ALLOW_ANONYMOUS_ADMIN=1 did not re-open the gate: {res.status_code}"
     finally:
         del os.environ["ALLOW_ANONYMOUS_ADMIN"]
+
+    await _case_img_needs_sign_in()
 
     res = await _gate("/admin/accounts", signed_in=True)
     assert res.status_code == 200, \

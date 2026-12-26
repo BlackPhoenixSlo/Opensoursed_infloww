@@ -17,7 +17,6 @@ import { mirrorThumbSrc, proxyImage } from "@/lib/mediaUrl";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { priceNote } from "@/lib/sendGuards";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
-import { cn } from "@/lib/utils";
 import { ScriptTagsField } from "@/components/settings/ScriptTagsField";
 import { OfRichTextEditor, type OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
 import { isOfHtml, ofPlainText } from "@/lib/ofRichText";
@@ -25,13 +24,9 @@ import { plainLength } from "@/lib/ofRichTextEditor";
 import { useCanOrFallback } from "@/hooks/useCan";
 
 export { extractError } from "@/components/settings/extractError";
-export { MediaStrip } from "@/components/settings/MediaStrip";
 export { SCRIPT_TAG_MAX } from "@/components/settings/ScriptTagsField";
 
-type DraftKind = "welcome" | "reply";
-
 export interface TemplateDraft {
-  kind: DraftKind;
   id: string | number | null;
   title: string;
   text: string;
@@ -48,7 +43,6 @@ export interface TemplateDraft {
 }
 
 export const EMPTY_REPLY: TemplateDraft = {
-  kind: "reply",
   id: null,
   title: "",
   text: "",
@@ -65,7 +59,6 @@ export const EMPTY_REPLY: TemplateDraft = {
 };
 
 export function revealDraft() {
-  if (typeof window === "undefined") return;
   if (window.matchMedia("(min-width: 768px)").matches) return;
   requestAnimationFrame(() => {
     document.getElementById("tpl-draft")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -79,7 +72,7 @@ export const SCRIPT_NOTES_MAX = 256;
 const FIELD_LABEL = "block text-sm mb-1";
 
 export function TemplateDraftEditor({
-  draft, setDraft, accountId, saving, saveErr, onSave, script = false, tagOptions = [], sequenceOptions = [],
+  draft, setDraft, accountId, saving, saveErr, onSave, tagOptions = [], sequenceOptions = [],
 }: {
   draft: TemplateDraft;
   setDraft: Dispatch<SetStateAction<TemplateDraft | null>>;
@@ -87,23 +80,22 @@ export function TemplateDraftEditor({
   saving: boolean;
   saveErr: string | null;
   onSave: () => void;
-  script?: boolean;
   tagOptions?: string[];
   sequenceOptions?: string[];
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const richRef = useRef<OfRichTextEditorHandle>(null);
-  const rich = useCanOrFallback(accountId, "rich_text") && script;
+  const rich = useCanOrFallback(accountId, "rich_text");
   const priceNum = Number(draft.price);
-  const belowMin = script && priceNote(priceNum) !== null;
+  const belowMin = priceNote(priceNum) !== null;
   const sensitiveHits = useSensitiveHits(isOfHtml(draft.text) ? ofPlainText(draft.text) : draft.text, accountId);
   const saveDisabled =
-    !draft.text.trim() || saving || sensitiveHits.length > 0 || (script && plainLength(draft.text) > SCRIPT_TEXT_MAX) ||
-    (script && (!draft.title.trim() || belowMin || (!!draft.scriptId.trim() && !/^\d+$/.test(draft.scriptStep.trim()))));
+    !draft.text.trim() || saving || sensitiveHits.length > 0 || plainLength(draft.text) > SCRIPT_TEXT_MAX ||
+    !draft.title.trim() || belowMin || (!!draft.scriptId.trim() && !/^\d+$/.test(draft.scriptStep.trim()));
   const saveButton = (
     <IfButton variant="primary" onClick={onSave} disabled={saveDisabled}>
-      {script ? "OK" : saving ? "Saving…" : "Save"}
+      OK
     </IfButton>
   );
 
@@ -135,7 +127,7 @@ export function TemplateDraftEditor({
   const priceRow = (
     <div className="flex items-center gap-4 flex-wrap">
       <label className="text-xs text-fg-dim flex items-center gap-2">
-        {script ? "Message price" : "Price $"}
+        Message price
         <Input
           type="text"
           inputMode="decimal"
@@ -145,7 +137,7 @@ export function TemplateDraftEditor({
           placeholder="0.00"
         />
       </label>
-      {script && Number(draft.price) > 0 && draft.attached.length > 0 && (
+      {Number(draft.price) > 0 && draft.attached.length > 0 && (
         <span className="text-xs text-fg-dim flex items-center gap-2">
           <span><span className="text-accent">{paidCount}</span> of {draft.attached.length} selected as PPV</span>
           <span aria-hidden>|</span>
@@ -163,7 +155,7 @@ export function TemplateDraftEditor({
         </span>
       )}
       <label
-        title={script ? EXTRA_LABEL : undefined}
+        title={EXTRA_LABEL}
         className="text-xs text-fg-dim flex items-center gap-1.5 cursor-pointer select-none"
       >
         <input
@@ -175,120 +167,77 @@ export function TemplateDraftEditor({
         />
         Lock text behind price
       </label>
-      {!script && <div className="ml-auto flex items-center gap-2">{saveButton}</div>}
     </div>
   );
 
   return (
     <>
-      <div
-        id="tpl-draft"
-        className={script ? "space-y-3" : "border border-accent/40 rounded-lg p-3 mb-4 space-y-3 bg-bg/40"}
-      >
-        {!script && (
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-medium">
-              {draft.id != null
-                ? (draft.kind === "welcome" ? "Edit welcome message" : "Edit saved reply")
-                : (draft.kind === "welcome" ? "New welcome message" : "New saved reply")}
-              {draft.kind === "welcome" && (
-                <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent">👋 welcome (OF)</span>
-              )}
-              {draft.kind === "reply" && (
-                <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-bg-elev-1 text-fg-dim">local</span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setDraft(null)}
-              className="text-xs text-fg-dim hover:text-fg"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {script && (
-          <>
-            <div>
-              <label htmlFor="script-name" className={FIELD_LABEL}>
-                Name<span aria-hidden className="text-err ml-0.5">*</span>
-              </label>
-              <Input
-                id="script-name"
-                type="text"
-                required
-                maxLength={SCRIPT_NAME_MAX}
-                value={draft.title}
-                onChange={(e) => setDraft((d) => d && { ...d, title: e.target.value })}
-                placeholder="Enter name"
-                className="text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="script-tags" className={FIELD_LABEL}>Tags</label>
-              <ScriptTagsField
-                tags={draft.tags}
-                options={tagOptions}
-                onChange={(tags) => setDraft((d) => d && { ...d, tags })}
-              />
-            </div>
-            <div title={EXTRA_LABEL} className="flex items-end gap-2">
-              <div className="flex-1">
-                <label htmlFor="script-sequence" className={FIELD_LABEL}>Sequence</label>
-                <Input
-                  id="script-sequence"
-                  type="text"
-                  list="script-sequence-options"
-                  maxLength={SCRIPT_NAME_MAX}
-                  value={draft.scriptId}
-                  onChange={(e) => setDraft((d) => d && { ...d, scriptId: e.target.value })}
-                  placeholder="None"
-                  className="text-sm"
-                />
-                <datalist id="script-sequence-options">
-                  {sequenceOptions.map((o) => <option key={o} value={o} />)}
-                </datalist>
-              </div>
-              <div className="w-20">
-                <label htmlFor="script-step" className={FIELD_LABEL}>Step</label>
-                <Input
-                  id="script-step"
-                  type="text"
-                  inputMode="numeric"
-                  value={draft.scriptStep}
-                  onChange={(e) =>
-                    setDraft((d) => d && { ...d, scriptStep: e.target.value.replace(/[^\d]/g, "") })
-                  }
-                  disabled={!draft.scriptId.trim()}
-                  placeholder="1"
-                  className="text-sm"
-                />
-              </div>
-            </div>
-            {draft.scriptId.trim() && !/^\d+$/.test(draft.scriptStep.trim()) && (
-              <div className="text-xs text-err -mt-2">Enter a step</div>
-            )}
-          </>
-        )}
-
-        {draft.kind === "reply" && !script && (
+      <div id="tpl-draft" className="space-y-3">
+        <div>
+          <label htmlFor="script-name" className={FIELD_LABEL}>
+            Name<span aria-hidden className="text-err ml-0.5">*</span>
+          </label>
           <Input
+            id="script-name"
             type="text"
+            required
+            maxLength={SCRIPT_NAME_MAX}
             value={draft.title}
             onChange={(e) => setDraft((d) => d && { ...d, title: e.target.value })}
-            placeholder="Title (optional — shows in picker)"
+            placeholder="Enter name"
             className="text-sm"
           />
+        </div>
+        <div>
+          <label htmlFor="script-tags" className={FIELD_LABEL}>Tags</label>
+          <ScriptTagsField
+            tags={draft.tags}
+            options={tagOptions}
+            onChange={(tags) => setDraft((d) => d && { ...d, tags })}
+          />
+        </div>
+        <div title={EXTRA_LABEL} className="flex items-end gap-2">
+          <div className="flex-1">
+            <label htmlFor="script-sequence" className={FIELD_LABEL}>Sequence</label>
+            <Input
+              id="script-sequence"
+              type="text"
+              list="script-sequence-options"
+              maxLength={SCRIPT_NAME_MAX}
+              value={draft.scriptId}
+              onChange={(e) => setDraft((d) => d && { ...d, scriptId: e.target.value })}
+              placeholder="None"
+              className="text-sm"
+            />
+            <datalist id="script-sequence-options">
+              {sequenceOptions.map((o) => <option key={o} value={o} />)}
+            </datalist>
+          </div>
+          <div className="w-20">
+            <label htmlFor="script-step" className={FIELD_LABEL}>Step</label>
+            <Input
+              id="script-step"
+              type="text"
+              inputMode="numeric"
+              value={draft.scriptStep}
+              onChange={(e) =>
+                setDraft((d) => d && { ...d, scriptStep: e.target.value.replace(/[^\d]/g, "") })
+              }
+              disabled={!draft.scriptId.trim()}
+              placeholder="1"
+              className="text-sm"
+            />
+          </div>
+        </div>
+        {draft.scriptId.trim() && !/^\d+$/.test(draft.scriptStep.trim()) && (
+          <div className="text-xs text-err -mt-2">Enter a step</div>
         )}
 
         <div className="space-y-1.5">
-          {script && (
-            <label id="reply-text-label" htmlFor={rich ? undefined : "reply-textarea"}
-              onClick={() => richRef.current?.focus()} className={FIELD_LABEL}>
-              Text<span aria-hidden className="text-err ml-0.5">*</span>
-            </label>
-          )}
+          <label id="reply-text-label" htmlFor={rich ? undefined : "reply-textarea"}
+            onClick={() => richRef.current?.focus()} className={FIELD_LABEL}>
+            Text<span aria-hidden className="text-err ml-0.5">*</span>
+          </label>
           {rich ? (
             <OfRichTextEditor
               ref={richRef}
@@ -302,11 +251,11 @@ export function TemplateDraftEditor({
             />
           ) : (
             <Textarea
-              id={draft.kind === "reply" ? "reply-textarea" : "welcome-textarea"}
-              value={script && isOfHtml(draft.text) ? ofPlainText(draft.text) : draft.text}
+              id="reply-textarea"
+              value={isOfHtml(draft.text) ? ofPlainText(draft.text) : draft.text}
               onChange={(e) => setDraft((d) => d && { ...d, text: e.target.value })}
-              maxLength={script ? SCRIPT_TEXT_MAX : undefined}
-              placeholder={script ? "Enter your message..." : "Template text"}
+              maxLength={SCRIPT_TEXT_MAX}
+              placeholder="Enter your message..."
               className="min-h-24 text-sm font-sans"
             />
           )}
@@ -315,9 +264,7 @@ export function TemplateDraftEditor({
             <EmojiQuickRow
               onInsert={(em) => {
                 if (richRef.current) return richRef.current.insert(em);
-                const ta = document.getElementById(
-                  draft.kind === "reply" ? "reply-textarea" : "welcome-textarea",
-                ) as HTMLTextAreaElement | null;
+                const ta = document.getElementById("reply-textarea") as HTMLTextAreaElement | null;
                 if (ta) {
                   insertAtCursor(ta, draft.text, em, (s) =>
                     setDraft((d) => d && { ...d, text: s }),
@@ -331,9 +278,7 @@ export function TemplateDraftEditor({
               align="left"
               onInsert={(em) => {
                 if (richRef.current) return richRef.current.insert(em);
-                const ta = document.getElementById(
-                  draft.kind === "reply" ? "reply-textarea" : "welcome-textarea",
-                ) as HTMLTextAreaElement | null;
+                const ta = document.getElementById("reply-textarea") as HTMLTextAreaElement | null;
                 if (ta) {
                   insertAtCursor(ta, draft.text, em, (s) =>
                     setDraft((d) => d && { ...d, text: s }),
@@ -343,17 +288,14 @@ export function TemplateDraftEditor({
                 }
               }}
             />
-            {draft.kind === "reply" && (
-              <span title={script ? EXTRA_LABEL : undefined} className="contents">
-                <GifPickerButton
-                  open={gifPickerOpen}
-                  onToggle={() => setGifPickerOpen((v) => !v)}
-                />
-              </span>
-            )}
-            {draft.kind === "reply" && !script && tagCreators}
+            <span title={EXTRA_LABEL} className="contents">
+              <GifPickerButton
+                open={gifPickerOpen}
+                onToggle={() => setGifPickerOpen((v) => !v)}
+              />
+            </span>
           </div>
-          {draft.kind === "reply" && gifPickerOpen && (
+          {gifPickerOpen && (
             <GifPickerStrip
               accountId={accountId}
               onClose={() => setGifPickerOpen(false)}
@@ -363,7 +305,7 @@ export function TemplateDraftEditor({
               }}
             />
           )}
-          {draft.kind === "reply" && draft.gif && (
+          {draft.gif && (
             <div className="flex items-center gap-2 bg-bg/60 border border-border rounded-md px-2 py-2">
               <span className="text-[10px] uppercase tracking-wide text-fg-dim">gif</span>
               <div className="relative w-14 h-14 rounded-md overflow-hidden border border-border bg-bg-elev-1">
@@ -385,8 +327,8 @@ export function TemplateDraftEditor({
           )}
         </div>
 
-        {script && <div className={FIELD_LABEL}>Media</div>}
-        {script && priceRow}
+        <div className={FIELD_LABEL}>Media</div>
+        {priceRow}
         <div className="flex items-center gap-2 flex-wrap">
           {draft.attached.map((m) => {
             const rawThumb =
@@ -411,7 +353,7 @@ export function TemplateDraftEditor({
                     {m.type}
                   </div>
                 )}
-                {isPpv && script && (
+                {isPpv && (
                   <label className="absolute bottom-0 left-0 right-0 flex items-center justify-center gap-1 bg-black/60 py-0.5 text-[9px] font-bold text-white cursor-pointer">
                     <input
                       type="checkbox"
@@ -421,19 +363,6 @@ export function TemplateDraftEditor({
                     />
                     Paid
                   </label>
-                )}
-                {isPpv && draft.kind === "reply" && !script && (
-                  <button
-                    type="button"
-                    onClick={() => togglePreview(m.id)}
-                    title={isFree ? "Unlocked preview — click to lock" : "PPV-locked — click to unlock as preview"}
-                    className={cn(
-                      "absolute bottom-0 left-0 right-0 text-[9px] font-bold leading-tight text-white py-0.5 text-center",
-                      isFree ? "bg-fg-dim" : "bg-err",
-                    )}
-                  >
-                    {isFree ? "FREE" : "PPV"}
-                  </button>
                 )}
                 <button
                   type="button"
@@ -466,69 +395,26 @@ export function TemplateDraftEditor({
             <span aria-hidden>+</span>
           </button>
         </div>
-        {draft.kind === "reply" && !script && Number(draft.price) > 0 && draft.attached.length > 0 && (
-          <div className="text-[10px] text-fg-dim -mt-1">
-            Click FREE/PPV on a tile to choose which media unlocks before the fan pays.
-            {draft.previews.length === 0 && " · all locked (fan pays to see any)"}
-          </div>
-        )}
 
-        {draft.kind === "reply" && !script && (
-          <div className="flex items-center gap-2 flex-wrap text-xs text-fg-dim">
-            <span title="Group templates into an ordered sequence. The chat composer suggests the next step after this one fires.">
-              Script
-            </span>
-            <Input
-              type="text"
-              value={draft.scriptId}
-              onChange={(e) => setDraft((d) => d && { ...d, scriptId: e.target.value })}
-              placeholder="name (e.g. welcome-flow)"
-              className="w-44 py-1 text-sm"
-            />
-            <span>step</span>
-            <Input
-              type="text"
-              inputMode="numeric"
-              value={draft.scriptStep}
-              onChange={(e) =>
-                setDraft((d) =>
-                  d && { ...d, scriptStep: e.target.value.replace(/[^\d]/g, "") },
-                )
-              }
-              placeholder="1"
-              className="w-16 py-1 text-sm"
-              disabled={!draft.scriptId.trim()}
-            />
-            {draft.scriptId.trim() && !/^\d+$/.test(draft.scriptStep.trim()) && (
-              <span className="text-warn">step needed to enable the next-step bubble</span>
-            )}
-          </div>
-        )}
-
-        {!script && priceRow}
         {belowMin && <div className="text-xs text-err -mt-2">Minimum $3 USD</div>}
 
-        {script && <div className="flex items-center gap-1.5 flex-wrap">{tagCreators}</div>}
+        <div className="flex items-center gap-1.5 flex-wrap">{tagCreators}</div>
 
-        {script && (
-          <>
-            <div>
-              <label htmlFor="script-notes" className={FIELD_LABEL}>Internal notes</label>
-              <Input
-                id="script-notes"
-                type="text"
-                maxLength={SCRIPT_NOTES_MAX}
-                value={draft.notes}
-                onChange={(e) => setDraft((d) => d && { ...d, notes: e.target.value })}
-                className="text-sm"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <IfButton onClick={() => setDraft(null)}>Cancel</IfButton>
-              {saveButton}
-            </div>
-          </>
-        )}
+        <div>
+          <label htmlFor="script-notes" className={FIELD_LABEL}>Internal notes</label>
+          <Input
+            id="script-notes"
+            type="text"
+            maxLength={SCRIPT_NOTES_MAX}
+            value={draft.notes}
+            onChange={(e) => setDraft((d) => d && { ...d, notes: e.target.value })}
+            className="text-sm"
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <IfButton onClick={() => setDraft(null)}>Cancel</IfButton>
+          {saveButton}
+        </div>
 
         {saveErr && (
           <div className="text-[11px] px-2.5 py-1.5 rounded-md border bg-err/10 border-err/30 text-err">

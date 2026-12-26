@@ -45,7 +45,7 @@ describe("hydrate", () => {
 
   it.each<[string, NudgeOnlineAction]>([
     ["a field edit", { type: "field", k: "delay_minutes", v: 9 }],
-    ["a slot edit", { type: "slots", slots: { default: {} } }],
+    ["a slot edit", { type: "slot", bucket: "default", key: "morning_1", entry: { text: ["hey"], image: [] } }],
     ["unapplied JSON typing", { type: "jsonDraft", text: "{\"weekend\": {}}" }],
   ])("refetch while dirty keeps edits — %s", (_name, edit) => {
     const edited = run([edit], loaded());
@@ -65,7 +65,10 @@ describe("hydrate", () => {
   it.each<[string, NudgeOnlineAction[]]>([
     ["field edit then revert", [
       { type: "field", k: "delay_minutes", v: 9 }, { type: "field", k: "delay_minutes", v: 4 }]],
-    ["slot edit then revert", [{ type: "slots", slots: { default: {} } }, { type: "slots", slots: SLOTS }]],
+    ["slot edit then revert", [
+      { type: "slot", bucket: "default", key: "morning_1", entry: { text: ["hey"], image: [] } },
+      { type: "slot", bucket: "default", key: "morning_1", entry: SLOTS.default.morning_1 },
+    ]],
     ["JSON typing then revert", [
       { type: "jsonDraft", text: "{" }, { type: "jsonDraft", text: JSON.stringify(SLOTS, null, 2) }]],
   ])("refetch after edit-then-revert applies — %s", (_name, edits) => {
@@ -201,7 +204,7 @@ describe("edits and the save verdict", () => {
 
   it.each<[string, NudgeOnlineAction, boolean]>([
     ["field clears it", { type: "field", k: "enabled", v: false }, true],
-    ["slots clears it", { type: "slots", slots: {} }, true],
+    ["slot clears it", { type: "slot", bucket: "default", key: "morning_1", entry: { text: ["hey"], image: [] } }, true],
     ["good applyJson clears it", { type: "applyJson" }, true],
     ["JSON typing keeps it", { type: "jsonDraft", text: "{" }, false],
     ["a share pick keeps it", { type: "setModels", ids: [A] }, false],

@@ -22,6 +22,7 @@ describe("CHUNK_ERROR_BOOT_SCRIPT", () => {
   it.each([
     ["turbopack", { reason: new Error("Failed to load chunk /_next/static/chunks/0bqkrcbovfchk.js from module 451046") }],
     ["webpack", { reason: new Error("Loading chunk 812 failed.") }],
+    ["webpack css", { reason: Object.assign(new Error("Loading CSS chunk 812 failed.\n(/_next/static/css/a.css)"), { code: "CSS_CHUNK_LOAD_FAILED" }) }],
     ["ChunkLoadError", { reason: Object.assign(new Error("x"), { name: "ChunkLoadError" }) }],
     ["vite", { reason: new Error("Failed to fetch dynamically imported module: /a.js") }],
   ])("reloads on a stale %s chunk rejection", (_name, ev) => {

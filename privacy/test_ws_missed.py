@@ -5,7 +5,7 @@ import contextlib
 import logging
 import sys
 
-from test_ws import FAN, FAN_B, HANDSHAKE, SETTLE, Resp, check, fan_msg, frame, make, room, rooms
+from test_ws import CREATOR, FAN, FAN_B, HANDSHAKE, SETTLE, Resp, check, fan_msg, frame, make, room, rooms
 
 
 def missed_messages_call_back_once_after_the_last_message(fails):
@@ -20,7 +20,11 @@ def missed_messages_call_back_once_after_the_last_message(fails):
     old_b = room(FAN_B, 11, sender=FAN_B, unread=4)
     for label, sessions, bodies, want in (
             ("three missed", [HANDSHAKE + drop, HANDSHAKE], [base, three], ["message", "missed"]),
-            ("one missed", [HANDSHAKE + drop, HANDSHAKE], [base, quiet], ["message"]),
+            ("one new, maybe more behind it", [HANDSHAKE + drop, HANDSHAKE], [base, quiet], ["message", "missed"]),
+            ("the creator answered from elsewhere during the gap", [HANDSHAKE + drop, HANDSHAKE],
+             [base, rooms(room(FAN, 13, sender=CREATOR), room(FAN_B, 11, sender=FAN_B))], ["message", "missed"]),
+            ("live message before the retried rooms read, unread 1", [HANDSHAKE + drop, HANDSHAKE + [SETTLE, live]],
+             [base, Resp(503, {}), quiet], ["message", "missed"]),
             ("first connect", [HANDSHAKE], [three], []),
             ("third connect", [HANDSHAKE + drop, HANDSHAKE + drop, HANDSHAKE], [base, three, three],
              ["message", "missed"]),

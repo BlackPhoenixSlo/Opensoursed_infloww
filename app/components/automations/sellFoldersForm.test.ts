@@ -19,9 +19,6 @@ describe("sellFoldersReducer", () => {
     ["All off again: nothing ticked", initFolders(stored(["vf:1"])), [ALL, ALL], { include: [], all: false }],
     ["tick while All on: All off, only that folder", initFolders(stored(["vf:1"])), [ALL, toggle("of:9")],
       { include: ["of:9"], all: false }],
-    ["reset drops edits back to stored", initFolders(stored(["vf:1"])), [toggle("of:9"), ALL, { type: "reset", stored: stored(["of:3"]) }],
-      { include: ["of:3"], all: false }],
-    ["reset to All", initFolders(stored(["vf:1"])), [{ type: "reset", stored: stored([]) }], { include: [], all: true }],
   ])("%s", (_name, from, actions, want) => {
     expect(run(actions, from)).toEqual(want);
   });

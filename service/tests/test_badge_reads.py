@@ -1258,7 +1258,6 @@ async def case_off_mode_watches_unpeeked_drop():
 
 
 async def case_mute_uses_resolved_account_without_header():
-    import relay_host
     wire = _Wire()
     request = server._request_ctx.set(None)
     try:
@@ -1270,7 +1269,6 @@ async def case_mute_uses_resolved_account_without_header():
                 return _Resp(url, 200, {"success": True})
 
             wire._answer = answer
-            assert not relay_host.request_account_header()
             await server.of_mute_chat(F)
             assert badge_reads._muted[(A, F)] == (True, clock.t)
     finally:

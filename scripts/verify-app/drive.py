@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the real app (relay + Next) for verification. Usage: see .claude/skills/verify-app/SKILL.md.
 
-    drive.py up [--fansly|--fanvue-fixtures] [--fanvue] [--privacy]
+    drive.py up [--fansly|--fanvue-fixtures|--privacy] [--fanvue]
                                      start a throwaway stack (scripts/demo-shots/run.sh serve), seed
                                      Northstar Studio, start the browser daemon; prints the run id
                                      --fansly: a 21st Creator, Nova Reyes on Fansly (demo-shots/fansly_nova.py)
@@ -163,8 +163,6 @@ def cmd_up(a):
     if a.privacy and not (PRIVACY_TREE.is_dir() and any(PRIVACY_TREE.rglob("*.html"))):
         fail(f"--privacy needs the generated tree app/public/privacy-mirror/pages ({PRIVACY_TREE} has no pages); "
              "regenerate it with scripts/privacy-mirror.mjs")
-    if a.privacy and (a.fansly or a.fanvue_fixtures):
-        fail("--privacy, --fansly and --fanvue-fixtures each seed their own fixtures; start one per run")
     rid = a.run or datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9_-]+", rid):
         fail("run id must contain only letters, digits, underscores or hyphens")
@@ -974,8 +972,8 @@ def main():
     platform.add_argument("--fansly", action="store_true", help="seed a 21st Creator on Fansly (Nova Reyes)")
     platform.add_argument("--fanvue-fixtures", action="store_true",
                           help="seed a 21st Creator on Fanvue answered from shared samples (fanvue_creator.py)")
-    p.add_argument("--privacy", action="store_true",
-                   help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
+    platform.add_argument("--privacy", action="store_true",
+                          help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
     p.add_argument("--fanvue", action="store_true", help="add a Fanvue Creator served by the Fanvue fake")
     sp("down", cmd_down, "stop this run's processes; evidence stays")
     sp("doctor", cmd_doctor, "read-only health check")

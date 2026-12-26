@@ -31,7 +31,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
-vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => ({ fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false }) }));
+vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => withFlags({ fansly_manager: true, fanvue_manager: true }) }));
 
 const A: AccountMeta = { id: "fv-a", nickname: "Creator A", platform: "fanvue", has_session: true, is_active: true, proxy_down: false };
 vi.mock("@/hooks/useAccounts", () => ({
@@ -46,6 +46,7 @@ vi.mock("./chatRead", async (orig) => ({ ...(await orig<typeof import("./chatRea
 
 import Layout from "@/app/fanvue-manager/layout";
 import Page from "@/app/fanvue-manager/[section]/[[...path]]/page";
+import { withFlags } from "@/test-support/flags";
 
 const FAN1 = "700000000000001";
 const COPILOT_URL = `/admin/copilot/fv-a/${FAN1}/suggest`;

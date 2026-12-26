@@ -295,15 +295,13 @@ const setQ = (d: TuningDraft, key: string, f: (q: QuestionDraft) => QuestionDraf
 export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
   switch (a.type) {
     case "num":
-      return { ...d, [a.k]: a.v };
     case "text":
+    case "pct":
       return { ...d, [a.k]: a.v };
     case "pace_on":
       return { ...d, pace_on: a.on };
     case "switch":
       return { ...d, [a.k]: a.on };
-    case "pct":
-      return { ...d, [a.k]: a.v };
     case "ladder":
       return { ...d, gif_ladder: a.v };
     case "rate_pic":

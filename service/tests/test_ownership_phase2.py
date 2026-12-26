@@ -449,6 +449,30 @@ def case_the_two_ownership_predicates_agree():
     asyncio.run(go())
 
 
+def case_fansly_one_bought_grant_owns_only_that_item():
+    from automations.scrape_chats import _message_row
+    aid = "acc_own_fansly_grant"
+    async def go():
+        await _seed_account(aid)
+        media = [{"id": "g1", "vaultMediaId": "920001", "grantBought": True},
+                 {"id": "g2", "vaultMediaId": "920002", "grantBought": False},
+                 {"id": "g3", "vaultMediaId": "920003", "grantBought": False}]
+        of_media = [{"id": 920011}, {"id": 920012}]
+        async with get_session() as s:
+            for mid, md in ((920600, media), (920601, of_media)):
+                row = _message_row(aid, _FAN, "1", {"id": mid, "fromUser": {"id": "1"}, "price": 30,
+                                                    "isOpened": True, "media": md}, queue_flag=False)
+                row.pop("stale_media_ids")
+                s.add(Message(**row))
+            await s.commit()
+        owned = await ownership.owned_or_seen_media(aid, _FAN)
+        assert {920001, 920011, 920012} <= owned and not owned & {920002, 920003}, owned
+        assert await ownership.owners_of_media(aid, [920002, 920003]) == set()
+        assert await ownership.owners_of_media(aid, [920002], fan_ids=[_FAN]) == set()
+        assert await ownership.owners_of_media(aid, [920001], fan_ids=[_FAN]) == {_FAN}
+    asyncio.run(go())
+
+
 _harness.run(
     case_parse_post_purchase_real_payload,
     case_post_buy_stamps_ownership,
@@ -462,4 +486,5 @@ _harness.run(
     case_teaser_buy_flips_vault_send_rows,
     case_stamp_flips_existing_rows_not_dups,
     case_the_two_ownership_predicates_agree,
+    case_fansly_one_bought_grant_owns_only_that_item,
 )

@@ -12,7 +12,7 @@ import { act, cleanup, screen } from "@testing-library/react";
 import { rowIn } from "@/hooks/useAccountRow";
 import { canOrFallback } from "@/hooks/useCan";
 import {
-  ONLINE_DOT_FRESH_MS, onlineCountLabel, onlineSubscribersKey, useOnlineRosters, useOnlineSubscribers,
+  ONLINE_DOT_FRESH_MS, onlineSubscribersKey, useOnlineRosters,
 } from "@/hooks/useOnlineSubscribers";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
@@ -214,10 +214,11 @@ describe("FanOnlineDot", () => {
   });
 });
 
-describe("useOnlineSubscribers", () => {
+describe("useOnlineRosters single-account query", () => {
   function Count({ accountId }: { accountId: string }) {
-    const q = useOnlineSubscribers(accountId);
-    return <span>{q.roster ? onlineCountLabel(q.roster) : "…"}</span>;
+    const q = useOnlineRosters([accountId])[0];
+    const r = q?.roster;
+    return <span>{r ? `${r.ids.size}${r.hasMore || r.partial ? "+" : ""}` : "…"}</span>;
   }
 
   it.each([
@@ -279,14 +280,6 @@ describe("useOnlineSubscribers", () => {
     expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(3));
     expect(screen.getByText("1")).toBeInTheDocument();
-  });
-
-  it("reads once with no fixed polling unless the caller asks for a rate", async () => {
-    vi.useFakeTimers();
-    relayGet.mockImplementation(async () => ({ ids: ["1"], capped: false, age_s: 0 }));
-    renderWithProviders(<Count accountId={A} />);
-    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
-    expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(1);
   });
 });
 

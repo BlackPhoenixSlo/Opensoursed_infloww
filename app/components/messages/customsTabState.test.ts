@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildClearPayload, canClear, customsTabReducer, INITIAL_CUSTOMS_TAB,
+  buildClearPayload, customsTabReducer, INITIAL_CUSTOMS_TAB,
   type CustomRow, type CustomsTabAction, type CustomsTabState, type UntrackedRow,
 } from "./customsTabState";
 
@@ -100,9 +100,7 @@ describe("customsTabReducer", () => {
     expect(customsTabReducer(start, action)).toMatchObject(want);
   });
 
-  it("canClear and buildClearPayload", () => {
-    expect(canClear(loaded)).toBe(true);
-    expect(canClear({ ...loaded, busy: { key: "k", fan: "f" } })).toBe(false);
+  it("buildClearPayload", () => {
     expect(buildClearPayload(row("a1", 10))).toEqual({ account_id: "a1", fan_id: 10 });
   });
 });

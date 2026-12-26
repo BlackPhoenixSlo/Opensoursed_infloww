@@ -360,10 +360,6 @@ def _parse(raw: str) -> tuple[str, dict[str, Any], bool]:
     return desc.strip()[:inbound_describe._DESC_CLIP], fields, str(obj.get("upside_down")).lower() == "true"
 
 
-def parse_read(raw: str) -> tuple[str, dict[str, Any]]:
-    desc, fields, _ = _parse(raw)
-    return desc, fields
-
 
 def details(fields: dict[str, Any] | None) -> list[str]:
     f = fields or {}

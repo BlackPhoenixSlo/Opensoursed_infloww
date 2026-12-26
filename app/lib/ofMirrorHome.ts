@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type OFUserMini } from "@/lib/relay";
 import { plain } from "@/lib/ofMirrorData";
-import { nameOf } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, nameOf } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { message, note, NOT_YET } from "@/lib/ofMirrorWrites";
 import { asHandoff, HANDOFF_TITLE, reportHandoffUrl } from "@/lib/ofMirrorHandoffs";
@@ -427,13 +427,9 @@ export function useOfPostActions(frameRef: RefObject<HTMLIFrameElement | null>, 
     const frame = frameRef.current;
     if (!frame || !accountId) return;
     const ctx = { accountId };
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return void (unbind = undefined);
+    return bindMirrorFrame(frame, (doc) => {
       bindUserLists(doc, { accountId, img: mirrorImg(accountId) });
-      unbind = bindPostActions(doc, {
+      return bindPostActions(doc, {
         me,
         write: (method, path, body) => (method === "DELETE" ? relay.delete(path, ctx) : method === "PUT" ? relay.put(path, body, ctx) : relay.post(path, body, ctx)),
         read: (path) => relay.get(path, ctx),
@@ -441,12 +437,6 @@ export function useOfPostActions(frameRef: RefObject<HTMLIFrameElement | null>, 
         likes: (id, opener) => openUsers(doc, `post-likes:${id}:0`, opener),
         stats: statsOn ? (id, opener) => openPostStats(doc, id, tz, opener) : null,
       });
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    });
   }, [frameRef, src, accountId, me, qc, tz, statsOn]);
 }

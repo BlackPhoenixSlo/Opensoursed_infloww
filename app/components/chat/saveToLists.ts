@@ -3,8 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ChatFolder } from "@/hooks/useChatFolders";
 import { ofUserFullKey, ofUserNameKey, type OFListState, type OFUser } from "@/hooks/useOFUser";
 import type { FanId } from "@/lib/fanId";
-import { AUTO_LISTS } from "@/lib/ofMirrorChatTools";
-import { listSubline, type UserList } from "@/lib/ofMirrorDataLists";
+import { AUTO_LISTS, listSubline, type UserList } from "@/lib/ofFanLists";
 
 interface RowState { on: boolean; pending: boolean; error: string | null }
 

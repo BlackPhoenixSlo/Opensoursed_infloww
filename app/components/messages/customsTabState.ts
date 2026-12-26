@@ -66,10 +66,6 @@ export function customsTabReducer(s: CustomsTabState, a: CustomsTabAction): Cust
   }
 }
 
-export function canClear(s: CustomsTabState): boolean {
-  return s.busy === null;
-}
-
 export function buildClearPayload(r: Pick<CustomRow, "account_id" | "fan_id">): {
   account_id: string;
   fan_id: CustomRow["fan_id"];

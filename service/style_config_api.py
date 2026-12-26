@@ -58,8 +58,6 @@ def _defaults() -> dict[str, Any]:
 
 def _resolved_view(stored: dict) -> dict[str, Any]:
     from automations._common import _resolve_style_flag
-    if not isinstance(stored, dict):
-        stored = {}
     out = {k: _resolve_style_flag(stored, k, k) for k in STYLE_AUTOMATIONS}
     out.update({typo_flag_key(k): _resolve_style_flag(stored, k, typo_flag_key(k))
                 for k in STYLE_AUTOMATIONS})
@@ -80,8 +78,6 @@ def _resolved_view(stored: dict) -> dict[str, Any]:
 
 
 def _persist(cfg: dict) -> dict[str, Any]:
-    if not isinstance(cfg, dict):
-        cfg = {}
     # Only gate on what reaches style_config_json: a key absent here is dropped silently on a 200 and its loader never sees True. Add new load_*_flags keys here.
     known = set(STYLE_AUTOMATIONS) \
         | {typo_flag_key(k) for k in STYLE_AUTOMATIONS} \

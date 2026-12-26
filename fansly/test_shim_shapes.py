@@ -98,7 +98,8 @@ def main() -> int:
         check(bool(bought) and all(x["price"] and x["isOpened"] for x in bought),
               f"2008: grant {grant} bought by {fan} opens its priced message", fails)
     paid = feed.purchases()
-    check(paid == {"sales": [], "unbanked_seen": {"2008": len(unlocks)}},
+    check(paid == {"sales": [], "unbanked_seen": {"2008": len(unlocks)},
+                   "unbanked": [("2008", r["createdAt"]) for r in unlocks]},
           f"2008: unlocks but banks nothing, got {paid}", fails)
     tips = [x for x in shim.of_messages_page(thread, account_id=ACCOUNT_ID, limit=25)["list"]
             if x["isTip"]]
@@ -611,6 +612,24 @@ def main() -> int:
           "ppv/bundle: a purchase naming the BUNDLE id also unlocks", fails)
     check(opened(9.0, [MEMBER], ["someone-elses"], bundle_att) is False,
           "ppv/bundle: an unrelated purchase still leaves it locked", fails)
+    def _grant(gid, vid, price):
+        return {"id": gid, "mediaId": vid, "access": True, "media": {"type": 1},
+                "permissions": {"permissionFlags": [{"price": price}]}}
+
+    FREE, SET = "900712726843187201", "900712726843187202"
+    att = lambda *ids: [{"contentId": i, "contentType": 1} for i in ids]
+    split = shim.of_messages_page({
+        "messages": [{"id": "9", "senderId": "1", "attachments": att(GRANT, OTHER, FREE)},
+                     {"id": "10", "senderId": "1", "attachments": [{"contentId": SET, "contentType": 2}]}],
+        "accountMedia": [_grant(GRANT, "9007199254740993", 3000), _grant(OTHER, "9007199254740995", 5000),
+                         _grant(FREE, "9007199254740997", 0), _grant(MEMBER, "9007199254740999", 9000)],
+        "accountMediaBundles": [{"id": SET, "accountMediaIds": [MEMBER]}],
+    }, account_id=ACCOUNT_ID, limit=25, purchased_ids={GRANT, SET})["list"]
+    got = [[(md["vaultMediaId"], md.get("grantBought")) for md in x["media"]] for x in split]
+    check(all(x["isOpened"] for x in split) and got == [
+        [("9007199254740993", True), ("9007199254740995", False), ("9007199254740997", False)],
+        [("9007199254740999", True)]],
+          f"ppv: one grant buy marks only that vault item bought, a bundle buy its members, got {got}", fails)
     print("ppv unlock: purchase notifications open exactly the buyer's own message")
 
     # The purchase feed is account-wide: fetch once and index by buyer, never per fan (a 50-row inbox became 50 identical requests).
@@ -687,8 +706,15 @@ def main() -> int:
          "metadata": '{"accountMediaPrice":9000}'},
     ]
     quiet = _PurchaseFeed(noise).purchases()
-    check(quiet == {"sales": [], "unbanked_seen": {"2007_unpriced": 1, "45012": 1}},
+    check(quiet == {"sales": [], "unbanked_seen": {"2007_unpriced": 1, "45012": 1},
+                    "unbanked": [("2007_unpriced", 1), ("45012", 1)]},
           f"purchases: only Banking-set sales; unbanked codes counted, got {quiet}", fails)
+    dup = {"id": "900642430324908099", "type": 7001, "correlationGroupId": "5", "createdAt": 2}
+    sold = {"id": "900642430324908098", "type": 2007, "correlationGroupId": "5", "correlationId": "6",
+            "createdAt": 3, "metadata": '{"accountMediaPrice":3000}'}
+    twice = _PurchaseFeed([dup, dict(dup), {**sold, "metadata": None}, sold]).purchases()
+    check(twice["unbanked"] == [("7001", 2)] and [x["id"] for x in twice["sales"]] == [sold["id"]],
+          f"purchases: one notification id counts once, a bankable copy wins, got {twice}", fails)
     print("purchases: proven sales only, priced in dollars, buyer + grant named")
 
     tipped = shim.of_message({"id": "1", "senderId": "5", "totalTipAmount": 3000},

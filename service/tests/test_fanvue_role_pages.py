@@ -87,6 +87,8 @@ H = {"X-Account-Id": A}
 FANVUE_PAGES = ("/fanvue-manager/messages", "/fanvue-manager/vault", "/fanvue-manager/lists",
                 "/fanvue-manager/insights", "/fanvue-manager/queue", "/fanvue-manager/notifications",
                 "/fanvue-manager/tracking-links")
+FANVUE_PAGE_OF = settings_schema.page_of(settings_schema.MANAGER_PAGES["fanvue"])
+assert FANVUE_PAGES == tuple(FANVUE_PAGE_OF), "fanvue_pages.PAGES changed: update FANVUE_PAGES and its read checks"
 _READS = {"GET", "HEAD", "OPTIONS"}
 STATS = ("/api/of/v2/earnings/chart", "/api/of/v2/payouts/stats", "/api/of/v2/subscriptions/subscribers/chart",
          "/api/of/v2/subscriptions/subscribers/top", "/api/of/v2/insights/fan-retention",
@@ -202,7 +204,7 @@ def case_every_fanvue_page_prefix_is_read_only_with_an_onlyfans_writer():
 
 
 def case_each_onlyfans_counterpart_already_holds_every_prefix_of_its_fanvue_page():
-    for fv, of in settings_schema.FANVUE_PAGE_OF.items():
+    for fv, of in FANVUE_PAGE_OF.items():
         missing = set(permissions.PAGE_MAP[fv][1]) - set(permissions.PAGE_MAP[of][1])
         assert not missing, (fv, of, missing)
 
@@ -266,21 +268,11 @@ def case_built_in_roles_and_presets_hold_the_fanvue_page_of_each_onlyfans_page()
     rows = [*settings_schema.BUILT_IN_ROLE_DEFAULTS.values(), *settings_api.ROLE_PRESETS]
     for row in rows:
         pages = set(row["pages"])
-        want = {fv for fv, of in settings_schema.FANVUE_PAGE_OF.items() if of in pages}
+        want = {fv for fv, of in FANVUE_PAGE_OF.items() if of in pages}
         assert pages & set(FANVUE_PAGES) == want, (row["name"], pages & set(FANVUE_PAGES), want)
     chatter = set(settings_schema.BUILT_IN_ROLE_DEFAULTS["chatter"]["pages"])
     assert {"/fanvue-manager/messages", "/fanvue-manager/notifications"} <= chatter
     assert "/fanvue-manager/insights" not in chatter
-
-
-def case_the_nav_fanvue_pages_match_the_page_map_and_their_onlyfans_counterparts():
-    nav_ts = (Path(__file__).resolve().parents[2] / "app/lib/navData.ts").read_text()
-    block = nav_ts.split("export const FANVUE_PAGES = [", 1)[1].split("] as const;", 1)[0]
-    rows = re.findall(r'\{ label: "([^"]+)", href: "([^"]+)", of: "([^"]+)" \}', block)
-    assert [h for _, h, _ in rows] == list(FANVUE_PAGES)
-    assert {h: label for label, h, _ in rows} == {h: permissions.PAGE_MAP[h][0] for h in FANVUE_PAGES}
-    assert {h: of for _, h, of in rows} == settings_schema.FANVUE_PAGE_OF
-    assert list(permissions.FANVUE_PAGES) == list(FANVUE_PAGES)
 
 
 _harness.run()

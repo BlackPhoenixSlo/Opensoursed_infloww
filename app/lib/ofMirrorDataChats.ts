@@ -7,7 +7,7 @@ import { chatRowHref, fanInfoHref } from "@/lib/ofMirrorChrome";
 import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyWith, attachmentIcons, chatHref, dollars, fillIcons, icon, setIconName, GALLERY_PAGE, PINNED_PAGE, type ThreadMessage } from "@/lib/ofMirrorThread";
-import { clock, dayOf, dropClass, fill, handleOf, make, nameOf, plain, sameId, setAttr, setAvatar, setOfText, setText, stamp, track, unit, valid, type MorePages } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, clock, dayOf, dropClass, fill, handleOf, make, nameOf, plain, sameId, setAttr, setAvatar, setOfText, setText, stamp, track, unit, valid, type MorePages } from "@/lib/ofMirrorDom";
 import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import type { MirrorData } from "@/lib/ofMirrorDataOf";
 
@@ -87,16 +87,7 @@ export function applyChatsMore(doc: Document, more: MorePages) {
 }
 
 export function applyChatsStatus(doc: Document, error: string | null) {
-  const text = doc.querySelector<HTMLElement>(".b-chats__scroller [data-oi-empty] .empty-message > span");
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading chats…" : `Could not load chats: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, doc.querySelector<HTMLElement>(".b-chats__scroller [data-oi-empty] .empty-message > span"), error, "chats");
 }
 
 export function paymentState(m: Pick<OFMessage, "price" | "isTip" | "isOpened" | "isPaid">): string {

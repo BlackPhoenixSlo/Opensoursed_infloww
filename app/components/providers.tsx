@@ -105,10 +105,6 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      setIsRestoring(false);
-      return;
-    }
     const lastUsed = new Map<string, number>();
     const queryCache = queryClient.getQueryCache();
     for (const q of queryCache.getAll()) {

@@ -5,6 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { mirrorPageOfPath } from "@/lib/of-mirror-route";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { bindFeedSearch, feedSearchHandlers } from "@/lib/ofMirrorPost";
 
@@ -17,18 +18,7 @@ export function useOfScheduleSearch(frameRef: RefObject<HTMLIFrameElement | null
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
     const handlers = accountId ? feedSearchHandlers(accountId) : null;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindFeedSearch(doc, { handlers, meId }) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindFeedSearch(doc, { handlers, meId }));
   }, [frameRef, on, accountId, meId]);
 }

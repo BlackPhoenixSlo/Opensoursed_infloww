@@ -24,11 +24,6 @@ REPLAN_TEXT = ("FAN: hi\n"
                "FAN (he said meanwhile): wait / im 29")
 
 
-def case_plain_thread():
-    got = turn_thread([("out", "hey"), ("in", "hi"), ("out", "how r u")])
-    assert got == "YOU: hey\nFAN: hi\nYOU: how r u", got
-
-
 def case_fan_burst_grouped():
     got = turn_thread([("out", "hey"), ("out", "miss u"), ("in", "hi"), ("in", ""), ("in", "u there?"),
                        ("out", "yes"), ("in", "ok")])

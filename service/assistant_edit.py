@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from auth import clamp_account_filter
 from db.engine import get_session
 from db.models import Account, AutomationRule
+from jsonsafe import load_dict as payload_of
 
 log = logging.getLogger("of-relay.assistant_edit")
 
@@ -326,15 +327,6 @@ def every_of(trigger_json: str | None) -> tuple[dict, int | None]:
     e = t.get("every_seconds")
     ok = isinstance(e, (int, float)) and not isinstance(e, bool) and not t.get("daily_at")
     return t, (int(e) if ok else None)
-
-
-def payload_of(steps_json: str | None) -> dict:
-    try:
-        p = json.loads(steps_json or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return p if isinstance(p, dict) else {}
-
 
 
 def _norm(s: str | None) -> str:

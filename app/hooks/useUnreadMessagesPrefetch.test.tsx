@@ -103,28 +103,23 @@ afterEach(() => {
 });
 
 describe("useUnreadMessagesPrefetch: the first tier", () => {
-  it("warms the top 3 unread chats one at a time on the background lane", async () => {
+  it("warms the top 3 unread chats together on the background lane, one read each", async () => {
     const release: (() => void)[] = [];
     serveMessages = () => new Promise((r) => release.push(() => r({ list: [], hasMore: false })));
     renderWarm([unread(1), read(2), unread(3), unread(4), unread(5)]);
 
-    for (const n of [1, 2, 3]) {
-      await until(`read ${n}`, () => messageCalls().length === n);
-      await settle();
-      expect(messageCalls()).toHaveLength(n);
-      release.shift()!();
-    }
+    await until("tier 1, none answered yet", () => messageCalls().length === 3);
+    release.forEach((land) => land());
     await settle();
     expect(messageCalls()).toEqual([1, 3, 4].map((fanId) => ({ aid: "acct-a", fanId, priority: "background" })));
     expect(client.getQueryData(["messages", "acct-a", 1])).toEqual([]);
     expect(ofCalls().every(([path]) => String(path).endsWith("&peek=1"))).toBe(true);
   });
 
-  it("reads the first tier's local seeds at once, not behind the serial OF chain", async () => {
+  it("reads the first tier's local seeds at once, not behind the OF reads", async () => {
     serveMessages = () => new Promise(() => {});
     renderWarm(unreads(1, 2, 3, 4));
     await until("tier 1 seeds", () => seedFans().length === 3);
-    expect(messageCalls()).toHaveLength(1);
     expect(seedFans()).toEqual([1, 2, 3].map((f) => `/admin/messages/acct-a/${f}`));
   });
 

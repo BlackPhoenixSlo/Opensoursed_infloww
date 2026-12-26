@@ -19,6 +19,12 @@ if str(SERVICE_DIR) not in sys.path:
 import img_wire
 import _harness
 
+os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
+
+
+def _transcode(*args, **kwargs):
+    return img_wire.transcode_webp_bounded(*args, **kwargs)[0]
+
 
 def _make_jpeg(size: tuple[int, int] = (300, 300), quality: int = 85) -> bytes:
     im = Image.new("RGB", size)
@@ -67,7 +73,7 @@ def case_accepts_webp_and_width_buckets():
 
 def case_transcode_jpeg_and_resize():
     jpg = _make_jpeg((300, 300))
-    out = img_wire.transcode_webp(jpg, "image/jpeg", width=360)
+    out = _transcode(jpg, "image/jpeg", width=360)
     assert out is not None
     data, ct = out
     assert ct == "image/webp"
@@ -76,7 +82,7 @@ def case_transcode_jpeg_and_resize():
         assert im.format == "WEBP"
         assert im.size == (300, 300)
 
-    small = img_wire.transcode_webp(jpg, "image/jpeg", width=96)
+    small = _transcode(jpg, "image/jpeg", width=96)
     assert small is not None
     s_data, _ = small
     assert len(s_data) < len(data) * 0.5
@@ -86,12 +92,12 @@ def case_transcode_jpeg_and_resize():
 
 def case_transcode_preserves_alpha_and_skips_non_raster():
     png = _make_png_alpha((200, 200))
-    out = img_wire.transcode_webp(png, "image/png", width=160)
+    out = _transcode(png, "image/png", width=160)
     assert out is None or out[1] == "image/webp"
-    assert img_wire.transcode_webp(b"x" * 1000, "video/mp4", width=96) is None
-    assert img_wire.transcode_webp(b"x" * 1000, "image/gif", width=96) is None
-    assert img_wire.transcode_webp(b"tiny", "image/jpeg", width=96) is None
-    assert img_wire.transcode_webp(b"not a real jpeg" * 40, "image/jpeg", width=96) is None
+    assert _transcode(b"x" * 1000, "video/mp4", width=96) is None
+    assert _transcode(b"x" * 1000, "image/gif", width=96) is None
+    assert _transcode(b"tiny", "image/jpeg", width=96) is None
+    assert _transcode(b"not a real jpeg" * 40, "image/jpeg", width=96) is None
 
 
 def case_img_route_only_transcodes_width_and_keeps_originals():
@@ -221,8 +227,8 @@ def case_burst_concurrency_bounded_and_photo_savings():
     succeeded = [out for out, busy in results if out is not None]
     assert len(succeeded) >= img_wire.MAX_CONCURRENT_TRANSCODES
     assert all(out is not None or busy for out, busy in results)
-    w480 = img_wire.transcode_webp(photo, "image/jpeg", width=480)
-    w120 = img_wire.transcode_webp(photo, "image/jpeg", width=120)
+    w480 = _transcode(photo, "image/jpeg", width=480)
+    w120 = _transcode(photo, "image/jpeg", width=120)
     assert w480 is not None and w120 is not None
     assert len(w480[0]) < len(photo) * 0.35
     assert len(w120[0]) < len(photo) * 0.06
@@ -388,7 +394,7 @@ def case_nmp_webp_large_photo_and_fit_modes():
     webp_buf = io.BytesIO()
     im.save(webp_buf, "WEBP", quality=80)
     static_webp = webp_buf.getvalue()
-    out_webp = img_wire.transcode_webp(static_webp, "image/webp", width=320)
+    out_webp = _transcode(static_webp, "image/webp", width=320)
     assert out_webp is not None
     with Image.open(io.BytesIO(out_webp[0])) as got:
         assert got.size == (320, 427)
@@ -397,11 +403,11 @@ def case_nmp_webp_large_photo_and_fit_modes():
     Image.new("RGB", (200, 200), (10, 20, 30)).save(
         anim_buf, "WEBP", save_all=True, append_images=[Image.new("RGB", (200, 200), (40, 50, 60))], duration=100,
     )
-    assert img_wire.transcode_webp(anim_buf.getvalue(), "image/webp", width=96) is None
+    assert _transcode(anim_buf.getvalue(), "image/webp", width=96) is None
 
     tall = _make_photo_jpeg((720, 1280), quality=85)
-    c_out = img_wire.transcode_webp(tall, "image/jpeg", width=320, fit="cover")
-    k_out = img_wire.transcode_webp(tall, "image/jpeg", width=320, fit="contain")
+    c_out = _transcode(tall, "image/jpeg", width=320, fit="cover")
+    k_out = _transcode(tall, "image/jpeg", width=320, fit="contain")
     assert c_out is not None and k_out is not None
     with Image.open(io.BytesIO(c_out[0])) as got_c, Image.open(io.BytesIO(k_out[0])) as got_k:
         assert got_c.size == (320, 320), got_c.size
@@ -477,7 +483,7 @@ def case_nmp_cover_jpeg_draft_preshrink():
     try:
         for raw, want_draft in ((portrait, (512, 640)), (pano, (4000, 600)), (small, (300, 300))):
             drafted_sizes.clear()
-            out = img_wire.transcode_webp(raw, "image/jpeg", width=240, fit="cover")
+            out = _transcode(raw, "image/jpeg", width=240, fit="cover")
             assert out is not None
             assert drafted_sizes == [want_draft], (drafted_sizes, want_draft)
             with Image.open(io.BytesIO(out[0])) as got:

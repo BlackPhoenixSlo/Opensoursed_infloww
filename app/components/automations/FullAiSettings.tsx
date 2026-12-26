@@ -48,10 +48,8 @@ import { canEdit, canRollback, canSave, keepMineSave, STALE_TEXT, type TestChatS
 import { RawJsonActions, RawJsonEditor } from "@/components/automations/RawJsonModal";
 import { IF_TABLE, IfButton, IfHelp, IfInput, IfModal, IfSegmented, IfSwitch } from "@/components/ui/infloww";
 import { Badge } from "@/components/ui/primitives";
-import { useAccountPlatform } from "@/hooks/useCan";
 import { type FullAiConfigApi } from "@/hooks/useFullAiConfig";
 import { errText } from "@/lib/errText";
-import { copyPlatformName } from "@/lib/platform";
 import { parseJsonObject } from "@/lib/rawJsonReducer";
 import { cn } from "@/lib/utils";
 
@@ -120,13 +118,15 @@ export function FullAiSettings({ state, cfg, accountId }: {
         <li>
           <SwitchRow label="Typos" hint="Thumb slips and a *fix bubble." checked={styleLayers(draft).typos} disabled={off}
             onChange={(on) => cfg.edit(typosPatch(draft, on))}>
-            {styleLayers(draft).typos && <TypoPctBox draft={draft} off={off} cfg={cfg} />}
+            {styleLayers(draft).typos && <PctBox pct={typoPct(draft)} toPatch={typoPctPatch} off={off} cfg={cfg}
+              label="Typos %" text="Replies with a typo" note="~1 per 5 sentences" />}
           </SwitchRow>
         </li>
         {cfg.limits && <li><WriterRow draft={draft} off={off} cfg={cfg} max={cfg.limits.max_writers} /></li>}
         <li>
           <SwitchRow label="GIFs" checked={draft?.gifs === true} disabled={off} onChange={(gifs) => cfg.edit({ gifs })}>
-            {draft?.gifs === true && <GifPctBox draft={draft} off={off} cfg={cfg} />}
+            {draft?.gifs === true && <PctBox pct={gifPct(draft)} toPatch={gifPctPatch} off={off} cfg={cfg}
+              label="GIFs %" text="GIF when one fits" note="share of the replies a GIF suits, not of all replies" />}
           </SwitchRow>
         </li>
         <li><ChatSwitchRow k="sext_on" draft={draft} off={off} cfg={cfg} /></li>
@@ -202,16 +202,6 @@ function ChoiceRow({ label, hint, value, values, toLabel, off, onChange }: {
       </div>
     </div>
   );
-}
-
-function TypoPctBox({ draft, off, cfg }: { draft: FullAiConfig | null; off: boolean; cfg: FullAiConfigApi }) {
-  return <PctBox pct={typoPct(draft)} toPatch={typoPctPatch} off={off} cfg={cfg} label="Typos %"
-    text="Replies with a typo" note="~1 per 5 sentences" />;
-}
-
-function GifPctBox({ draft, off, cfg }: { draft: FullAiConfig | null; off: boolean; cfg: FullAiConfigApi }) {
-  return <PctBox pct={gifPct(draft)} toPatch={gifPctPatch} off={off} cfg={cfg} label="GIFs %"
-    text="GIF when one fits" note="share of the replies a GIF suits, not of all replies" />;
 }
 
 function PctBox({ pct, toPatch, off, cfg, label, text, note }: {

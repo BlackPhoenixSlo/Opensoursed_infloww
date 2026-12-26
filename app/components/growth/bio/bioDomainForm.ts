@@ -37,7 +37,6 @@ export function domainError(raw: string, username: string): string | null {
   return null;
 }
 
-export const canSave = (f: BioDomainForm, username: string) => f.busy === null && domainError(f.draft, username) === null;
 export const buildDomainPayload = (f: BioDomainForm) => ({ domain: normalizeDomain(f.draft) });
 
 export const notYet = (f: BioDomainForm) => (f.problems?.length ? `Not yet: ${f.problems.join(" ")}` : null);

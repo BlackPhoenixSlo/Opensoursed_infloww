@@ -42,11 +42,9 @@ def shift_occurrences(sh: Shift, lo: datetime, hi: datetime) -> list[tuple[datet
         last = min(last, sh.repeat_until)
     out: list[tuple[datetime, datetime]] = []
     while day <= last:
-        if day in skipped:
-            occ = None
-        elif day == first:
+        if day not in skipped and day == first:
             occ = (sh.start_utc, sh.end_utc)
-        elif day.isoweekday() in weekdays:
+        elif day not in skipped and day.isoweekday() in weekdays:
             wall = datetime.combine(day, wall_start.time())
             occ = (_to_utc(wall, zone), _to_utc(wall + length, zone))
         else:

@@ -87,6 +87,7 @@ class PrivacyWebSocket:
         self._before_gap: Heads | None = None
         self._blind = False
         self._auth_fails = 0
+        self._auth_token: str | None = None
         self._backoff = RECONNECT_MIN_S
 
     async def send_typing(self, fan_id: int | str) -> bool:
@@ -254,7 +255,7 @@ class PrivacyWebSocket:
                if _is_new(self._heads, fan, last) and (event := self._emit(fan, last)) is not None]
         out.sort(key=lambda e: e["api2_chat_message"].get("createdAt") or "")
         hidden = sum(1 for r in rows if r["unreadMessagesCount"] > 1)
-        missed = blind or any(r["unreadMessagesCount"] > 1 and r["id"] in heads
+        missed = blind or any((r["unreadMessagesCount"] > 1 or r["id"] in before) and r["id"] in heads
                               and _is_new(before, r["id"], heads[r["id"]]) for r in rows)
         log.info("privacy-ws reconcile rooms=%d emitted=%d unread_gt1_rooms=%d ids=%s", len(heads), len(out),
                  hidden, [e["api2_chat_message"]["id"] for e in out])
@@ -347,7 +348,11 @@ class PrivacyWebSocket:
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 if isinstance(e, _AuthRefused) or status == 401:
-                    self._auth_fails += 1
+                    token = self.client.session.token
+                    if token != self._auth_token or getattr(e, "token_replaced", False):
+                        self._auth_token, self._auth_fails = token, 0
+                    if not getattr(e, "token_replaced", False):
+                        self._auth_fails += 1
                     if self._auth_fails >= DEAD_RETRIES:
                         if not self._is_current():
                             log.info("privacy-ws auth refused on a superseded session — ending for a rebuild")

@@ -22,21 +22,18 @@ def _mask_hit(word: str) -> str:
 
 # Whole-word on purpose: an "ass" rule must not trip on "class"/"pass".
 def _compile_banned_re(words):
-    try:
-        clean, seen = [], set()
-        for w in words or ():
-            w = str(w).strip()
-            k = w.lower()
-            if w and k not in seen:
-                seen.add(k)
-                clean.append(w)
-        if not clean:
-            return None
-        clean.sort(key=len, reverse=True)
-        return re.compile(
-            r"\b(" + "|".join(re.escape(w) for w in clean) + r")\b", re.IGNORECASE)
-    except Exception:
+    clean, seen = [], set()
+    for w in words or ():
+        w = str(w).strip()
+        k = w.lower()
+        if w and k not in seen:
+            seen.add(k)
+            clean.append(w)
+    if not clean:
         return None
+    clean.sort(key=len, reverse=True)
+    return re.compile(
+        r"\b(" + "|".join(re.escape(w) for w in clean) + r")\b", re.IGNORECASE)
 
 
 def scan_outbound(text, words, mode="block") -> dict:

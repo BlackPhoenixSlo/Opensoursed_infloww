@@ -8,7 +8,6 @@ from .rhythm import INLINE_MAX_S as _INLINE_MAX_S
 
 _ENTER_S = (0.4, 1.2)
 _EMOJI_S = (2.0, 6.0)
-_EMOJI_RATE_NOTE = 0.174
 
 _DRIFT_MU, _DRIFT_SIGMA = 3.8, 1.1
 
@@ -108,7 +107,6 @@ ROLE_OPENER = "opener"
 ROLE_GAP = "gap"
 ROLE_TAIL = "tail"
 ROLE_GIF = "gif"
-WELCOME_ROLES = (ROLE_OPENER, ROLE_GAP, ROLE_TAIL, ROLE_GIF)
 
 
 def welcome_burst_pace(*, role: str, has_image: bool,

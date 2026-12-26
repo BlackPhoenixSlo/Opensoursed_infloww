@@ -7,7 +7,10 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
+import { PHONE } from "@/hooks/useIsDesktop";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useLeftCreatorSalesEnabled } from "@/lib/appliedSettings";
+import { enqueueIdlePreload, prefetchRouteFull, routePreloadTask } from "@/lib/idlePreload";
 import { SETTINGS_TABS, visibleLinks, type NavLink } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { IfSelect } from "@/components/ui/infloww";
@@ -28,6 +31,13 @@ export default function SettingsNav() {
     master: user?.is_admin === true,
   }).filter((t) => t.href !== "/settings/backup" || salesArchiveEnabled);
 
+  const phone = useMediaQuery(PHONE);
+  const others = tabs.filter((t) => t.href !== pathname).map((t) => t.href).join(" ");
+  useEffect(() => {
+    if (!phone || !others) return;
+    return enqueueIdlePreload(others.split(" ").map((href) => routePreloadTask((h) => prefetchRouteFull(router, h), href)));
+  }, [phone, others, router]);
+
   const item = (t: NavLink) => {
     const active = pathname === t.href;
     const Icon = t.icon;
@@ -37,6 +47,8 @@ export default function SettingsNav() {
         href={t.href}
         data-settings="tab"
         aria-current={active ? "page" : undefined}
+        onPointerEnter={() => { if (!active) prefetchRouteFull(router, t.href); }}
+        onFocus={() => { if (!active) prefetchRouteFull(router, t.href); }}
         className={cn(
           "shrink-0 whitespace-nowrap flex items-center transition-colors",
           "h-[var(--if-tab-h)] px-[var(--if-row-px)] gap-[var(--if-row-px)] text-[length:var(--if-fs-lg)]",

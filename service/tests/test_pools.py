@@ -7,7 +7,8 @@ _harness.bootstrap()
 
 import random  # noqa: E402
 
-from automations._pools import has_media_source, int_list, pick_media, pick_text  # noqa: E402
+from automations._pools import has_media_source, int_list, pick_media, pick_text, pos_float  # noqa: E402
+from automations import auto_posts, mass_premade  # noqa: E402
 
 SEEDS = (0, 1, 7, 42, 1234)
 
@@ -175,8 +176,31 @@ def case_pick_media_vault_page_shapes():
         assert got == exp, f"pick_media+page[{label}]: got {got!r}, expected {exp!r}"
 
 
+def case_pos_float():
+    rows = [
+        (True, 1.0, None, "True accepted when allow_bool=True, rejected when False"),
+        (False, None, None, "False is not > 0"),
+        (0, None, None, "zero"),
+        (0.0, None, None, "zero float"),
+        (-1, None, None, "negative int"),
+        (-0.5, None, None, "negative float"),
+        (1, 1.0, 1.0, "positive int"),
+        (2.5, 2.5, 2.5, "positive float"),
+        ("2", None, None, "numeric str rejected"),
+        (None, None, None, "None rejected"),
+    ]
+    for raw, exp_allow, exp_reject, label in rows:
+        assert pos_float(raw) == exp_allow, f"pos_float[{label}]: {pos_float(raw)!r} != {exp_allow!r}"
+        assert pos_float(raw, allow_bool=False) == exp_reject, (
+            f"pos_float(allow_bool=False)[{label}]: {pos_float(raw, allow_bool=False)!r} != {exp_reject!r}"
+        )
+        assert auto_posts._pos_float(raw) == exp_allow, f"auto_posts._pos_float[{label}]"
+        assert mass_premade._pos_float(raw) == exp_allow, f"mass_premade._pos_float[{label}]"
+
+
 _harness.run(
     case_int_list,
+    case_pos_float,
     case_pick_text_no_pool,
     case_pick_text_seeded_pool,
     case_has_media_source,

@@ -3,6 +3,7 @@ export const CHATTER_ME_PATH = "/chatter/me";
 export const CHATTER_ACCOUNTS_PATH = "/chatter/me/accounts";
 export const ACCOUNTS_PATH = "/admin/accounts";
 export const APPLIED_SETTINGS_PATH = "/admin/settings/applied";
+export const CELL_MAP_PATH = "/auth/cells";
 export const ROSTER_COUNTS_PATH = "/admin/accounts/roster-counts";
 export const RECENT_SEED_LIMIT = 25;
 

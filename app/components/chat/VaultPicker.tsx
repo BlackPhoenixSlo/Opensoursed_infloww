@@ -58,10 +58,6 @@ const vaultVideoPreviewMod = lazyModule(() => import("./VaultVideoPreview"));
 const preloadDetails = () => preloadQuietly(vaultDetailsMod);
 const preloadPreview = () => preloadQuietly(vaultVideoPreviewMod);
 
-export { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo } from "@/lib/vaultVideoSrc";
-export { evenFrameIndex } from "./vaultTilePreview";
-export { aiCaptionFor, VaultAiCaptionOverlay, useCaptionOverlay, type CaptionSurface } from "./vaultAiCaption";
-
 const EMPTY_HISTORY: Record<string, FanVaultEntry> = {};
 const EMPTY_VAULT_ITEMS: VaultMedia[] = [];
 const NOOP = () => {};

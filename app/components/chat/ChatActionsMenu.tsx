@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { capHold, type CapHold } from "@/lib/capabilityPresentation";
-import { copyPlatformName } from "@/lib/platform";
 import { copyText } from "@/lib/clipboard";
 import { relay, type OFChatItem } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";

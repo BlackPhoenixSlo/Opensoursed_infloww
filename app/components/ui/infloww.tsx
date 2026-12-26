@@ -245,10 +245,8 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
 
 export const LEARN = "inline-flex items-center gap-1 text-[14px] text-accent hover:text-accent-hover";
 
-export function IfLearn({ href, tip, children = "Learn", className }: (
-  | { href: string; tip?: never }
-  | { tip: ReactNode; href?: never }
-) & {
+export function IfLearn({ tip, children = "Learn", className }: {
+  tip: ReactNode;
   children?: ReactNode;
   className?: string;
 }) {
@@ -288,9 +286,6 @@ export function IfLearn({ href, tip, children = "Learn", className }: (
     };
   }, [open, ref]);
   const body = <><BookOpen className="h-4 w-4" aria-hidden />{children}</>;
-  if (href) {
-    return <a href={href} target="_blank" rel="noreferrer" className={cn(LEARN, className)}>{body}</a>;
-  }
   const panel = open ? (
     <span ref={panelRef} id={tipId} role="note"
       style={style ?? { left: 8, top: 8, visibility: "hidden", maxWidth: "calc(100vw - 16px)" }}

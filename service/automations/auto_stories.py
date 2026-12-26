@@ -16,7 +16,12 @@ from db.engine import get_session
 from db.models import ScheduledJob
 from job_queue import send_anchor
 from ._common import bool_knob
-from automations._pools import has_media_source, pick_media_with_urls
+from automations._pools import (
+    has_media_source,
+    of_entity_id as _story_id,
+    pick_media_with_urls,
+    pos_float,
+)
 
 log = logging.getLogger("of-relay.automation.auto_stories")
 
@@ -26,27 +31,10 @@ _KIND, _TARGET = "story", "story"
 _MAX_STORIES_PER_RUN = 50
 
 
-def _pos_float(raw: object) -> float | None:
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
-        return float(raw)
-    return None
-
-
 def _pos_int(raw: object, default: int) -> int:
     if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw >= 1:
         return int(raw)
     return default
-
-
-def _story_id(result: object) -> int | None:
-    value = result.get("id") if isinstance(result, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, str)):
-        return None
-    try:
-        sid = int(value)
-    except ValueError:
-        return None
-    return sid if 0 < sid <= 2**63 - 1 else None
 
 
 def _checked_story(result: object, mid: int):
@@ -223,7 +211,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     count = _pos_int(payload.get("media_count"), 0) or per_run
     if send_ops.cells():
         count = min(count, _MAX_STORIES_PER_RUN)
-    hours_to_live = _pos_float(payload.get("hours_to_live"))
+    hours_to_live = pos_float(payload.get("hours_to_live"), allow_bool=False)
     watermark_text = payload.get("watermark_text") or None
     remove_dupe = bool_knob(payload, "remove_vault_dupe", True)
 

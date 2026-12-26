@@ -192,13 +192,6 @@ describe("buttons", () => {
     expect(screen.getByRole("button")).not.toHaveAttribute("aria-pressed");
   });
 
-  it("IfLearn links out in a new tab", () => {
-    render(<IfLearn href="https://help.example/x" />);
-    const a = screen.getByRole("link", { name: "Learn" });
-    expect(a).toHaveAttribute("href", "https://help.example/x");
-    expect(a).toHaveAttribute("target", "_blank");
-  });
-
   it("IfLearn with a tip opens it in a popover; Escape and an outside click close it", async () => {
     render(<><IfLearn tip="Posts on a schedule." /><p>outside</p></>);
     const b = screen.getByRole("button", { name: "Learn" });

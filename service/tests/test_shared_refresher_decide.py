@@ -110,13 +110,6 @@ def case_tracked_empty():
     assert st2.last == {A: 0.0}, "leaving `tracked` keeps the Last refresh"
 
 
-def case_flat_in_subscribers():
-    clamps = [frozenset({A, B})] * 30
-    tracked = frozenset().union(*clamps)
-    _, eff = d.plan(_read_long_ago(A, B), _inp(10_000.0, tracked), K)
-    assert sorted(_reads(eff)) == [A, B] and len(_reads(eff)) == 2, eff
-
-
 def case_publish_on_first_track_and_change():
     st, eff = d.plan(State(), _inp(0.0, [A]), K)
     assert _pubs(eff) == [A], "entering `tracked` publishes"

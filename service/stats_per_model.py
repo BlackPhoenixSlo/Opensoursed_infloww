@@ -626,17 +626,18 @@ async def per_model(
     out = copy.deepcopy(await read_cache_load.load(
         tables, cache_key, _compute, account_id=scope_aid, ttl_s=ttl_s, cacheable=lambda _v: not pending_failed,
     ))
-    await _attach_extras(out, start.date(), end.date(), want_cards, want_refresh)
+    await _attach_extras(out, start, end, want_cards, want_refresh)
     return out
 
 
-async def _attach_extras(out: dict[str, Any], first: Any, last: Any, cards: bool, refresh: bool) -> None:
+async def _attach_extras(out: dict[str, Any], start: datetime, end: datetime, cards: bool, refresh: bool) -> None:
     import model_card_snapshot
     import revenue_tick
     import settings_api
 
+    first, last = start.date(), end.date()
     for row in out.get("per_model") or []:
-        if row.get("account_id") and (entry := revenue_tick.uncounted_sales(row["account_id"])) is not None:
+        if row.get("account_id") and (entry := revenue_tick.uncounted_sales(row["account_id"], start, end)) is not None:
             row["uncounted"] = entry
     spenders = settings_api.spenders_pct_enabled()
     snaps: dict[str, dict[str, Any]] = {}

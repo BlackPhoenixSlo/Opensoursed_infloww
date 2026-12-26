@@ -8,7 +8,6 @@ from sqlalchemy import select
 import vault_mirror
 import vault_stills
 from db.engine import get_session
-from db.models import VaultItem
 
 log = logging.getLogger("of-relay.vault_ingest")
 

@@ -2,6 +2,7 @@
 
 
 import { useEffect, type RefObject } from "react";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 
 export const LANGUAGE_PAGE = "settings/display/language";
 const DISPLAY_PAGE = "settings/display";
@@ -71,17 +72,6 @@ export function useOfLanguage(frameRef: RefObject<HTMLIFrameElement | null>, src
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindLanguage(doc, page) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindLanguage(doc, page));
   }, [frameRef, src, on, page]);
 }

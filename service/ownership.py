@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import literal, select, union_all, update
+from sqlalchemy import case, func, literal, select, union_all, update
 
 from db.engine import get_session
 from db.models import (
@@ -25,6 +25,12 @@ log = logging.getLogger("of-relay.ownership")
 
 # Owned only when the money was real, never a free teaser: else every paid item reusing that media becomes unsellable.
 OWNED_RESOLVED_BY = ("tip", "ppv_ledger", "ppv_txn", "ppv_fastpath", "manual")
+
+
+_PAID_MIDS = func.coalesce(
+    case((func.json_valid(Message.raw_json) == 1, func.json_extract(Message.raw_json, "$.boughtIds"))),
+    Message.media_ids,
+)
 
 
 def item_media(item: Any) -> list[int]:
@@ -50,7 +56,7 @@ async def owned_or_seen_media(account_id: str, fan_id: int) -> set[int]:
             VaultSend.fan_id == fid,
             VaultSend.was_purchased.is_(True),
         ),
-        select(literal(None).label("mid"), Message.media_ids.label("mids")).where(
+        select(literal(None).label("mid"), _PAID_MIDS.label("mids")).where(
             Message.account_id == aid,
             Message.fan_id == fid,
             Message.is_paid.is_(True),
@@ -112,6 +118,7 @@ async def resale_verdict(
     fan_id: int,
     media_ids: list[int],
     previews: list[int] | None = None,
+    live_kinds: Callable[[list[int]], Awaitable[dict[int, str]]] | None = None,
 ) -> ResaleVerdict:
     target = {int(x) for x in media_ids if x}
     if not target or not fan_id:
@@ -133,6 +140,16 @@ async def resale_verdict(
         kinds = {int(m): (k or "") for m, k in rows}
         read_cache.store(("vault_items",), vkey, kinds, st)
     unknown = sorted(target - set(kinds))
+    if unknown and live_kinds and target & owned_all:
+        st = read_cache.stamp(("vault_items",))
+        live = await live_kinds(unknown)
+        if live.keys() >= set(unknown):
+            kinds, unknown = {**kinds, **live}, []
+            read_cache.store(("vault_items",), vkey, kinds, st)
+        else:
+            live_videos = {m: k for m, k in live.items() if k == "video"}
+            kinds = {**kinds, **live_videos}
+            unknown = sorted(target - set(kinds))
     if unknown:
         log.warning("resale_verdict: %d media unknown to the vault mirror "
                     "account=%s fan=%s ids=%s — counted toward no rule",
@@ -185,7 +202,7 @@ async def owners_of_media(
             for i in range(0, len(fids), 400):
                 chunk = fids[i:i + 400]
                 rows = (await s.execute(
-                    select(Message.fan_id, Message.media_ids).where(
+                    select(Message.fan_id, _PAID_MIDS).where(
                         Message.account_id == aid,
                         Message.fan_id.in_(chunk),
                         Message.is_paid.is_(True),
@@ -225,7 +242,7 @@ async def owners_of_media(
     owners = set()
     async with get_session() as s:
         rows = (await s.execute(
-            select(Message.fan_id, Message.media_ids).where(
+            select(Message.fan_id, _PAID_MIDS).where(
                 Message.account_id == aid,
                 Message.is_paid.is_(True),
             )

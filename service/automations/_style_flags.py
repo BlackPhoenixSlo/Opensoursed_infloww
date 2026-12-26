@@ -63,18 +63,26 @@ def _resolve_style_flag(stored: dict, automation: str, key: str) -> bool:
     return _style_default(automation)
 
 
-async def load_style_flags(account_id: str) -> dict[str, bool]:
+async def _load_flag_map(account_id: str, key_fn) -> dict[str, bool]:
     if _style_force_off():
         return {k: False for k in STYLE_AUTOMATIONS}
     stored = await _load_style_json(account_id)
-    return {k: _resolve_style_flag(stored, k, k) for k in STYLE_AUTOMATIONS}
+    return {k: _resolve_style_flag(stored, k, key_fn(k)) for k in STYLE_AUTOMATIONS}
+
+
+async def _load_bool_flag(account_id: str, key: str) -> bool:
+    if _style_force_off():
+        return False
+    val = (await _load_style_json(account_id)).get(key)
+    return True if val is None else bool(val)
+
+
+async def load_style_flags(account_id: str) -> dict[str, bool]:
+    return await _load_flag_map(account_id, lambda k: k)
 
 
 async def load_painful_texting_flag(account_id: str) -> bool:
-    if _style_force_off():
-        return False
-    val = (await _load_style_json(account_id)).get(PAINFUL_TEXTING_KEY)
-    return True if val is None else bool(val)
+    return await _load_bool_flag(account_id, PAINFUL_TEXTING_KEY)
 
 
 async def load_voice_blocks(account_id: str) -> "_voice.VoiceBlocks":
@@ -88,10 +96,7 @@ async def load_fan_address(account_id: str) -> str:
 
 
 async def load_cat_stickers_flag(account_id: str) -> bool:
-    if _style_force_off():
-        return False
-    val = (await _load_style_json(account_id)).get(CAT_STICKERS_KEY)
-    return True if val is None else bool(val)
+    return await _load_bool_flag(account_id, CAT_STICKERS_KEY)
 
 
 async def load_strip_emojis(account_id: str) -> bool:
@@ -106,10 +111,7 @@ STYLE_TYPO_KEYS = tuple(typo_flag_key(k) for k in STYLE_AUTOMATIONS)
 
 
 async def load_typo_flags(account_id: str) -> dict[str, bool]:
-    if _style_force_off():
-        return {k: False for k in STYLE_AUTOMATIONS}
-    stored = await _load_style_json(account_id)
-    return {k: _resolve_style_flag(stored, k, typo_flag_key(k)) for k in STYLE_AUTOMATIONS}
+    return await _load_flag_map(account_id, typo_flag_key)
 
 
 def nonnative_flag_key(automation: str) -> str:
@@ -124,10 +126,7 @@ def spacing_flag_key(automation: str) -> str:
 
 
 async def load_spacing_flags(account_id: str) -> dict[str, bool]:
-    if _style_force_off():
-        return {k: False for k in STYLE_AUTOMATIONS}
-    stored = await _load_style_json(account_id)
-    return {k: _resolve_style_flag(stored, k, spacing_flag_key(k)) for k in STYLE_AUTOMATIONS}
+    return await _load_flag_map(account_id, spacing_flag_key)
 
 
 def consistency_flag_key(automation: str) -> str:
@@ -147,10 +146,7 @@ async def load_consistency_flags(account_id: str) -> dict[str, bool]:
 
 
 async def load_nonnative_flags(account_id: str) -> dict[str, bool]:
-    if _style_force_off():
-        return {k: False for k in STYLE_AUTOMATIONS}
-    stored = await _load_style_json(account_id)
-    return {k: _resolve_style_flag(stored, k, nonnative_flag_key(k)) for k in STYLE_AUTOMATIONS}
+    return await _load_flag_map(account_id, nonnative_flag_key)
 
 
 FACTGROUND_KEY = "factground_welcome_chatter_for_info"

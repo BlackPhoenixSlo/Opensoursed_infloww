@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit
 
+from pydantic import BaseModel, Field
+
 import accounts as account_registry
 import cell_mode
 import proxies
@@ -216,6 +218,26 @@ def creator_id(session: dict) -> str:
         return PrivacySession(session).account_id
     except PrivacyAPIError as e:
         raise _refused(e) from None
+
+
+class _PrivacySessionBody(BaseModel):
+    token: str = Field(..., description="privacy.com.br session JWT")
+    accountId: str = Field(..., description="the creator account id (ours)")
+    user_agent: str = Field(..., description="the capturing browser's user agent")
+    nickname: str | None = Field(None, description="friendly label for the switcher")
+    make_active: bool = Field(True)
+
+
+PasteBody = _PrivacySessionBody
+
+
+def paste_session(body: PasteBody) -> tuple[str, dict]:
+    account_id = str(body.accountId)
+    session = session_blob(token=body.token)
+    token_id = creator_id(session)
+    if token_id != account_id:
+        raise SessionRefused(f"this session belongs to privacy.com.br account {token_id}, not {account_id}")
+    return account_id, session
 
 
 def prove(session: dict) -> tuple[dict, dict]:

@@ -45,7 +45,7 @@ Every Fanvue UUID except the Creator's own leaves as a numeric Id alias (message
 
 ## Role pages
 
-Seven read-only role pages (`permissions.FANVUE_PAGES`, Settings → Roles → Fanvue Manager tab, nav `FANVUE_PAGES`) gate the reads above; every prefix they hold is in `READ_ONLY_GRANTS`, so a write on it needs the OnlyFans page that also grants it (the import-time writer assert fails a prefix only a Fanvue page grants). Grants stay per prefix, not per Platform: an OnlyFans page still reads a Fanvue Creator on its prefixes, and a Fanvue page reads an OnlyFans Creator on its.
+Seven read-only role pages (`service/fanvue_pages.py`, Settings → Roles → Fanvue Manager tab, nav `FANVUE_PAGES`) gate the reads above; every prefix they hold is in `READ_ONLY_GRANTS`, so a write on it needs the OnlyFans page that also grants it (the import-time writer assert fails a prefix only a Fanvue page grants). Grants stay per prefix, not per Platform: an OnlyFans page still reads a Fanvue Creator on its prefixes, and a Fanvue page reads an OnlyFans Creator on its.
 
 | Page | Prefixes (each but tracking links also `/api/of/v2/users/me`) | OnlyFans page it mirrors |
 |---|---|---|

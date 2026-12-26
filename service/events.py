@@ -33,14 +33,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("of-relay.events")
 
-_Frame = ew.Frame
-STATE_TYPES = ed.STATE_TYPES
 SSE_TYPES = ed.SSE_TYPES
-_ENDS_STREAM = ed.ENDS_STREAM
 is_feed_noise = ed.is_feed_noise
-_frame_json = ew.frame_json
-_sse_frame = ew.sse_frame
-_sse_out = ew.sse_out
 
 # a 100 events/s spike rides through; a wedged tab is evicted within seconds
 _QUEUE_MAX = 256
@@ -993,8 +987,3 @@ async def sse_stream(
         await unsubscribe(scope, q)
 
 
-
-def register_with(
-    install: Callable[[Callable[[dict], Awaitable[None]]], None],
-) -> None:
-    install(handle_event)

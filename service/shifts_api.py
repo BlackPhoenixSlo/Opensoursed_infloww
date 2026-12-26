@@ -38,14 +38,6 @@ MAX_SHIFT = timedelta(hours=24)
 SCHEDULE_HORIZON = timedelta(days=366)
 OVERLAP_HORIZON = timedelta(weeks=53)
 
-_owner_context = shift_owner_context
-_agency_employee_ids = agency_employee_ids
-_parse_range = parse_range
-_json_object = json_body
-_own_row = own_agency_row
-_parse_utc = parse_utc
-_wire = wire
-
 
 async def _shift_people(s, shift_ids: list[int]) -> dict[int, tuple[list[dict], list[dict]]]:
     out: dict[int, tuple[dict[int, dict], dict[str, dict]]] = {sid: ({}, {}) for sid in shift_ids}

@@ -67,8 +67,7 @@ export type LeftCreatorsAction =
   | { type: "toggleExpand"; key: string }
   | { type: "downloadStart"; key: string }
   | { type: "downloadDone"; key: string }
-  | { type: "downloadFailed"; key: string; message: string }
-  | { type: "clearError"; key: string };
+  | { type: "downloadFailed"; key: string; message: string };
 
 export const INITIAL_LEFT_CREATORS_STATE: LeftCreatorsState = {
   expanded: {},
@@ -109,11 +108,6 @@ export function leftCreatorsReducer(
         ...state,
         downloading: { ...state.downloading, [action.key]: false },
         downloadError: { ...state.downloadError, [action.key]: action.message },
-      };
-    case "clearError":
-      return {
-        ...state,
-        downloadError: omitKey(state.downloadError, action.key),
       };
   }
 }

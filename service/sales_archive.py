@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import sales_attribution
 from attribution_backfill import PPV_KINDS, TIP_KINDS, TRACKED_STATUSES
 from csv_export import safe_cell
+from isotime import parse_iso
 from sales_attribution import CREDITED_KINDS
 
 UNASSIGNED = "Unassigned"
@@ -267,12 +268,7 @@ async def stream_live_sales_rows(conn, account_id: str, now: datetime, prefix: l
 
 
 def _built_at(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
-    except ValueError:
-        return None
+    return parse_iso(raw, utc=False)
 
 
 async def store(conn, archive: dict, platform: str, agency_user_id: str | None, left_at: datetime,

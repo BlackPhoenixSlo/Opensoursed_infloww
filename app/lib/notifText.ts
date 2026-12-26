@@ -121,19 +121,6 @@ function ageLabel(d: Date, nowMs: number, underMinute: (sec: number) => string):
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-export function stickerFor(k: NotifTypeKey | null): string {
-  switch (k) {
-    case "message":    return "💬";
-    case "purchases":  return "💰";
-    case "tip":        return "💸";
-    case "subscribed": return "⭐";
-    case "mentioned":  return "@";
-    case "commented":  return "💭";
-    case "favorited":  return "♡";
-    default:           return "🔔";
-  }
-}
-
 export function labelFor(k: NotifTypeKey | null, raw: string): string {
   switch (k) {
     case "message":    return "New message";

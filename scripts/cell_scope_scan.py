@@ -49,7 +49,6 @@ PUBLIC = {
     "/t/{slug}/verify": ("public", "slug", "tracking bot check; Control proxies it to the Cell holding the slug"),
     "/share/{key}/data": ("public", "share", "share link; the Front door sends it to Control, which proxies to the Cell "
                                             "holding the key"),
-    "/img/by-hash/{h}": ("cell_local", "none", "content-addressed image cache on this Relay"),
     "/webhooks/fanvue": ("cell_local", "none", "Control verifies Fanvue signatures and forwards the raw body to "
                                                "the owning Cell with a signed Control call"),
 }
@@ -96,7 +95,8 @@ CELL_LOCAL_PREFIXES = (
     "/lanes-panel", "/admin/diag", "/admin/perf", "/admin/lanes", "/admin/runtime-switches", "/admin/proxies",
     "/admin/proxy", "/admin/fleet", "/fleet", "/admin/img-cache", "/admin/_debug", "/admin/coalesce",
     "/admin/storyboard/stats", "/admin/events/stats", "/admin/priority-lanes", "/admin/system", "/admin/streams",
-    "/img/scrub", "/admin/errors", "/admin/secrets", "/admin/automation-kinds", "/admin/reports/catalogue",
+    "/img/scrub", "/img/by-hash", "/admin/errors", "/admin/secrets", "/admin/automation-kinds",
+    "/admin/reports/catalogue",
     "/admin/ingest/transactions/health",
 )
 CACHE_TABLE = re.compile(r"(^|_)(cache|cached|perflog|raw_json)(_|$)")

@@ -5,7 +5,7 @@ import type { OFMedia, OFMessage } from "@/lib/relay";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import { giphyUrl } from "@/lib/ofMedia";
 import { hasOfFormatting, ofPlainText, ofText } from "@/lib/ofRichText";
-import { fanIdFromParam } from "@/lib/fanId";
+import { fanIdFromParam, mediaVaultId } from "@/lib/fanId";
 
 export function scriptDraftFromMessage(msg: OFMessage): SavedReplyDraft {
   const price = msg.price && msg.price > 0 ? msg.price : 0;
@@ -13,7 +13,7 @@ export function scriptDraftFromMessage(msg: OFMessage): SavedReplyDraft {
   const previewSet = new Set((price > 0 ? msg.previews ?? [] : []).map(String));
   const isPreview = (m: OFMedia) => previewSet.has(String(m.id));
   const toDraft = (m: OFMedia) => {
-    const id = fanIdFromParam(String(m.vaultMediaId ?? m.id));
+    const id = fanIdFromParam(String(mediaVaultId(m)));
     return id == null ? [] : [{ id: id as number, type: m.type, files: vaultFilesFromChat(m.files) }];
   };
   const media = msg.media ?? [];

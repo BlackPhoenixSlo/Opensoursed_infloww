@@ -628,19 +628,20 @@ def await_form(page, field, site: str, wait_s: float) -> None:
         except Exception:  # noqa: BLE001
             raise form_missing(page, site, wait_s) from None
     remaining = float(wait_s)
-    while remaining > 0:
+    while True:
         interrupt_point()
+        t0 = time.monotonic()
         if visible(page, lambda _p: field):
             return
+        if remaining <= 0:
+            break
         slice_s = min(POLL_S, remaining)
-        t0 = time.monotonic()
         try:
-            field.wait_for(state="visible", timeout=int(slice_s * 1000))
+            field.wait_for(state="visible", timeout=max(1, int(slice_s * 1000)))
             return
         except Exception:  # noqa: BLE001
             elapsed = time.monotonic() - t0
             remaining -= max(elapsed, slice_s)
-    interrupt_point()
     raise form_missing(page, site, wait_s)
 
 

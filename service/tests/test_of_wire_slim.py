@@ -106,6 +106,28 @@ def case_slim_dashboard_helpers():
     assert slim.slim_new_fans({"subscribes": [{"count": 2}, {"count": 5}]}) == {"subscribers": 7}
 
 
+def case_wire_bytes_stay_at_the_measured_floor():
+    fix = lambda name: json.loads((FIX / name).read_text())  # noqa: E731
+    users = fix("messages-users-list.json")
+    feed = {"list": [{"id": 1, "type": "purchases", "user": u, "fromUser": u} for u in users.values()]}
+    for what, out, ceiling in (
+        ("notifications", slim.slim_notification_list(feed), 65_934),
+        ("transactions", slim.slim_transactions(fix("statistics-transactions.json")), 2_161),
+        ("users list", slim.slim_users_list(users), 37_538),
+        ("me", slim.slim_identity_me({**next(iter(users.values())), **fix("profile-me.json"), "listsStates": [{"id": 1}]}), 388),
+    ):
+        size = len(json.dumps(out, separators=(",", ":")))
+        assert size <= ceiling, f"{what}: {size} B, was {ceiling}"
+
+
+def case_an_avatar_thumb_that_is_not_text_never_becomes_the_avatar():
+    for odd in (0, False, [], {}, "", 7, ["x"]):
+        u = {"id": 1, "avatar": None, "avatarThumbs": {"c144": odd, "c50": "a"}}
+        got = slim.slim_notification_list({"list": [{"user": u}]})["list"][0]["user"]
+        assert got == {"id": 1, "avatar": "a", "avatarThumbs": {"c50": "a"}}, (odd, got)
+        assert slim.slim_users_list({"1": u})["1"]["avatarThumbs"] == {"c50": "a"}, odd
+
+
 def _ts_interface_keys(rel_path: str, name: str) -> set[str]:
     src = (ROOT / rel_path).read_text()
     m = re.search(rf"export interface {name}\b[^{{]*\{{(.*?)\n\}}", src, re.S)

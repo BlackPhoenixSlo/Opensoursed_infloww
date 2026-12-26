@@ -107,6 +107,16 @@ def _csv_stream_response(
     return StreamingResponse(chunks, media_type="text/csv", headers=headers)
 
 
+def _write_csv_row(buf: io.StringIO, out, row: list[Any], chunk_size: int) -> bytes | None:
+    out.writerow([safe_cell(v) for v in row])
+    if buf.tell() >= chunk_size:
+        data = buf.getvalue().encode("utf-8")
+        buf.seek(0)
+        buf.truncate(0)
+        return data
+    return None
+
+
 async def _live_csv_chunks(
     kind: str, states: dict[str, str], as_of: datetime | None = None, chunk_size: int = 65536,
 ) -> AsyncIterator[bytes]:
@@ -115,17 +125,8 @@ async def _live_csv_chunks(
     buf = io.StringIO()
     out = csv.writer(buf)
 
-    def write_row(row: list[Any]) -> bytes | None:
-        out.writerow([safe_cell(v) for v in row])
-        if buf.tell() >= chunk_size:
-            data = buf.getvalue().encode("utf-8")
-            buf.seek(0)
-            buf.truncate(0)
-            return data
-        return None
-
     header = next(iter(writer([])))
-    if (chunk := write_row(header)) is not None:
+    if (chunk := _write_csv_row(buf, out, header, chunk_size)) is not None:
         yield chunk
     if states:
         async with engine.connect() as conn:
@@ -135,7 +136,7 @@ async def _live_csv_chunks(
                         name = (await conn.execute(select(Account.nickname).where(Account.id == aid))).scalar()
                         prefix = [aid, name, account_registry.get_platform(aid), states[aid], ""]
                         async for row in sales_archive.stream_live_sales_rows(conn, aid, cutoff, prefix):
-                            if (chunk := write_row(row)) is not None:
+                            if (chunk := _write_csv_row(buf, out, row, chunk_size)) is not None:
                                 yield chunk
                 else:
                     archive = await sales_archive.build(conn, aid, now=cutoff, include_csv=False)
@@ -145,7 +146,7 @@ async def _live_csv_chunks(
                     rows = iter(writer([archive]))
                     next(rows, None)
                     for row in rows:
-                        if (chunk := write_row(row)) is not None:
+                        if (chunk := _write_csv_row(buf, out, row, chunk_size)) is not None:
                             yield chunk
     if buf.tell():
         yield buf.getvalue().encode("utf-8")
@@ -195,17 +196,8 @@ async def _left_csv_chunks(
     buf = io.StringIO()
     out = csv.writer(buf)
 
-    def write_row(row: list[Any]) -> bytes | None:
-        out.writerow([safe_cell(v) for v in row])
-        if buf.tell() >= chunk_size:
-            data = buf.getvalue().encode("utf-8")
-            buf.seek(0)
-            buf.truncate(0)
-            return data
-        return None
-
     header = next(iter(writer([])))
-    if (chunk := write_row(header)) is not None:
+    if (chunk := _write_csv_row(buf, out, header, chunk_size)) is not None:
         yield chunk
 
     conds = [CreatorSalesArchive.agency_user_id == agency_user_id]
@@ -272,7 +264,7 @@ async def _left_csv_chunks(
             rows = iter(writer([archive]))
             next(rows, None)
             for row in rows:
-                if (chunk := write_row(row)) is not None:
+                if (chunk := _write_csv_row(buf, out, row, chunk_size)) is not None:
                     yield chunk
     if buf.tell():
         yield buf.getvalue().encode("utf-8")

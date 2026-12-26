@@ -295,14 +295,14 @@ export default function ScriptsPage() {
   const fmt = (iso?: string | null) =>
     iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "--";
   const { createdBy, created, modified } = sequenceHeader(activeSeq ? metas.get(activeSeq) : undefined, activeSeqRows);
-  const editingSeqRow = draft?.kind === "reply" && draft.id != null && activeSeqRows.some((r) => r.id === Number(draft.id));
+  const editingSeqRow = draft != null && draft.id != null && activeSeqRows.some((r) => r.id === Number(draft.id));
   // An open edit of a Sequence step blocks Fill: its save is a whole-row PUT that would wipe the Fill.
   const fillBlocked = access !== "all" ? ASK_OWNER : editingSeqRow ? SAVE_FIRST : null;
   const activeKey = activeSeq != null ? fillKey(accountId, activeSeq) : null;
   const fillBusy = activeKey != null && fill.inflight[activeKey] != null;
   const listStale = activeSeq != null && replyQ.isError;
   const fillNotice = activeKey ? fill.notices[activeKey] : undefined;
-  const editingUndoRow = draft?.kind === "reply" && draft.id != null &&
+  const editingUndoRow = draft != null && draft.id != null &&
     (fillNotice?.undo.some((u) => u.id === Number(draft.id)) ?? false);
   const fillLeft = activeKey ? fill.left[activeKey] : undefined;
 
@@ -678,14 +678,13 @@ export default function ScriptsPage() {
       </div>
       </div>
 
-      {draft?.kind === "reply" && (
+      {draft && (
         <ScriptEditModal
           title={draft.id != null ? "Edit script" : "Add script"}
           saving={saving}
           onClose={() => setDraft(null)}
         >
           <TemplateDraftEditor
-            script
             draft={draft}
             setDraft={setDraft}
             accountId={accountId}

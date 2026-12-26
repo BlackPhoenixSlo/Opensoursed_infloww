@@ -765,6 +765,27 @@ async def case_a_feed_failure_raises_without_marking_the_scan():
         assert await s.get(TransactionScanHistory, aid) is None
 
 
+async def case_a_stale_401_on_a_refreshed_token_stays_superseded_after_sanitizing():
+    client = _client("10000100", Upstream(ITEMS))
+
+    def fail(replaced, owner):
+        def read():
+            e = privacy_backend.APIError("GET /x: HTTP 401", status_code=401)
+            e.token_replaced = replaced
+            if owner:
+                e.of_client = client
+            raise e
+        return read
+
+    for replaced, owner, want in ((True, True, None), (False, False, "session_expired")):
+        try:
+            await privacy_revenue._read("10000100", fail(replaced, owner))
+        except privacy_backend.APIError as e:
+            assert e.status_code == 401 and privacy_backend.session_dead_reason(e) == want, (replaced, owner, e)
+        else:
+            raise AssertionError("a 401 returned cleanly")
+
+
 async def case_a_recent_scan_skips_the_upstream_read():
     aid, up = await _new()
     client = _client(aid, up)

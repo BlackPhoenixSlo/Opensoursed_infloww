@@ -43,6 +43,7 @@ from fanvue_subscribers import renewal_withheld, shown_subscribers  # noqa: E402
 Shim = FanvueShimClient
 
 SESSION_FILENAME = FANVUE.session_file
+CDN_SUFFIXES = (".fanvue.com",)
 
 transport: Any = None
 cdn: Any = None

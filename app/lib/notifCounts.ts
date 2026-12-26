@@ -119,14 +119,12 @@ function flushPendingNotifCounts(): void {
   }
 }
 
-export function applyCountEvent(qc: QueryClient, accountId: string, ev: CountEvent): void {
+function currentCounts(qc: QueryClient, accountId: string): NotifCounts | undefined {
   const staged = pendingCounts.get(qc);
-  const hasStaged = staged?.has(accountId) ?? false;
-  const cur = hasStaged ? staged!.get(accountId) : qc.getQueryData<NotifCounts>(countKey(accountId));
-  if (cur === undefined) return;
-  const parsed = parseNotifCounts(cur);
-  const next = countsAfter(parsed, ev);
-  if (sameNotifCounts(parsed, next)) return;
+  return staged?.has(accountId) ? staged.get(accountId) : qc.getQueryData<NotifCounts>(countKey(accountId));
+}
+
+function commitCounts(qc: QueryClient, accountId: string, next: NotifCounts): void {
   if (bindNotifFlusher()) {
     let byAcct = pendingCounts.get(qc);
     if (!byAcct) pendingCounts.set(qc, (byAcct = new Map()));
@@ -137,19 +135,17 @@ export function applyCountEvent(qc: QueryClient, accountId: string, ev: CountEve
   qc.setQueryData<NotifCounts>(countKey(accountId), next);
 }
 
+export function applyCountEvent(qc: QueryClient, accountId: string, ev: CountEvent): void {
+  const cur = currentCounts(qc, accountId);
+  if (cur === undefined) return;
+  const parsed = parseNotifCounts(cur);
+  const next = countsAfter(parsed, ev);
+  if (!sameNotifCounts(parsed, next)) commitCounts(qc, accountId, next);
+}
+
 export function writeCounts(qc: QueryClient, accountId: string, raw: unknown): void {
   const next = parseNotifCounts(raw);
-  const staged = pendingCounts.get(qc);
-  const cur = staged?.has(accountId) ? staged.get(accountId) : qc.getQueryData<NotifCounts>(countKey(accountId));
-  if (sameNotifCounts(cur, next)) return;
-  if (bindNotifFlusher()) {
-    let byAcct = pendingCounts.get(qc);
-    if (!byAcct) pendingCounts.set(qc, (byAcct = new Map()));
-    byAcct.set(accountId, next);
-    activeNotifClients.add(qc);
-    return;
-  }
-  qc.setQueryData<NotifCounts>(countKey(accountId), next);
+  if (!sameNotifCounts(currentCounts(qc, accountId), next)) commitCounts(qc, accountId, next);
 }
 
 export function markListRowsRead(qc: QueryClient, accountId: string, match: RowMatch): void {
@@ -157,9 +153,7 @@ export function markListRowsRead(qc: QueryClient, accountId: string, match: RowM
     let byAcct = pendingReads.get(qc);
     if (!byAcct) pendingReads.set(qc, (byAcct = new Map()));
     const list = byAcct.get(accountId);
-    if ("tab" in match && match.tab === ALL_FILTER) {
-      byAcct.set(accountId, [match]);
-    } else if (!list) {
+    if (("tab" in match && match.tab === ALL_FILTER) || !list) {
       byAcct.set(accountId, [match]);
     } else if (!(list.length === 1 && "tab" in list[0] && list[0].tab === ALL_FILTER)) {
       list.push(match);

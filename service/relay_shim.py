@@ -90,6 +90,10 @@ def vault_id(item: Any) -> int | None:
     return v if type(v) is int and v > 0 else None
 
 
+def media_vault_id(media: Any) -> int | None:
+    return (vault_id(media.get("vaultMediaId")) or vault_id(media)) if isinstance(media, Mapping) else None
+
+
 def platform_live_check(reason: str, *, fan: str | None = None):
     def decorate(fn):
         bind = inspect.signature(fn).bind if fan else None

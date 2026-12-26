@@ -12,6 +12,7 @@ import of_paging
 from audiences import resolve_window_hours
 from auto_exclude import batch_add_users
 from db.engine import get_session
+from jsonsafe import load_dict as _parse_sync_meta
 import platforms
 from db.models import (
     AccountAiConfig, Fan, List as ListModel, ListMember, Message,
@@ -63,14 +64,6 @@ def norm_audience_mode(v) -> str:
     return s if s in AUDIENCE_MODES else "off"
 
 
-def _parse_sync_meta(raw) -> dict:
-    try:
-        v = json.loads(raw or "{}")
-        return v if isinstance(v, dict) else {}
-    except (TypeError, ValueError):
-        return {}
-
-
 async def automation_audience(account_id: str) -> AudiencePolicy:
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, str(account_id))
@@ -102,8 +95,7 @@ async def automation_audience(account_id: str) -> AudiencePolicy:
     if synced_at is None:
         # Enforcing an empty snapshot would darken the whole roster: sit in shadow until the mirror exists
         if mode == "enforce":
-            effective, reason = "shadow", "pending_first_sync"
-        healthy = False if mode == "enforce" else True
+            effective, reason, healthy = "shadow", "pending_first_sync", False
     else:
         age_h = max(0.0, (datetime.utcnow() - synced_at).total_seconds() / 3600.0)
         if bool(meta.get("truncated")):

@@ -5,6 +5,7 @@ import { useEffect, useMemo, type RefObject } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { plain } from "@/lib/ofMirrorData";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { uniqueRows } from "@/lib/ofMirrorPaging";
 import { avatarOf, elOf, iconOf, mirrorImg, type AvatarUser, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { toast } from "@/lib/ofMirrorToast";
@@ -200,19 +201,9 @@ export function useOfStreamBlocked(frameRef: RefObject<HTMLIFrameElement | null>
       block: (username) => relay.post(blockPath(username), undefined, { accountId }).then(reread),
       unblock: (id) => relay.delete(unblockPath(id), { accountId }).then(reread),
     };
-    let unbind: (() => void) | undefined;
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (!doc?.body) return;
+    return bindMirrorFrame(frame, (doc) => {
       applyBlocked(doc, users, img, !!accountId && newWrites, { hasMore: !!hasNextPage, loading: isFetchingNextPage, error: moreError, load: () => void fetchNextPage() });
-      unbind?.();
-      unbind = accountId && newWrites ? bindStreamBlock(doc, handlers) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => {
-      frame.removeEventListener("load", apply);
-      unbind?.();
-    };
+      return accountId && newWrites ? bindStreamBlock(doc, handlers) : undefined;
+    });
   }, [frameRef, src, on, users, hasNextPage, isFetchingNextPage, moreError, fetchNextPage, accountId, qc, newWrites]);
 }

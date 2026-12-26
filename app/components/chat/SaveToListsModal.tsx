@@ -11,8 +11,8 @@ import { useAllChatFolders } from "@/hooks/useChatFolders";
 import { useOFUser } from "@/hooks/useOFUser";
 import { relay } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
-import { chatToolWrites } from "@/lib/ofMirrorChatTools";
-import { message } from "@/lib/ofMirrorWrites";
+import { chatToolWrites } from "@/lib/ofFanLists";
+import { message } from "@/lib/ofWriteErrors";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
 import {

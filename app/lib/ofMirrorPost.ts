@@ -11,7 +11,7 @@ import { sendFailureMessage } from "@/lib/sendFailure";
 import { proxyImage } from "@/lib/mediaUrl";
 import { mirrorQuery, plain, rowsOf } from "@/lib/ofMirrorData";
 import { VAULT_LISTS, vaultMediaOf } from "@/lib/ofMirrorDataQueries";
-import { floatLabel, linkUser, toggleTile, userHref } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, floatLabel, linkUser, toggleTile, userHref } from "@/lib/ofMirrorDom";
 import { sortOfFolders } from "@/hooks/useVaultCache";
 import { HOME_VAULT, homeDraft, VAULT_DIALOG } from "@/lib/ofMirrorRow";
 import { ofMeQuery, type OfMe } from "@/lib/ofMirrorIdentity";
@@ -31,7 +31,7 @@ import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
 import { prefetchRecorder, recordSession, type TakeRecording } from "@/lib/ofMirrorComposer";
 import { refusedAudio, voiceFile } from "@/lib/voiceFile";
 
-export { clearDraft, collectPost, collectSchedule, type CreatePostBody, draftKey, loadDraft, mergeSendWith, type PostContext, type PostDraft, type PostHandlers, type PriceLimits, renderCalendar, saveDraft, type SearchPost, type SearchUser, type UploadsInFlight, type Voting } from "@/lib/ofMirrorPostDraft";
+export { clearDraft, collectPost, collectSchedule, type CreatePostBody, draftKey, loadDraft, mergeSendWith, type PostContext, type PostDraft, type PostHandlers, type PriceLimits, renderCalendar, saveDraft, type SearchPost, type SearchUser, shownMonth, type UploadsInFlight, type Voting } from "@/lib/ofMirrorPostDraft";
 export { applyFormsEmpty, applyLabelRows, applyTagRows, bindTags, labelsOf, LIST_ROW, markTagTabs, NO_RELEASE_FORMS, NOTHING_FOUND, type PostLabel, postLabelsOf, type PostLabelsResp, sortLabelRows, TAG_SORT_LABELS, type TagContext, tagHref, type TagPicks, tagRowMenu, tagsRoute, type TagView, tagViewClick, tagViewOf } from "@/lib/ofMirrorPostTags";
 export { bindStory, highlightItems, NOT_STORY_MEDIA, STORY, STORY_PICK, type StoryHandlers, useOfStory, vaultStoryBody, type VaultStoryBody } from "@/lib/ofMirrorStory";
 export { CARRY_MS, frameNavigate, lock, RECORD_TEXT, recordPopup, takeCarried, toast } from "@/lib/ofMirrorToast";
@@ -1316,10 +1316,7 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !path) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
+    return bindMirrorFrame(frame, (doc) => {
       const navigate = (href: string) => router.push(href);
       const upload = (file: File) => relay.uploadFile<VaultUploadResp>("/api/of/v2/upload", file, "file", { accountId });
       const posted = () => void qc.invalidateQueries({ queryKey: ["of-mirror-data", accountId] });
@@ -1332,36 +1329,28 @@ export function useOfPost(frameRef: RefObject<HTMLIFrameElement | null>, src: st
         inviteGuest: (name) => relay.post("/api/of/v2/guests", { name }, { accountId }),
         ...feedSearchHandlers(accountId),
       };
-      unbind = doc?.body
-        ? bindPost(doc, path, {
-            handlers: accountId
-              ? { createPost, editPost: (id, body) => savePost({ id, body }).then((r) => (posted(), r)), confirm: (text) => window.confirm(text), createLabel, upload, addVaultStory, navigate, posted, ...tools }
-              : null,
-            storage: window.sessionStorage,
-            accountId,
-            tagItems,
-            labelItems,
-            vaultItems,
-            vaultView: viewOf(params),
-            uploads: accountId ? flightOf(draftId ?? accountId) : undefined,
-            draftId,
-            priceLimits,
-            postAs,
-            zone,
-            meId,
-            tagView: JSON.parse(tagKey) as TagView,
-            labelSort: sorts[0] ?? undefined,
-            folderSort: sorts[1] ?? undefined,
-            newWrites,
-          })
-        : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      return bindPost(doc, path, {
+        handlers: accountId
+          ? { createPost, editPost: (id, body) => savePost({ id, body }).then((r) => (posted(), r)), confirm: (text) => window.confirm(text), createLabel, upload, addVaultStory, navigate, posted, ...tools }
+          : null,
+        storage: window.sessionStorage,
+        accountId,
+        tagItems,
+        labelItems,
+        vaultItems,
+        vaultView: viewOf(params),
+        uploads: accountId ? flightOf(draftId ?? accountId) : undefined,
+        draftId,
+        priceLimits,
+        postAs,
+        zone,
+        meId,
+        tagView: JSON.parse(tagKey) as TagView,
+        labelSort: sorts[0] ?? undefined,
+        folderSort: sorts[1] ?? undefined,
+        newWrites,
+      });
+    });
   }, [frameRef, src, path, accountId, draftId, qc, createPost, savePost, createLabel, addVaultStory, router, tagItems, labelItems, vaultItems, params, priceLimits, postAs, zone, meId, tagKey, sortKey, newWrites]);
 }
 

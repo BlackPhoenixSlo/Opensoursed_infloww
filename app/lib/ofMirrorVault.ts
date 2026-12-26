@@ -14,7 +14,7 @@ import { closeMenu, showMenu } from "@/lib/ofMirrorMenu";
 import { markNotYet, markWired } from "@/lib/ofMirrorTooltip";
 import { mirrorQuery } from "@/lib/ofMirrorData";
 import { VAULT_LISTS } from "@/lib/ofMirrorDataQueries";
-import { floatLabel, toggleTile } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, floatLabel, toggleTile } from "@/lib/ofMirrorDom";
 import { isoDay, openDatepicker, parseDay, type Day } from "@/lib/ofMirrorDatepicker";
 import { BRAND_NAME } from "@/lib/brand";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
@@ -1002,17 +1002,8 @@ export function useOfVault(frameRef: RefObject<HTMLIFrameElement | null>, src: s
           confirm: (text) => window.confirm(text),
         }
       : null;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindVault(doc, page, { view, edit: sp.get("edit") === "1", customize: sp.get("customize") === "1", minDate, lists: accountId ? lists : undefined, navigate: (href) => router.push(href), handlers, newWrites }) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) =>
+      bindVault(doc, page, { view, edit: sp.get("edit") === "1", customize: sp.get("customize") === "1", minDate, lists: accountId ? lists : undefined, navigate: (href) => router.push(href), handlers, newWrites }),
+    );
   }, [frameRef, src, page, isVault, query, accountId, lists, minDate, qc, router, newWrites]);
 }

@@ -226,7 +226,7 @@ export function renderCalendar(doc: Document, month: Date, selected: Date | null
   set(".vdatetime-popup__tab.date", `${name.slice(0, 3)} ${selected.getDate()}, ${WEEKDAYS[selected.getDay()].slice(0, 2)}`);
 }
 
-const shownMonth = (doc: Document): Date | null => {
+export const shownMonth = (doc: Document): Date | null => {
   const [name, year] = (doc.querySelector(SHOWN)?.textContent ?? "").trim().split(/\s+/);
   const m = MONTHS.indexOf(name);
   return m >= 0 && /^\d{4}$/.test(year ?? "") ? new Date(+year, m, 1) : null;

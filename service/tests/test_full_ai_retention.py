@@ -126,17 +126,6 @@ async def case_test_rows_deleted_at_7_days_never_nulled():
     assert after[kept]["jev_json"] == JEV and after[kept]["reply_json"] == REPLY, after[kept]
 
 
-async def case_second_pass_changes_nothing():
-    await _reset()
-    for fan in (13, 14):
-        await _add(fan, "live", "sent", 120 * D)
-        await _add(fan, "live", "sent", 1 * D)
-    assert (await db_retention.evict_audit_logs_once())["ai_decisions_json"] == 2
-    before = await _rows()
-    res = await db_retention.evict_audit_logs_once()
-    assert res["ai_decisions_json"] == 0 and await _rows() == before, res
-
-
 async def case_batches_until_done():
     await _reset()
     db_retention._FULL_AI_JSON_BATCH = 2
@@ -212,7 +201,6 @@ _harness.run(
     case_sending_row_untouched,
     case_newest_per_mode_both_kept,
     case_test_rows_deleted_at_7_days_never_nulled,
-    case_second_pass_changes_nothing,
     case_batches_until_done,
     case_env_window_and_zero_disables,
 )

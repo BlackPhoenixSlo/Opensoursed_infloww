@@ -11,6 +11,7 @@ import {
   INVENTORY, NOTIFICATION_TYPES, fanvueLookup, fanvueRouteOf, firstFanvuePage, hubChildren, inventoryRow, isFanvueAccount,
   type PageKind,
 } from "./fanvueManagerRoute";
+import { withFlags } from "@/test-support/flags";
 
 const doc = readFileSync(join(__dirname, "../../docs/fanvue-mirror-routes.md"), "utf8");
 const DOC_ROUTES = [...new Set([...doc.split("## Creator routes")[1].split("\n## ")[0].matchAll(/^\| `([^`]+)` \|/gm)].map((m) => m[1]))];
@@ -229,7 +230,7 @@ describe("isFanvueAccount", () => {
 });
 
 describe("firstFanvuePage", () => {
-  const on = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  const on = withFlags({ fansly_manager: true, fanvue_manager: true });
 
   it.each<[string, Parameters<typeof firstFanvuePage>[0], string | null]>([
     ["an owner with the flag on", { chatterOnly: false, grantedPages: null, flags: on }, "/fanvue-manager/home"],

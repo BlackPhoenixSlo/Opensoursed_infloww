@@ -17,7 +17,6 @@ import chatter_identity_cache
 import client_addr
 from db.engine import get_session
 from db.models import LoginSession, PushSubscription
-from session_stamps import session_revoked
 
 log = logging.getLogger("of-relay.login_sessions")
 

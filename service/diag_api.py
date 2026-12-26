@@ -504,10 +504,6 @@ async def _read_capped_body(request: Request, max_bytes: int) -> bytes | None:
     return bytes(raw)
 
 
-async def _perflog_body(request: Request) -> bytes | None:
-    return await _read_capped_body(request, _PERFLOG_MAX_BYTES)
-
-
 @router.post("/admin/perflog/ingest")
 async def admin_perflog_ingest(request: Request) -> Any:
     """Persist a batch of client-side perf events, meta cut to the `perf_kinds.json` allowlist. Over 256 KB or
@@ -525,7 +521,7 @@ async def admin_perflog_ingest(request: Request) -> Any:
 
     too_big = {"ok": False, "maxEvents": _PERFLOG_BATCH_MAX, "maxBytes": _PERFLOG_MAX_BYTES}
     try:
-        raw = await _perflog_body(request)
+        raw = await _read_capped_body(request, _PERFLOG_MAX_BYTES)
     except ClientDisconnect:
         request.state.client_gone = True
         return _perflog_reply(499, {"ok": False})

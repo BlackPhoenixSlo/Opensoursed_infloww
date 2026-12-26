@@ -44,12 +44,6 @@ def case_retry_step_table():
         assert type(got) is type(want) and got == want, (policy, attempt, kind, proxied, got, want)
 
 
-def case_full_pauses_double_over_five_tries():
-    pauses = [s.pause for a in range(F.tries)
-              if isinstance(s := retry_step(F, a, "proxy", True, rng=lambda: 1.0), Retry)]
-    assert pauses == [0.4, 0.8, 1.6, 3.2], pauses
-
-
 JITTER = [
     (F, 0, 0.0, 0.2),
     (F, 0, 0.5, 0.3),

@@ -10,8 +10,7 @@ import { eventBus } from "@/lib/events";
 import { scheduleStoreNotify } from "@/lib/frameNotify";
 import { heldTotal } from "@/components/chat/unreadBadge";
 import {
-  creatorFreshnessReducer, EMPTY_FRESHNESS, of, type Action, type CreatorFreshnessState, type FreshnessValues,
-  type HeldFreshness,
+  creatorFreshnessReducer, EMPTY_FRESHNESS, type Action, type CreatorFreshnessState, type FreshnessValues,
 } from "@/lib/creatorFreshness";
 
 export const creatorFreshnessKey = (principalId: string) => ["creator-freshness", principalId] as const;
@@ -159,14 +158,6 @@ export function useFreshnessSelect<T>(
     return last.current.v;
   };
   return useSyncExternalStore(subscribe, snapshot, () => server);
-}
-
-export function useCreatorFreshnessState(): CreatorFreshnessState {
-  return useFreshnessSelect((s) => s ?? EMPTY_FRESHNESS, { server: EMPTY_FRESHNESS });
-}
-
-export function useCreatorFreshness(accountId: string | null | undefined): HeldFreshness | null {
-  return useFreshnessSelect((s) => (accountId && s ? of(s, accountId) : null), { server: null });
 }
 
 type UnreadSlot = FreshnessValues["unread_total"];

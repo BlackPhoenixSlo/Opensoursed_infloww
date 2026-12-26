@@ -3,6 +3,7 @@
 
 import { useEffect, type RefObject } from "react";
 import { useSearchParams } from "next/navigation";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 
 export interface RowTarget {
   name: string;
@@ -107,12 +108,6 @@ export function useOfRow(frameRef: RefObject<HTMLIFrameElement | null>, src: str
     const frame = frameRef.current;
     if (!frame || !Object.hasOwn(ROW_TARGETS, basePage(page))) return;
     const row = parseRow(value);
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (doc?.body) applyRow(doc, page, row);
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => frame.removeEventListener("load", apply);
+    return bindMirrorFrame(frame, (doc) => { applyRow(doc, page, row); });
   }, [frameRef, page, value]);
 }

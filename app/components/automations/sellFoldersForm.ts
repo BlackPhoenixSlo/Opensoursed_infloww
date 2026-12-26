@@ -7,8 +7,7 @@ export type FolderPick = { include: FolderRef[]; all: boolean };
 
 export type Action =
   | { type: "toggle"; ref: FolderRef }
-  | { type: "all" }
-  | { type: "reset"; stored: StoredFolders };
+  | { type: "all" };
 
 export const NO_FOLDER_TEXT = "pick at least one folder, or All";
 
@@ -23,8 +22,6 @@ export function sellFoldersReducer(s: FolderPick, a: Action): FolderPick {
     }
     case "all":
       return { include: [], all: !s.all };
-    case "reset":
-      return initFolders(a.stored);
   }
 }
 

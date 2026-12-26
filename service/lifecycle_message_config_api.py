@@ -79,8 +79,6 @@ def _messages(kind: str, raw: Any) -> list[dict[str, Any]]:
 
 
 def _validate(kind: str, cfg: Any) -> dict[str, Any]:
-    if not isinstance(cfg, dict):
-        raise HTTPException(422, "config must be an object")
     out: dict[str, Any] = {}
     if "enabled" in cfg:
         if not isinstance(cfg["enabled"], bool):

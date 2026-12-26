@@ -322,6 +322,22 @@ def session_dead_reason(exc: BaseException) -> str | None:
                  if (hook := getattr(b, "session_dead_reason", None)) and (hit := hook(exc))), None)
 
 
+def cdn_suffixes() -> tuple[str, ...]:
+    return tuple(s for b in backends() for s in getattr(b, "CDN_SUFFIXES", ()))
+
+
+def media_backend(host: str) -> ModuleType | None:
+    return next((b for b in backends() if host in getattr(b, "MEDIA_HOSTS", ())), None)
+
+
+def public_media_hosts() -> frozenset[str]:
+    return frozenset(h for b in backends() for h in getattr(b, "PUBLIC_MEDIA_HOSTS", ()))
+
+
+def unreachable_detail(client: object) -> Any:
+    return next((d for b in backends() if isinstance(client, b.Shim) and (d := getattr(b, "UNREACHABLE", None))), None)
+
+
 def http_error(exc: BaseException) -> tuple[int, dict[str, Any], dict[str, str]] | None:
     return next((hit for b in backends() if hasattr(b, "http_error") and isinstance(exc, backend_errors(b))
                  and (hit := b.http_error(exc))), None)

@@ -370,7 +370,7 @@ async def full_ai_test_turn(body: TestTurn):
         if body.lead:
             lead = await full_ai_test.store_lead(body.account_id, body.pair, body.side, body.n, body.lead)
         facts = await full_ai_turn.load_turn_facts(
-            body.account_id, body.pair, None if body.replan else body.text, "test", side=body.side,
+            body.account_id, body.pair, None if body.replan else body.text, side=body.side,
             photo=body.photo.model_dump() if body.photo else None, reply_to_n=body.reply_to_n)
         full_ai_test.expect_n(facts, body.n)
         res = await full_ai_turn.run_turn(facts)

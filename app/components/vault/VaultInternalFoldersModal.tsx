@@ -226,10 +226,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
     return !sfw && key ? icons?.icons[key] : undefined;
   };
   const folder = typeof openId === "number" ? list.find((f) => f.id === openId) ?? null : null;
-  const total = useMemo(
-    () => list.reduce((n, f) => n + f.items, 0),
-    [list],
-  );
+  const total = list.reduce((n, f) => n + f.items, 0);
 
   useEffect(() => {
     if (typeof openId === "number" && foldersQ.isSuccess && !foldersQ.isFetching && !folder) {

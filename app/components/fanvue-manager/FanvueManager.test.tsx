@@ -62,6 +62,7 @@ vi.mock("@/contexts/ScopeContext", () => ({ useScope, useEventScopeOverride: () 
 
 import Layout from "@/app/fanvue-manager/layout";
 import Page from "@/app/fanvue-manager/[section]/[[...path]]/page";
+import { withFlags } from "@/test-support/flags";
 
 const acct = (id: string, nickname: string, extra: Partial<AccountMeta> = {}): AccountMeta =>
   ({ id, nickname, platform: "fanvue", has_session: true, is_active: true, proxy_down: false, ...extra });
@@ -85,7 +86,7 @@ let ai: ReturnType<typeof aiFixtureFetch>;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 30, 12));
-  flags = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  flags = withFlags({ fansly_manager: true, fanvue_manager: true });
   accounts = [OF, A, B];
   granted = null;
   overrides = {};
@@ -126,7 +127,7 @@ describe("flag gate", () => {
   });
 
   it("an Agency that stored it false sees not available, no read and no creator pick", async () => {
-    flags = { fansly_manager: true, fanvue_manager: false, leak_tracker: false, privacy_manager: false };
+    flags = withFlags({ fansly_manager: true });
     await openRoute();
     expect(screen.getByText("Fanvue Manager is not available.")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Creator" })).not.toBeInTheDocument();
@@ -134,7 +135,7 @@ describe("flag gate", () => {
   });
 
   it("flag on opens Home", async () => {
-    flags = { fansly_manager: false, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+    flags = withFlags({ fanvue_manager: true });
     await openRoute();
     expect(await within(identity()).findByText("Serena Holt")).toBeInTheDocument();
   });

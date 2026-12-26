@@ -184,10 +184,7 @@ export default function ChattingStatsTable({
   const arrow = (k: Key) => (k === sortKey ? (desc ? " ↓" : " ↑") : "");
   const columns = q.data?.clockedState === "missing" || rows.some((r) => r.clocked_minutes != null) ? COLUMNS
     : COLUMNS.filter((c) => !CLOCKED.includes(c.key));
-  const failedCells = useMemo(
-    () => [...new Set([...(q.data?.failedCells ?? []), ...(pq.data?.failedCells ?? [])])],
-    [q.data?.failedCells, pq.data?.failedCells],
-  );
+  const failedCells = [...new Set([...(q.data?.failedCells ?? []), ...(pq.data?.failedCells ?? [])])];
   const retry = retryFailed(q, pq);
 
   return (

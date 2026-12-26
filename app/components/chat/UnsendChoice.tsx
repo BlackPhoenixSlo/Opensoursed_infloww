@@ -8,7 +8,7 @@ import type { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { errText } from "@/lib/errText";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { shortPlatformName, type AccountPlatform } from "@/lib/platform";
+import { shortPlatformName, useFallbackPlatform, type AccountPlatform } from "@/lib/platform";
 import { platformRow } from "@/lib/platformTable";
 import type { OFMessage } from "@/lib/relay";
 
@@ -17,7 +17,9 @@ const dialogMod = lazyModule(() => import("./UnsendChoiceDialog"));
 export type UnsendScope = "chat" | "all";
 type Unsender = Pick<ReturnType<typeof useUnsendMessage>, "unsendOne" | "unsendQueue">;
 
-export function useUnsendChoice(unsender: Unsender, platform: AccountPlatform): { onUnsend: ((msg: OFMessage) => void) | undefined; dialog: ReactNode } {
+export function useUnsendChoice(unsender: Unsender, accountPlatform: AccountPlatform | null): { onUnsend: ((msg: OFMessage) => void) | undefined; dialog: ReactNode } {
+  const fallback = useFallbackPlatform();
+  const platform = accountPlatform ?? fallback;
   const site = shortPlatformName(platform);
   const dayLimit = platformRow(platform)?.unsendWithinDay ?? false;
   const allowed = useActionAllowed("unsend");
@@ -74,7 +76,7 @@ export function useUnsendChoice(unsender: Unsender, platform: AccountPlatform): 
       setAsk(msg);
       return;
     }
-    if (!(await ifConfirm(`Unsend this message from this chat?${dayLimit ? " OF allows this within ~24h." : ""}`, { danger: true }))) return;
+    if (!(await ifConfirm(`Unsend this message from this chat?${dayLimit ? ` ${site} allows this within ~24h.` : ""}`, { danger: true }))) return;
     void run(msg, null);
   }, [run, queueAllowed, dayLimit]);
 
@@ -82,6 +84,7 @@ export function useUnsendChoice(unsender: Unsender, platform: AccountPlatform): 
   const dialog = ask && mod && (
     <mod.UnsendChoiceDialog
       dayLimit={dayLimit}
+      site={site}
       onChoose={(scope) => {
         setAsk(null);
         void run(ask, scope);

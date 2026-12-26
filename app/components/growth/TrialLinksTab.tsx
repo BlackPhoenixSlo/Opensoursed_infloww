@@ -27,9 +27,9 @@ import { filterTrialLinks } from "@/components/growth/trialDashboardMetrics";
 import { DASH, TRIAL_TIPS, aeps, money, profit, roi, share, updatedAgo } from "@/components/growth/linkMetrics";
 import { claimsText } from "@/components/growth/offerFormat";
 import { fmtPrice } from "@/lib/format";
-import { EXPIRATIONS, TRIAL_DEFAULTS, TRIAL_DURATIONS, TRIAL_LIMITS, trialBody, type TrialForm } from "@/lib/ofMirrorOffers";
+import { EXPIRATIONS, TRIAL_DEFAULTS, TRIAL_DURATIONS, TRIAL_LIMITS, trialBody, type TrialForm } from "@/lib/ofOfferRules";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import { ofErrorMessage } from "@/lib/ofMirrorWrites";
+import { ofErrorMessage } from "@/lib/ofWriteErrors";
 import { copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 

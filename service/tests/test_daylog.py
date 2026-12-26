@@ -10,7 +10,6 @@ import random  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 from automations import _daylog, welcome_chatter_for_info  # noqa: E402
-from automations import send_followup  # noqa: E402
 from automations import _voice  # noqa: E402
 from db.models import Fan  # noqa: E402
 
@@ -58,13 +57,6 @@ def _mk_of_cand(msgs):
 
 _THREAD = [("in", "How did the world treat my favorite person today?")]
 
-
-
-def case_slot_buckets_match_send_followup():
-    for h in range(24):
-        assert _daylog.slot_index(h) == send_followup._photo_index(h), h
-        assert _daylog.slot_key(h) == send_followup._slot_key(h), h
-    assert _daylog.SLOT_KEYS == send_followup._SLOT_KEYS
 
 
 def case_parse_day_log_is_defensive():

@@ -9,26 +9,23 @@ import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
 import { relay } from "@/lib/relay";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { plain } from "@/lib/ofMirrorData";
-import { fillSlot, make, setAvatar, valid } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, fillSlot, make, setAvatar, valid } from "@/lib/ofMirrorDom";
 import { onOffer, promotionTitle, type Promotion } from "@/lib/ofMirrorFeedsStrip";
 import { ofMeQuery, type OfMe } from "@/lib/ofMirrorIdentity";
 import { showMenu, ORDER_GROUP, type MenuOption } from "@/lib/ofMirrorMenu";
-import { bundleOptions, current, NO_BUNDLES_LEFT, shareStatsDialog, trialsRoute, trialViewOf, type BundleSettings, type Performer } from "@/lib/ofMirrorOffers";
+import { current, shareStatsDialog, trialsRoute, trialViewOf, type Performer } from "@/lib/ofMirrorOffers";
+import { ASKS, bundleLabel, bundleOptions, NO_BUNDLES_LEFT, type Bundle, type BundleSettings } from "@/lib/ofOfferRules";
 import { toast } from "@/lib/ofMirrorPost";
 import { message, note, NOT_YET, ofConfirm, ofErrorMessage, SELECT_MODEL, type Ask } from "@/lib/ofMirrorWrites";
 import { SUB_ROUTES, type SubPart } from "@/lib/ofSubRoutes";
 import { copyTextOrThrow } from "@/lib/clipboard";
 
+export { ASKS, type Bundle };
+
 export interface SubPromotion extends Promotion {
   createdAt?: string | null;
   finishedAt?: string | null;
   hasRelatedPromo?: boolean;
-}
-export interface Bundle {
-  id?: number | string;
-  price?: number | null;
-  duration?: number | null;
-  discount?: number | null;
 }
 export interface Campaign {
   id?: number | string;
@@ -101,13 +98,6 @@ const OF = "https://onlyfans.com";
 export const campaignLink = (username: string, code: number | string) => `${OF}/${username}/c${code}`;
 
 type Kind = "promotion" | "bundle" | "campaign" | "trial";
-export const ASKS = {
-  bundle: { title: "Delete subscription bundle", text: "Are you sure you want to delete this subscription bundle?", ok: "Delete" },
-  campaign: { title: "Delete tracking link", text: "Are you sure you want to delete this tracking link?", ok: "Delete" },
-  trial: { title: "Delete free trial link", text: "Are you sure you want to delete this trial link?", ok: "Delete" },
-  trialFinished: { title: "Remove free trial link", text: "Are you sure you want to remove this trial link?", ok: "Remove" },
-} satisfies Record<string, Ask>;
-
 interface RowAction {
   kind: Kind;
   id: string;
@@ -213,15 +203,6 @@ function promotionRow(doc: Document, tpl: HTMLElement, p: SubPromotion, me: OfMe
     }
   }
   return el;
-}
-
-export function bundleLabel(b: Bundle): { price: string; time: string; discount: string | null } {
-  const months = b.duration ?? 0;
-  return {
-    price: `$${(b.price ?? 0).toFixed(2).replace(".00", "")} USD`,
-    time: `total for ${months} ${months === 1 ? "month" : "months"}`,
-    discount: b.discount ? `-${b.discount}%` : null,
-  };
 }
 
 function bundleRow(tpl: HTMLElement, b: Bundle, free = false): HTMLElement {
@@ -748,25 +729,15 @@ export function useOfSubscription(frameRef: RefObject<HTMLIFrameElement | null>,
           }),
         }
       : null;
-    let unbind: (() => void) | undefined;
-    const apply = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return;
+    return bindMirrorFrame(frame, (doc) => {
       applySubscription(doc, page, data, me, newWrites, mirrorImg(accountId), trialView.tab === "shared", settings.data, trackingShared);
       const unbindRows = bindSubscription(doc, handlers(doc));
       const unbindSort = bindTrackingSort(doc, page, JSON.parse(trackingKey) as TrackingView, accountId ? (href) => router.push(href) : null, share);
-      unbind = () => {
+      return () => {
         unbindRows();
         unbindSort();
       };
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => {
-      frame.removeEventListener("load", apply);
-      unbind?.();
-    };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frameRef, src, page, accountId, qc, me, key, trialView.tab, trackingKey, router, newWrites]);
 }

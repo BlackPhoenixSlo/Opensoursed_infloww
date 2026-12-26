@@ -4,7 +4,7 @@ import type { OFUserMini } from "@/lib/relay";
 import { isValidOfUserHandle } from "@/lib/ofMe";
 import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { fanGrey, type StatementUser } from "@/lib/ofMirrorFanInfo";
-import { dayOf, dropClass, fill, handleOf, linkUser, make, nameOf, otherAvatar, setIcon, stamp, track, userHref, valid } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, dayOf, dropClass, fill, handleOf, linkUser, make, nameOf, otherAvatar, setIcon, stamp, userHref, valid } from "@/lib/ofMirrorDom";
 
 export interface MirrorNotification {
   type?: string;
@@ -198,14 +198,5 @@ export function notificationText(doc: Document, html: string, user?: OFUserMini 
 }
 
 export function applyNotificationsStatus(doc: Document, error: string | null) {
-  const text = doc.querySelector<HTMLElement>(".b-notifications__list .infinite-status-prompt:not([style*='none']) > .empty-message > span");
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading notifications…" : `Could not load notifications: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, doc.querySelector<HTMLElement>(".b-notifications__list .infinite-status-prompt:not([style*='none']) > .empty-message > span"), error, "notifications");
 }

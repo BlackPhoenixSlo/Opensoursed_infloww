@@ -20,10 +20,12 @@ vi.mock("@/components/shell/useGrantedPages", async (orig) => ({
 import { FanslyCreator } from "@/components/fansly-manager/FanslyCreator";
 import { FanslyEarnings } from "@/components/fansly-manager/FanslyEarnings";
 import CompetitorReports from "@/components/home/CompetitorReports";
-import { type ColCtx, creatorDayRows, creatorRows, statCol, uncountedIn } from "@/components/home/reportsMath";
+import { type ColCtx, creatorDayRows, creatorRows, statCol } from "@/components/home/reportsMath";
 import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
 import type { PerModelRow, UncountedEntry } from "@/hooks/useStats";
 import { resetScreenBundles } from "@/lib/screenBundle";
+import { toLocalIso } from "@/lib/dateRange";
+import { uncountedIn } from "@/lib/uncounted";
 import { jsonRes, renderWithProviders } from "@/test-utils";
 
 import { UncountedSales } from "./UncountedSales";
@@ -50,6 +52,11 @@ let models: ReturnType<typeof row>[];
 let cents: number;
 let entry: UncountedEntry | undefined;
 let reportTz: string | null;
+let soldAt: string;
+const inRange = (e: UncountedEntry | undefined, u: URL): UncountedEntry | undefined => {
+  const to = toLocalIso(u.searchParams.get("to"), true, reportTz ?? "UTC");
+  return e?.state === "read" && to && Date.parse(soldAt) > Date.parse(to) ? { ...e, events: 0, reasons: {} } : e;
+};
 const sum = (of: (m: ReturnType<typeof row>) => number, from = models) => from.reduce((a, m) => a + of(m), 0);
 
 beforeEach(() => {
@@ -60,10 +67,11 @@ beforeEach(() => {
   cents = 0;
   entry = undefined;
   reportTz = "UTC";
+  soldAt = "2026-10-16T11:00:00Z";
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const u = new URL(String(url), "http://localhost");
     if (u.pathname === "/admin/settings/applied") return jsonRes({ preferences: { tz: null, report_tz: reportTz, week_start: "monday" } });
-    if (u.pathname === "/admin/stats/per-model") return jsonRes({ per_model: models });
+    if (u.pathname === "/admin/stats/per-model") return jsonRes({ per_model: models.map((m) => (m.uncounted ? { ...m, uncounted: inRange(m.uncounted, u) } : m)) });
     if (u.pathname === "/admin/stats/revenue") {
       const byKind = u.searchParams.get("status") !== "reversed" && u.searchParams.get("group_by") === "kind";
       const fansly = u.searchParams.get("account_id") === "fy-1";
@@ -74,7 +82,7 @@ beforeEach(() => {
       return jsonRes({ rows: byKind && gross > 0 ? [{ kind: "tip", total_cents: gross, count: 1, net_cents: net }] : [],
         ...(byKind && foreign.length > 0 && { currency: null,
           subtotals: foreign.map((m) => ({ currency: m.currency, cents: m.total_revenue_cents, net_cents: m.total_net_revenue_cents })) }),
-        ...(entry && { uncounted: { "fy-1": entry } }) });
+        ...(entry && { uncounted: { "fy-1": inRange(entry, u) } }) });
     }
     if (u.pathname === "/admin/accounts") return jsonRes({ accounts: [], active_account_id: null });
     if (u.pathname === "/api/of/v2/subscribers") return jsonRes({ list: [], hasMore: false });
@@ -109,10 +117,14 @@ describe("UncountedSales", () => {
     expect(show([read(0)], 0).innerHTML).toBe("TOTAL");
   });
 
-  it("brief replaces a zero total and never adds the line", () => {
+  it("brief replaces a zero total and marks a partial one without the line", () => {
     expect(show([read(3)], 0, true).textContent).toBe(NONE);
     cleanup();
-    expect(show([read(3)], 500, true).innerHTML).toBe("TOTAL");
+    expect(show([read(3)], 500, true).textContent).toBe("TOTAL+3 not counted");
+    cleanup();
+    expect(show([read(0)], 500, true).innerHTML).toBe("TOTAL");
+    cleanup();
+    expect(show([UNREAD], 500, true).innerHTML).toBe("TOTAL");
   });
 
   it("the line and the replaced total wrap instead of widening their box", () => {
@@ -123,16 +135,15 @@ describe("UncountedSales", () => {
 
 describe("uncountedIn", () => {
   const now = "2026-10-16T23:59:59.999Z";
+  const yesterday = "2026-10-15T23:59:59.999Z";
   it.each([
-    ["includes today", read(3), "2026-10-01T00:00:00Z", now, true],
-    ["is open", read(3), null, null, true],
-    ["ended yesterday", read(3), "2026-10-01T00:00:00Z", "2026-10-15T23:59:59.999Z", false],
-    ["ended yesterday, not read", UNREAD, "2026-10-01T00:00:00Z", "2026-10-15T23:59:59.999Z", false],
-    ["starts after the read", read(3, "2026-10-15T22:00:00Z"), "2026-10-16T00:00:00Z", now, false],
-    ["includes today, not read", UNREAD, "2026-10-16T00:00:00Z", now, true],
-    ["starts tomorrow, not read", UNREAD, "2026-10-17T00:00:00Z", "2026-10-18T00:00:00Z", false],
-  ] as const)("a range that %s", (_name, e, from, to, kept) => {
-    expect(uncountedIn(e, from, to)).toEqual(kept ? e : undefined);
+    ["includes today", read(3), now, true],
+    ["is open", read(3), null, true],
+    ["ended yesterday: the relay already scoped it", read(3), yesterday, true],
+    ["ended yesterday, not read", UNREAD, yesterday, false],
+    ["includes today, not read", UNREAD, now, true],
+  ] as const)("a range that %s", (_name, e, to, kept) => {
+    expect(uncountedIn(e, to)).toEqual(kept ? e : undefined);
   });
 });
 
@@ -372,6 +383,13 @@ describe("per-Creator cards", () => {
     expect(card("Zero").textContent).toContain(`${NONE}${only(4)}`);
     expect(card("Unread").textContent).toContain(`${NONE}${UNCHECKED}`);
     for (const id of ["Zero", "Unread"]) expect(card(id).textContent).not.toContain("$0");
+  });
+
+  it("a past range keeps the sales the relay saw inside it", async () => {
+    soldAt = "2026-10-15T10:00:00Z";
+    models = [row("Zero", 0, read(4))];
+    const card = await open("2026-10-15T23:59:59.999Z");
+    expect(card("Zero").textContent).toContain(`${NONE}${only(4)}`);
   });
 
   it("a range that ended yesterday is the card without an entry", async () => {

@@ -43,19 +43,15 @@ export function perfRoute(route: unknown): string | null {
   return "/" + [head, ...segs.slice(1).map(() => "{id}")].join("/");
 }
 
-function isInt(v: unknown): boolean {
-  return Number.isSafeInteger(v);
-}
-
 export function perfFits(spec: Spec, v: unknown): boolean {
   if (v === null) return true;
   if (typeof spec !== "string") return spec.includes(v as string);
   switch (spec) {
     case "bool": return typeof v === "boolean";
-    case "int": return isInt(v);
+    case "int": return Number.isSafeInteger(v);
     case "num": return typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 2 ** 53;
     case "id":
-    case "account": return isInt(v) || (typeof v === "string" && ID.test(v));
+    case "account": return Number.isSafeInteger(v) || (typeof v === "string" && ID.test(v));
     case "uuid": return typeof v === "string" && UUID.test(v);
     case "rid": return typeof v === "string" && RID.test(v);
     case "jsfile": return typeof v === "string" && v.length <= 64 && JSFILE.test(v);
@@ -73,7 +69,7 @@ export function perfMeta(kind: string, meta: Meta | undefined): Meta | undefined
   for (const [k, raw] of Object.entries(meta)) {
     const spec = Object.hasOwn(allowed, k) ? allowed[k] : Object.hasOwn(GLOBAL, k) ? GLOBAL[k] : undefined;
     if (spec === undefined) continue;
-    const v = spec === "route" ? perfRoute(raw) : spec === "account" && isInt(raw) ? String(raw) : raw;
+    const v = spec === "route" ? perfRoute(raw) : spec === "account" && Number.isSafeInteger(raw) ? String(raw) : raw;
     if (perfFits(spec, v)) clean[k] = v;
   }
   if (Object.hasOwn(meta, "message") || Object.hasOwn(meta, "errName")) {

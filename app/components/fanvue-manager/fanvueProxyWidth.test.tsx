@@ -12,6 +12,7 @@ import { FanvueReadsProvider } from "@/lib/fanvueReads";
 import { thumbWidth } from "@/lib/mediaUrl";
 import type { AccountMeta } from "@/lib/relayTypes";
 import { renderWithProviders } from "@/test-utils";
+import { withFlags } from "@/test-support/flags";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/fanvue-manager/home",
@@ -20,7 +21,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/components/fanvue-manager/FanvueFullAi", () => ({ FullAiCard: () => null, FanvueAutomations: () => null }));
 vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => true }));
-vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => ({ fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false }) }));
+vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => withFlags({ fansly_manager: true, fanvue_manager: true }) }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ isSuccess: true, data: { accounts: [ACCOUNT] } }),
   useActiveAccounts: () => [ACCOUNT],

@@ -441,10 +441,7 @@ def _gather_done(f: Fan, asked: set[str], settings: Settings = DEFAULTS) -> bool
 
 
 def _turn_asked(bubbles: list[str]) -> bool:
-    for b in bubbles:
-        if _TRAIL_EMOJI_RE.sub("", b or "").rstrip().endswith("?"):
-            return True
-    return False
+    return any(_TRAIL_EMOJI_RE.sub("", b or "").rstrip().endswith("?") for b in bubbles)
 
 
 def _recent_ask_pattern(history: list[tuple[str, str]]) -> tuple[int, bool]:
@@ -550,9 +547,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
 
     ask = bool(question_lines)
     if ask:
-        if ask_streak >= 3:
-            ask = False
-        elif fan_just_asked:
+        if ask_streak >= 3 or fan_just_asked:
             ask = False
         elif last_breather:
             ask = True

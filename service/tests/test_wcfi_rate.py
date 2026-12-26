@@ -1090,7 +1090,7 @@ def case_parse_read_rows():
         ('{broken', "", blank),
         ('{"a":' + '[' * 50000 + ']' * 50000 + '}', "", blank),
     ]:
-        assert pic_rating.parse_read(raw) == (want_desc, want), raw
+        assert pic_rating._parse(raw)[:2] == (want_desc, want), raw
 
 
 def case_details_never_claim_an_unclear_or_unflattering_field():

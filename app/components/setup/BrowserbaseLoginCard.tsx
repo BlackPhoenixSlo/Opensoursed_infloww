@@ -26,12 +26,6 @@ export type { RemoteLoginStatus };
 const BB_FORM_ID = "browser-login-form";
 type PasswordRow = Exclude<PlatformRow, { loginDefault: "consent" }>;
 
-const LOGIN_ID: Record<PasswordRow["key"], { label: string; type: "email" | "text" }> = {
-  onlyfans: { label: "email", type: "email" },
-  fansly: { label: "username or email", type: "text" },
-  privacy: { label: "email or CPF", type: "text" },
-};
-
 export const consentLine = (label: string) => `${label} links by consent, not a password.`;
 
 const LOST = "the relay lost this login (it restarted, or the login expired). Try again.";
@@ -68,7 +62,7 @@ function LoginCard({
 }: CardProps & { row: PasswordRow }) {
   const platform = row.key;
   const site = row.label;
-  const loginId = LOGIN_ID[platform];
+  const { loginId } = row;
   const isDefault = platform === DEFAULT_PLATFORM;
   const ids = isDefault ? "bb" : `bb-${platform}`;
   const formId = isDefault ? BB_FORM_ID : `${BB_FORM_ID}-${platform}`;

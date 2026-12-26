@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DOMAIN_EMPTY_MSG, INITIAL_DOMAIN, bioDomainReducer, buildDomainPayload, canSave, domainError, exampleOf,
+  DOMAIN_EMPTY_MSG, INITIAL_DOMAIN, bioDomainReducer, buildDomainPayload, domainError, exampleOf,
   normalizeDomain, notYet, statusLabel, type Action, type BioDomainForm,
 } from "@/components/growth/bio/bioDomainForm";
 
@@ -30,7 +30,6 @@ describe("bioDomainReducer", () => {
   it("submit with a refusal shows it and stays idle; an edit clears it", () => {
     const s = run([{ type: "set", draft: "nodot" }, { type: "submit", username: "alice_x" }]);
     expect(s).toMatchObject({ busy: null, error: ALONE });
-    expect(canSave(s, "alice_x")).toBe(false);
     expect(run([{ type: "set", draft: "a.com" }], s).error).toBeNull();
   });
 
@@ -38,7 +37,6 @@ describe("bioDomainReducer", () => {
     const s = run([{ type: "set", draft: " A.com " }, { type: "submit", username: "u" }]);
     expect(s.busy).toBe("save");
     expect(buildDomainPayload(s)).toEqual({ domain: "a.com" });
-    expect(canSave(s, "u")).toBe(false);
     for (const a of [{ type: "submit", username: "u" }, { type: "start", op: "check" }, { type: "start", op: "remove" }] as Action[]) {
       expect(run([a], s)).toBe(s);
     }

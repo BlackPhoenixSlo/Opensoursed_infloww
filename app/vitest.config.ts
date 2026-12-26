@@ -23,6 +23,7 @@ const SLOW_JSDOM = [
   "components/growth/ScriptsPage.test.tsx",
   "components/growth/SmartMessagesPage.test.tsx",
   "components/growth/VaultProPage.test.tsx",
+  "components/shell/AppShell.test.tsx",
 ];
 
 const defaultWorkers = resolveVitestMaxWorkers(process.argv, process.env);

@@ -1,4 +1,4 @@
-import { discountOptions } from "@/lib/ofMirrorOffers";
+import { discountOptions } from "@/lib/ofOfferRules";
 
 export function promoAudience(type: string | null | undefined): string {
   const t = new Set((type || "all").split(","));

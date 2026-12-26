@@ -7,13 +7,12 @@ import {
   chatDraftKey,
   collectMessage,
   loadChatDraft,
-  loadVaultPick,
   NO_CHAT,
   sendPath,
-  vaultPickKey,
   type PickedScript,
 } from "./ofMirrorChat";
 import { EMPTY_MESSAGE, type ChatContext, type ChatDraft } from "./ofMirrorChatShared";
+import { loadVaultPick, vaultPickKey } from "./ofMirrorPick";
 import { readPrice } from "./sendGuards";
 import { applyData } from "./ofMirrorData";
 import { bindWrites, localIso, READ_ONLY, SELECT_MODEL, TOO_SOON } from "./ofMirrorWrites";

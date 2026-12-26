@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -14,6 +13,7 @@ import assistant_evidence as ev
 import assistant_evidence_full_ai as fa_ev
 from auth import _actor_account_ids
 from db.engine import get_session
+from jsonsafe import load_dict as _payload
 from db.models import (
     Account, AiDecision, AutomationRule, Blacklist, Fan, FanReplyControl, FollowupState,
     List, ListMember, MassRun, Message, ScheduledJob, SkipList, Transaction,
@@ -454,14 +454,6 @@ async def _full_ai(account_id: str, fan, rows, fa_rules) -> fa_ev.FullAi:
 class _Dm(NamedTuple):
     created_at: datetime
     message_id: int
-
-
-def _payload(raw) -> dict:
-    try:
-        v = json.loads(raw or "{}")
-    except (ValueError, TypeError):
-        return {}
-    return v if isinstance(v, dict) else {}
 
 
 async def build(scoped: str, question: str) -> FanPack:

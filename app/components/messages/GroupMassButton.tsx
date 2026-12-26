@@ -51,18 +51,14 @@ export default function GroupMassButton({ accountId, disabled }: Props) {
         tagged = res?.rows_tagged ?? 0;
       }
       await qc.invalidateQueries({ queryKey: ["paid-messages"] });
-      if (typeof window !== "undefined") {
-        const tail = missing.length > 0 ? ` (skipped unreachable Cells: ${missing.join(", ")})` : "";
-        await ifAlert(
-          runs > 0
-            ? `Grouped ${runs} mass blast${runs === 1 ? "" : "s"} (${tagged} sends)${tail}.`
-            : `No new mass blasts to group${tail}.`,
-        );
-      }
+      const tail = missing.length > 0 ? ` (skipped unreachable Cells: ${missing.join(", ")})` : "";
+      await ifAlert(
+        runs > 0
+          ? `Grouped ${runs} mass blast${runs === 1 ? "" : "s"} (${tagged} sends)${tail}.`
+          : `No new mass blasts to group${tail}.`,
+      );
     } catch (e) {
-      if (typeof window !== "undefined") {
-        await ifAlert(`Couldn't group mass sends: ${(e as Error)?.message || "unknown error"}`);
-      }
+      await ifAlert(`Couldn't group mass sends: ${(e as Error)?.message || "unknown error"}`);
     } finally {
       setBusy(false);
     }

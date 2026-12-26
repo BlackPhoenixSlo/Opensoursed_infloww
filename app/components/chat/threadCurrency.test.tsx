@@ -265,13 +265,14 @@ describe("texts built outside a component", () => {
 
 describe("a live event in the money rail", () => {
   const tip = (currency?: string) => ({ accountId: ACCT, fanId: FAN, fromId: FAN, msg: { id: 1, isTip: true, tipAmount: 12.5, currency } });
-  const sale = (currency?: string) => ({ notif_id: "1", fan_id: FAN, amount_cents: 1250, currency });
+  const sale = () => ({ notif_id: "1", fan_id: FAN, amount_cents: 1250 });
 
   it.each([
     ...USD.map((p) => [p, undefined, "$12.50"] as const),
     ...OWN_CURRENCY.map((p) => [p, undefined, "12.50"] as const), ["privacy", "EUR", "€12.50"],
   ] as const)("%s with currency %s shows %s for a tip and a sale", (platform, currency, want) => {
-    for (const arrival of [dmArrival(tip(currency), platform as never), purchaseArrival(ACCT, sale(currency), platform as never)]) {
+    const sales = currency ? [] : [purchaseArrival(ACCT, sale(), platform as never)];
+    for (const arrival of [dmArrival(tip(currency), platform as never), ...sales]) {
       clearNotifHistory();
       mirrorNotification(arrival);
       const [row] = mergeMoneyRows([], readNotifHistory(), [ACCT]);

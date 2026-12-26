@@ -203,10 +203,9 @@ async def revenue(
         group_by=group_by, by_time=by_time, include_net=include_net,
         by_kind=by_kind, status=status, statuses=statuses,
     ), account_id=scope_aid))
-    if zone_id is not None:
-        entries = {aid: revenue_tick.uncounted_sales(aid) for aid in account_ids}
-        if uncounted := {aid: entry for aid, entry in entries.items() if entry is not None}:
-            out["uncounted"] = uncounted
+    entries = {aid: revenue_tick.uncounted_sales(aid, start, end) for aid in account_ids}
+    if uncounted := {aid: entry for aid, entry in entries.items() if entry is not None}:
+        out["uncounted"] = uncounted
     return out
 
 

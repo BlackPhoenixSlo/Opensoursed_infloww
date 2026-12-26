@@ -37,8 +37,6 @@ def _defaults() -> dict:
 
 
 def _validate_config(cfg: dict) -> dict:
-    if not isinstance(cfg, dict):
-        raise HTTPException(422, "config must be an object")
     out: dict[str, Any] = {}
     if "enabled" in cfg:
         out["enabled"] = bool(cfg["enabled"])
@@ -182,8 +180,7 @@ async def _upsert_config(s, account_id: str, payload: str, now: datetime) -> Non
 
 async def _effective_cfg(account_id: str, partial: dict) -> dict:
     merged = _defaults()
-    if isinstance(partial, dict):
-        merged.update(partial)
+    merged.update(partial)
     async with get_session() as s:
         row = await s.get(AccountAiConfig, account_id)
     merged["utc_offset"] = (row.utc_offset or 0) if row is not None else 0

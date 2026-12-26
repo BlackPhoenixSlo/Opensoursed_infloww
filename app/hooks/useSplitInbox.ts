@@ -54,14 +54,6 @@ export function useSplitInboxConfig(accountId: string | null, enabled = true): S
   return configOfSplit(q.data);
 }
 
-export function useCachedSplitInboxConfig(accountId: string | null): SplitInboxConfig | null {
-  const q = useQuery({
-    ...splitInboxQueryOptions(accountId),
-    enabled: false,
-  });
-  return configOfSplit(q.data);
-}
-
 export function useSplitInboxConfigs(
   accountIds: readonly string[], { enabled = true }: { enabled?: boolean } = {},
 ): ReadonlyMap<string, SplitInboxConfig> {

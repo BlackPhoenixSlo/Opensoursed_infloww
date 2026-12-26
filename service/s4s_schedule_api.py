@@ -14,7 +14,7 @@ import s4s_cells
 from s4s_common import _owner_context
 from s4s_media import TERMINAL_POST_JOBS, partner_media_refusal
 from s4s_requests_api import OPEN, _audit, _linked, _own_ids, _wire
-from shifts_api import _parse_range
+from shifts_common import parse_range as _parse_range
 
 
 router = APIRouter(prefix="/admin/s4s", tags=["s4s"])

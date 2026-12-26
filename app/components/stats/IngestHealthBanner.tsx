@@ -141,15 +141,8 @@ function AccountRow({ row }: { row: IngestAccountRow }) {
   const [scanUntil, setScanUntil] = useState<number>(0);
   const [scanFrom, setScanFrom] = useState<string | null>(null);
   const [collisionMsg, setCollisionMsg] = useState<string | null>(null);
-  const isScanning = scanUntil > 0 && Date.now() < scanUntil;
-
-  useEffect(() => {
-    if (!isScanning || scanFrom == null) return;
-    if (row.last_scan_at && row.last_scan_at > scanFrom) {
-      setScanUntil(0);
-      setScanFrom(null);
-    }
-  }, [row.last_scan_at, scanFrom, isScanning]);
+  const scanLanded = scanFrom != null && !!row.last_scan_at && row.last_scan_at > scanFrom;
+  const isScanning = scanUntil > 0 && Date.now() < scanUntil && !scanLanded;
 
   useEffect(() => {
     if (!isScanning) return;

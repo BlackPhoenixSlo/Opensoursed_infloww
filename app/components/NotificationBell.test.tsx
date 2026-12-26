@@ -580,7 +580,7 @@ describe("NotificationBell (OF mark-read)", () => {
   });
 
   it.each([
-    [["fansly"], "Fansly"], [["fanvue"], "Fanvue"], [["privacy"], "privacy.com.br"], [["onlyfans"], "OnlyFans"], [["onlyfans", "fansly"], "Fans"],
+    [["fansly"], "Fansly"], [["fanvue"], "Fanvue"], [["privacy"], "privacy.com.br"], [["onlyfans"], "OnlyFans"], [["onlyfans", "fansly"], "Fans"], [["newsite"], "Unknown platform"],
   ])("Creators on %j: the top bar tab and the Messages Pro pill say %s", async (platforms, name) => {
     scope.accountId = null;
     scope.accounts = platforms.map((platform, i) => ({ id: `acc-${i}`, nickname: `C${i}`, platform }));

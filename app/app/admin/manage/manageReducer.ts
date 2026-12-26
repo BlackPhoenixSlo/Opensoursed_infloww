@@ -1,6 +1,8 @@
-import type { AgencyKeyFacts } from "@/components/setup/AgencyKeyBadges";
+import type { AgencyKeyStatus } from "@/components/setup/AgencyKeyBadges";
 import type { Merged } from "@/lib/relayParts";
 import { errText } from "@/lib/errText";
+
+export type { AgencyKeyStatus };
 
 export interface AdminUserRow {
   id: string;
@@ -8,11 +10,6 @@ export interface AdminUserRow {
   created_at: string;
   last_seen_at: string;
   account_count: number;
-}
-
-export interface AgencyKeyStatus extends AgencyKeyFacts {
-  user_id: string;
-  username: string;
 }
 
 export type Pane = "grant" | "keys" | "delete" | "impersonate";

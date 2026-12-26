@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { accountWaitKey, controlWaitsHeld, controlWatch } from "./controlWait";
-import { askCells, cellBundle, cellQuietWait, setCellQuietMsForTests, useStreamReconnecting, cellIsDown, currentCellMap, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells, useGreyAccounts } from "./cellMap";
+import { askCells, cellBundle, cellQuietWait, setCellQuietMsForTests, useStreamReconnecting, cellIsDown, currentCellMap, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells, useInboxCellStatus } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
 import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
@@ -68,7 +68,7 @@ describe("a Cell back within 37 s shows nothing", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: false })));
     cells(new Set());
     await loadCellMap();
-    const hook = renderHook(() => ({ down: useDownCells(), grey: useGreyAccounts(), banner: useCellsUpdating(), held: useStreamReconnecting() }));
+    const hook = renderHook(() => ({ down: useDownCells(), grey: useInboxCellStatus(undefined).grey, banner: useCellsUpdating(), held: useStreamReconnecting() }));
     act(() => noteAccountRead("30", gone()));
     return hook;
   }
@@ -614,7 +614,7 @@ describe("slow Control is not a down Cell", () => {
     let everGrey = false;
     const hook = renderHook(() => {
       const d = useDownCells();
-      const g = useGreyAccounts();
+      const g = useInboxCellStatus(undefined).grey;
       if (d.length) everDown = true;
       if (g.size) everGrey = true;
       return d;
@@ -695,7 +695,7 @@ describe("slow Control is not a down Cell", () => {
   it("/auth/cells slower than 3.5 s: the old map stays, one retry, no grey", async () => {
     control();
     const m = await mapNow();
-    const grey = renderHook(() => useGreyAccounts());
+    const grey = renderHook(() => useInboxCellStatus(undefined).grey);
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     control({ cellsMs: 6_000 });
     fetched = [];

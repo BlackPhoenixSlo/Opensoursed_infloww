@@ -56,19 +56,25 @@ afterEach(() => {
 });
 
 function typeText(v: string) {
-  fireEvent.change(screen.getByPlaceholderText("Template text"), { target: { value: v } });
+  const el = screen.getByPlaceholderText("Enter your message...");
+  if (el instanceof HTMLTextAreaElement) {
+    fireEvent.change(el, { target: { value: v } });
+    return;
+  }
+  el.textContent = v;
+  fireEvent.input(el);
 }
 
 describe("TemplateDraftEditor", () => {
   it("renders an existing reply and saves the edited text with today's wire body", async () => {
     renderWithProviders(<Host edit={REPLY} />);
     fireEvent.click(screen.getByRole("button", { name: "open" }));
-    expect(screen.getByText("Edit saved reply")).toBeTruthy();
-    expect(screen.getByPlaceholderText("Template text")).toHaveValue("old");
-    expect(screen.getByRole("button", { name: "FREE" })).toBeTruthy();
+    expect(screen.getByPlaceholderText("Enter name")).toHaveValue("Hi");
+    expect(screen.getByPlaceholderText("Enter your message...")).toHaveTextContent("old");
+    expect(screen.getAllByRole("checkbox", { name: "Paid" })).toHaveLength(2);
 
     typeText("  new text  ");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put).toHaveBeenCalledWith("/admin/saved-replies/7", {
@@ -87,21 +93,21 @@ describe("TemplateDraftEditor", () => {
       notes: "note",
     }, { cellAccountId: "acc-a" });
     expect(post).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByText("Edit saved reply")).toBeNull());
+    await waitFor(() => expect(screen.queryByPlaceholderText("Enter name")).toBeNull());
   });
 
-  it("a new reply: Save disabled until text, then POSTs the empty-field defaults", async () => {
+  it("a new reply: OK disabled until name and text, then POSTs the defaults", async () => {
     renderWithProviders(<Host />);
     fireEvent.click(screen.getByRole("button", { name: "open" }));
-    expect(screen.getByText("New saved reply")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "OK" })).toBeDisabled();
 
+    fireEvent.change(screen.getByPlaceholderText("Enter name"), { target: { value: "Greeting" } });
     typeText("hello");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post).toHaveBeenCalledWith("/admin/saved-replies?account_id=acc-a", {
-      title: null, text: "hello", price: 0, locked_text: false, media: [], tagged_users: [], previews: [],
+      title: "Greeting", text: "hello", price: 0, locked_text: false, media: [], tagged_users: [], previews: [],
       gif_id: null, gif_url: null, script_id: null, script_step: null, tags: [], notes: "",
     });
   });
@@ -113,8 +119,9 @@ describe("TemplateDraftEditor", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     renderWithProviders(<Host />);
     fireEvent.click(screen.getByRole("button", { name: "open" }));
+    fireEvent.change(screen.getByPlaceholderText("Enter name"), { target: { value: "Greeting" } });
     typeText("hello");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
     expect(await screen.findByText(/Save failed: Text is too long/)).toBeTruthy();
   });
 

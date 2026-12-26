@@ -30,17 +30,9 @@ LAZY_UNNAMED_MAX_PROFILES = 3
 LAZY_NAMED_MIN_NEW_MSGS = 50
 LAZY_NAMED_MIN_AGE = timedelta(days=7)
 
-HTML_OPEN = "<"
-TAG_RE = re.compile(r"<[^>]+>")
+from of_coerce import strip_tags as strip_html
+
 WS_RE = re.compile(r"\s+")
-
-
-def strip_html(s: str | None) -> str:
-    if not s:
-        return ""
-    if HTML_OPEN not in s:
-        return s.strip()
-    return TAG_RE.sub("", s).strip()
 
 
 def clean_nickname(s: str | None) -> str:
@@ -144,9 +136,7 @@ def profile_is_stale(prev_count: int | None, last_gen_at: datetime | None,
         return True
     if new_msgs >= volume_cap:
         return True
-    if last_gen_at is not None and (now - last_gen_at) >= fresh_after:
-        return True
-    return False
+    return last_gen_at is not None and (now - last_gen_at) >= fresh_after
 
 
 def classic_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | None,

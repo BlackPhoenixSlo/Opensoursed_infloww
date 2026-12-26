@@ -5,13 +5,11 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCheck, Settings } from "lucide-react";
 
-import { useAccountRows } from "@/hooks/useAccountRow";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useMarkAllOfNotifsRead } from "@/hooks/useOfNotifCount";
 import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { markAllControl } from "@/components/notificationBellReducer";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
-import { PLATFORM_NAME, accountPlatform, copyPlatformName, useFallbackPlatform } from "@/lib/platform";
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { IfBody, IfButton, IfModal, IfTabs, InflowwPageHeader } from "@/components/ui/infloww";
 import { NotifSettingsPane } from "@/components/NotifSettingsPane";
@@ -23,6 +21,7 @@ import {
   NoFeedNote,
   Row as NotificationRow,
   useAccountLabelMap,
+  useFeedName,
   useNotificationFeed,
 } from "@/components/NotificationFeed";
 
@@ -49,12 +48,7 @@ export default function NotificationsPage() {
   const pageable = filter.type !== null;
   const feed = useNotificationFeed(filter.type, true, pageable ? pages : undefined);
   const targetAccountIds = feed.accountIds;
-  const accountRow = useAccountRows();
-  const sidebarPlatform = useFallbackPlatform();
-  const platformNames = new Set((targetAccountIds.length > 0 ? targetAccountIds : feed.historyAccountIds).map((id) => {
-    const row = accountRow(id) ?? activeAccounts.find((a) => a.id === id);
-    return PLATFORM_NAME[row ? accountPlatform(row) : sidebarPlatform];
-  }));
+  const feedName = useFeedName(targetAccountIds.length > 0 ? targetAccountIds : feed.historyAccountIds, " and ");
   const accountLabel = useAccountLabelMap(activeAccounts);
   const merged = pageable ? feed.rows : feed.rows.slice(0, NOTIF_ALL_CAP);
   const splitAccountIds = useMemo(() => [...new Set(merged.map((m) => m.accountId))].sort(), [merged]);
@@ -112,7 +106,7 @@ export default function NotificationsPage() {
 
       <IfBody>
         <section className="mx-auto max-w-[1000px]">
-          <h2 className="mb-2.5 text-[14px] font-semibold text-fg">{[...platformNames].join(" and ") || copyPlatformName(sidebarPlatform)} notifications</h2>
+          <h2 className="mb-2.5 text-[14px] font-semibold text-fg">{feedName} notifications</h2>
           {targetAccountIds.length === 0 && accountsLoading ? (
             <FeedStatus loading error={undefined} empty={false} size="page" />
           ) : targetAccountIds.length === 0 ? (

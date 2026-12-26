@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -8,11 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import uvicorn  # noqa: E402
 from fastapi import Query  # noqa: E402
+from sqlalchemy import event  # noqa: E402
+from sqlalchemy.util import await_only  # noqa: E402
 
 import server  # noqa: E402
 import split_inbox  # noqa: E402
 from auth import clamp_account_filter  # noqa: E402
+from db.engine import engine  # noqa: E402
 from events import js_safe_id  # noqa: E402
+
+VM_EVERY = 1000
 
 
 async def _pre_fix_chats_recent(
@@ -71,7 +78,24 @@ def install_pre_fix() -> None:
     routes.insert(at, routes.pop())
 
 
+def count_vm_steps(out: Path) -> None:
+    steps, hooked = itertools.count(), set()
+
+    def tick() -> int:
+        next(steps)
+        return 0
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def _hook(dbapi_conn, _rec, _proxy) -> None:
+        if id(dbapi_conn) not in hooked:
+            hooked.add(id(dbapi_conn))
+            await_only(dbapi_conn.driver_connection.set_progress_handler(tick, VM_EVERY))
+
+    signal.signal(signal.SIGUSR1, lambda *_: out.write_text(str(next(steps))))
+
+
 if __name__ == "__main__":
     if "--mutant" in sys.argv:
         install_pre_fix()
+    count_vm_steps(Path(sys.argv[2]))
     uvicorn.run(server.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")

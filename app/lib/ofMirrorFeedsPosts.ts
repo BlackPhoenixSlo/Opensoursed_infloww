@@ -6,7 +6,7 @@ import { stillUrl } from "@/lib/ofMedia";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { drawPostCard, stampMedia, viewerItems, visibleMedia, type CardViewer } from "@/lib/ofMirrorPostCard";
 import type { MirrorImg } from "@/lib/ofMirrorAvatar";
-import { applyMore, clock, dayOf, fill, fillGrid, linkUser, make, otherAvatar, photoGrid, plain, setOfText, stamp, track, userHref, valid, type MorePages } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, applyMore, clock, dayOf, fill, fillGrid, linkUser, make, otherAvatar, photoGrid, plain, setOfText, stamp, userHref, valid, type MorePages } from "@/lib/ofMirrorDom";
 import { fullDay, type MirrorPost } from "@/lib/ofMirrorFeedsShared";
 
 function fromNow(ms: number): string {
@@ -196,16 +196,7 @@ const HOME_FEED = ".b-feed-content .user_posts";
 export const COLUMN_FEED = ".l-main-content.m-r-side .g-page-content__body";
 
 export function applyFeedStatus(doc: Document, error: string | null, feed = HOME_FEED) {
-  const text = doc.querySelector<HTMLElement>(`${feed} > .empty-message > span`);
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading posts…" : `Could not load posts: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, doc.querySelector<HTMLElement>(`${feed} > .empty-message > span`), error, "posts");
 }
 
 export function applyHome(doc: Document, posts: MirrorPost[], authors: Record<string, OFUserMini>, tpl: Element, img: MirrorImg, me?: string, more?: MorePages) {

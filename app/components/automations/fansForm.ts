@@ -8,8 +8,7 @@ export type FansPick = { include: number[]; exclude: number[] };
 
 export type Action =
   | { type: "set"; id: number; side: FanSide }
-  | { type: "everyone" }
-  | { type: "reset"; stored: StoredFans };
+  | { type: "everyone" };
 
 export const initFans = (stored: StoredFans): FansPick =>
   ({ include: stored.include.filter((id) => !stored.exclude.includes(id)), exclude: [...stored.exclude] });
@@ -25,8 +24,6 @@ export function fansReducer(s: FansPick, a: Action): FansPick {
     }
     case "everyone":
       return { include: [], exclude: [...s.exclude] };
-    case "reset":
-      return initFans(a.stored);
   }
 }
 

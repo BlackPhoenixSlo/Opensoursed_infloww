@@ -894,7 +894,7 @@ FAULTS: dict[str, Fault] = {
     ), browser=((r"\bstaleTime:\s*0(?=\s*[,}])", "staleTime: 60000"),  # appliedQuery's own staleTime
                 (r"q\.isFetchedAfterMount\s*&&\s*!q\.isPlaceholderData", "true")),
         # next dev bundles appliedSettings.ts into each chunk the run loads: app/layout, app/page,
-        # settings/layout, settings/[tab]/page (one match per pattern per load of each).
+        # settings/layout, settings/preferences/page (one match per pattern per load of each).
         browser_files=4, ts_files=1),
     # slop/run 2026-11-07-ai-chatter-nav --break (the scenario's FAULT, client side): app/lib/nav.ts's
     # Full AI Chat link without `chatterHidden`, so a chatter's sidebar draws the owner-only page.

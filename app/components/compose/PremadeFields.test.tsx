@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { renderWithProviders } from "@/test-utils";
 import { PremadeFields } from "@/components/compose/PremadeFields";
 import { buildPayload, payloadToRow, rowReducer, type PremadePayload } from "@/components/compose/premadeRows";
-import { hasContent, type Kind } from "@/components/compose/payloadRules";
+import { sendGap, type Kind } from "@/components/compose/payloadRules";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(async () => []) } }));
 vi.mock("@/contexts/EmployeeContext", () => ({
@@ -41,7 +41,7 @@ function Harness({ kind, onComposePayload, initialPayload }: {
   return (
     <>
       <PremadeFields kind={kind} accountId="acct1" row={row} dispatch={dispatch} />
-      <button type="button" onClick={() => { const p = buildPayload(row, kind); if (hasContent(p, kind)) onComposePayload(p); }}>
+      <button type="button" onClick={() => { const p = buildPayload(row, kind); if (sendGap(p, kind) !== "content") onComposePayload(p); }}>
         Use in rule
       </button>
     </>

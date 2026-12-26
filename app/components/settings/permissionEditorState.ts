@@ -1,14 +1,13 @@
+import type { ManagerPlatform } from "@/lib/featureFlags";
 import {
-  FANSLY_PAGES,
-  FANVUE_PAGES,
   isDivider,
   isGroup,
   isPermissionPage,
   PERMISSION_PAGES,
-  PRIVACY_PAGES,
   SIDEBAR,
   type NavNode,
 } from "@/lib/nav";
+import { MANAGER_NAVS, type MANAGER_NAV_DATA } from "@/lib/navData";
 import { CARD_PERMISSIONS, pageCards } from "@/lib/dashboardCards";
 import { PAGE_ACTIONS, pageActions } from "@/lib/permissionActions";
 
@@ -24,8 +23,8 @@ export interface PermissionRole {
   disabled?: boolean;
 }
 
-export const PLATFORM_TABS = ["General", "OnlyFans", "Fansly", "Fanvue", "Privacy"] as const;
-export type PermissionTab = (typeof PLATFORM_TABS)[number];
+export type PermissionTab = "General" | "OnlyFans" | (typeof MANAGER_NAV_DATA)[ManagerPlatform]["tab"];
+export const PLATFORM_TABS: readonly PermissionTab[] = ["General", "OnlyFans", ...MANAGER_NAVS.map((m) => m.tab)];
 
 export interface PageItem {
   label: string;
@@ -86,18 +85,10 @@ export function permissionTabs(sidebar: NavNode[] = SIDEBAR): PermissionTabModel
   return [
     { tab: "General", entries: general },
     { tab: "OnlyFans", entries: onlyFans },
-    {
-      tab: "Fansly",
-      entries: [{ kind: "group", key: "Fansly:Fansly Manager", title: "Fansly Manager", pages: FANSLY_PAGES.map(({ label, href }) => ({ label, href })) }],
-    },
-    {
-      tab: "Fanvue",
-      entries: [{ kind: "group", key: "Fanvue:Fanvue Manager", title: "Fanvue Manager", pages: FANVUE_PAGES.map(({ label, href }) => ({ label, href })) }],
-    },
-    {
-      tab: "Privacy",
-      entries: [{ kind: "group", key: "Privacy:Privacy Manager", title: "Privacy Manager", pages: PRIVACY_PAGES.map(({ label, href }) => ({ label, href })) }],
-    },
+    ...MANAGER_NAVS.map(({ tab, group, pages }): PermissionTabModel => ({
+      tab,
+      entries: [{ kind: "group", key: `${tab}:${group}`, title: group, pages: pages.map(({ label, href }) => ({ label, href })) }],
+    })),
   ];
 }
 

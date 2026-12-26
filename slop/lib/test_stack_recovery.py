@@ -449,7 +449,7 @@ def test_prod_build_rewrite_is_noted_as_slops(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(stack.time, "sleep", lambda _: None)
     with pytest.raises(SystemExit, match="stop before next start"):
         s._prod_app({}, 0)
-    assert spawned and spawned[0][-2:] == ["build", "--turbopack"]
+    assert spawned and spawned[0][-2:] == ["build", "--webpack"]
     assert recovery.checkout_view(app, recovery.APP_FILES, app / ".next/slop.state.json") == {
         "tsconfig.json": b"original", "next-env.d.ts": None}
     s.__exit__(None, None, None)

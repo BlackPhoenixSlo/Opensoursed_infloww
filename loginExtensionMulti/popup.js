@@ -1,6 +1,5 @@
 const OF_URL = "https://onlyfans.com/";
 const LOGIN_URL = "https://onlyfans.com/";
-const REQUIRED_COOKIES = ["auth_id", "sess"];
 
 const $ = (id) => document.getElementById(id);
 const loginBtn = $("login-btn");
@@ -14,20 +13,30 @@ const toast = $("toast");
 
 let currentCapture = null;
 
+let errorShowing = false;
+
 function showToast(msg, kind = "ok") {
   toast.textContent = msg;
+  errorShowing = kind === "err";
   toast.classList.remove("show");
   toast.style.color = kind === "err" ? "var(--err)" : "var(--ok)";
   toast.style.background = kind === "err"
-    ? "rgba(248,81,73,0.12)"
-    : "rgba(46,160,67,0.12)";
+    ? "#2a1a1e"
+    : "#13231c";
   toast.style.borderColor = kind === "err"
     ? "rgba(248,81,73,0.4)"
     : "rgba(46,160,67,0.4)";
   void toast.offsetWidth;
   toast.classList.add("show");
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => toast.classList.remove("show"), 2500);
+  showToast._t = setTimeout(() => {
+    toast.classList.remove("show");
+    errorShowing = false;
+  }, kind === "err" ? 6000 : 3500);
+}
+
+function showAutoToast(msg) {
+  if (!errorShowing) showToast(msg);
 }
 
 function escapeHtml(s) {
@@ -68,7 +77,7 @@ function reasonOf(resp) {
   return (resp && resp.error) || NO_WORKER;
 }
 
-// 20 s per sendOnce, generous on purpose: a Fansly switch runs ensureTab twice (up to 8 s each); a timeout is retried, so ~60-80 s total
+// 20 s per sendOnce: a Fansly job can wait 5 s behind a stalled snapshot, then 8 s for a new tab and 5 s for its page script
 const SEND_TIMEOUT_MS = 20_000;
 
 function sendOnce(msg) {
@@ -157,7 +166,8 @@ async function renderAccountList(panel) {
           `<span class="sub-id">${escapeHtml(id)}</span></div>`
         : `<div class="id">${escapeHtml(id)}</div>`) +
       `<div class="when">${escapeHtml(fmtWhen(acct.savedAt))}</div>` +
-      (isActive ? `<span class="badge">active</span>` : btn("switch", "", "Use")) +
+      (isActive ? `<span class="badge">active</span>` : "") +
+      btn("switch", "", "Use") +
       btn("delete", "danger", "×", "Forget this login");
     panel.list.appendChild(row);
   }
@@ -180,6 +190,10 @@ function armDelete(panel, btn) {
   btn.__armTimer = setTimeout(() => disarmDelete(btn), 4000);
 }
 
+function reloadYourself(panel) {
+  return `Chrome could not reload ${panel.siteName}: reload that tab yourself`;
+}
+
 function wireAccountList(panel) {
   panel.list.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
@@ -196,11 +210,10 @@ function wireAccountList(panel) {
       const resp = await send({
         type: "account", action: "switch", platform: panel.platform, accountId,
       });
-      if (resp.ok) showToast(`Switched to ${name} — ${panel.siteName} reloading`);
-      else {
-        showToast("Switch failed: " + reasonOf(resp), "err");
-        btn.disabled = false;
-      }
+      btn.disabled = false;
+      if (!resp.ok) showToast("Switch failed: " + reasonOf(resp), "err");
+      else if (resp.reloaded) showToast(`Switched to ${name} — ${panel.siteName} reloading`);
+      else showToast(`Switched to ${name}. ${reloadYourself(panel)}`, "err");
       return;
     }
 
@@ -231,7 +244,8 @@ function wireSaveAndNext(panel, button) {
     button.disabled = true;
     const resp = await send({ type: "account", action: "save", platform: panel.platform });
     if (resp.ok) {
-      showToast(`Saved ${resp.savedAs} — sign in to the next one`);
+      if (resp.reloaded) showToast(`Saved ${resp.savedAs} — sign in to the next one`);
+      else showToast(`Saved ${resp.savedAs}. ${reloadYourself(panel)}, then sign in to the next one`, "err");
       renderAccountList(panel);
     // No answer does not mean nothing happened: the save may have committed and wiped the session
     } else if (resp.dead) {
@@ -241,16 +255,18 @@ function wireSaveAndNext(panel, button) {
       );
       renderAccountList(panel);
     } else {
-      showToast("Couldn't save: " + reasonOf(resp), "err");
+      showToast((resp.savedAs ? "" : "Couldn't save: ") + reasonOf(resp), "err");
       if (resp.savedAs) renderAccountList(panel);
     }
     setTimeout(() => (button.disabled = false), 600);
   });
 }
 
-async function focusOrOpen(url, match) {
+async function focusOrOpen(url, match, reload = false) {
   const tabs = await chrome.tabs.query({ url: match });
   if (tabs.length > 0) {
+    // Reload before focusing: showing another tab closes the popup and ends this function.
+    if (reload) await chrome.tabs.reload(tabs[0].id);
     await chrome.tabs.update(tabs[0].id, { active: true });
     await chrome.windows.update(tabs[0].windowId, { focused: true });
     return tabs[0];
@@ -261,22 +277,37 @@ async function focusOrOpen(url, match) {
 async function copyToClipboard(text, okMsg) {
   try {
     await navigator.clipboard.writeText(text);
-    showToast(okMsg);
-  } catch (_) {
-    const ta = document.createElement("textarea");
+    return showToast(okMsg);
+  } catch (_) {}
+  const ta = document.createElement("textarea");
+  let copied = false;
+  try {
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-    showToast(okMsg + " (fallback)");
+    copied = document.execCommand("copy");
+  } catch (_) {
+  } finally {
+    ta.remove();
   }
+  if (copied) showToast(okMsg + " (fallback)");
+  else showToast("Couldn't copy. Nothing new is on the clipboard, try again", "err");
 }
 
-const OF_PANEL = { platform: "onlyfans", siteName: "OnlyFans", list: accountsList };
+const OF_PANEL = {
+  platform: "onlyfans", siteName: "OnlyFans", list: accountsList,
+  store: "accounts", captureKey: "lastCapture", idOf: (cap) => cap?.headers?.["user-id"],
+};
 const FANSLY_PANEL = {
   platform: "fansly", siteName: "Fansly", list: $("fansly-accounts-list"),
+  store: "fanslyAccounts", captureKey: "lastFanslyCapture", idOf: (cap) => cap?.accountId,
 };
+
+// Not on every capture: the page stores one per request, and a re-render disarms a pending "Remove?".
+function listChanged(panel, changes) {
+  const cap = changes[panel.captureKey];
+  return !!changes[panel.store] || (!!cap && panel.idOf(cap.oldValue) !== panel.idOf(cap.newValue));
+}
 
 
 function renderStatus() {
@@ -359,15 +390,15 @@ async function init() {
     if (changes.lastCapture) {
       currentCapture = changes.lastCapture.newValue || null;
       renderStatus();
-      if (currentCapture) showToast("New capture stored");
+      if (currentCapture) showAutoToast("New capture stored");
     }
-    if (changes.accounts || changes.activeAccounts) renderAccountList(OF_PANEL);
+    if (listChanged(OF_PANEL, changes)) renderAccountList(OF_PANEL);
   });
 
   loginBtn.addEventListener("click", async () => {
     loginBtn.disabled = true;
     try {
-      await focusOrOpen(LOGIN_URL, "https://onlyfans.com/*");
+      await focusOrOpen(LOGIN_URL, "https://onlyfans.com/*", !currentCapture);
       showToast("OnlyFans opened — sign in, then return here");
     } catch (e) {
       showToast("Couldn't open OnlyFans: " + e.message, "err");
@@ -377,22 +408,16 @@ async function init() {
   });
 
   copyBtn.addEventListener("click", async () => {
-    if (!currentCapture) return;
-    const resp = await send({ type: "getCookies" });
+    const capture = currentCapture;
+    if (!capture) return;
+    const resp = await send({ type: "getCookies", userId: capture.headers["user-id"] });
     if (untrusted(resp)) {
-      showToast("Couldn't read cookies: " + reasonOf(resp), "err");
-      return;
-    }
-    const cookies = resp.cookies || [];
-    const names = new Set(cookies.map((c) => c.name));
-    const missing = REQUIRED_COOKIES.filter((n) => !names.has(n));
-    if (missing.length > 0) {
-      showToast("Missing cookies: " + missing.join(", ") + " — sign in first", "err");
+      showToast(reasonOf(resp), "err");
       return;
     }
     await copyToClipboard(
-      buildCurl(currentCapture, cookies),
-      "Curl copied — paste into the relay's Setup tab"
+      buildCurl(capture, resp.cookies),
+      "Curl copied — paste it on the relay's Creators page"
     );
   });
 
@@ -404,7 +429,7 @@ async function init() {
     }
     currentCapture = null;
     renderStatus();
-    showToast("Cleared — sign in again to re-capture");
+    showToast("Capture cleared. An OnlyFans tab that is still signed in will be captured again");
   });
 }
 
@@ -461,14 +486,14 @@ async function initFansly() {
     if (changes.lastFanslyCapture) {
       fanslyCapture = changes.lastFanslyCapture.newValue || null;
       renderFansly();
-      if (fanslyCapture) showToast("Fansly session captured");
+      if (fanslyCapture) showAutoToast("Fansly session captured");
     }
-    if (changes.fanslyAccounts || changes.activeAccounts) renderAccountList(FANSLY_PANEL);
+    if (listChanged(FANSLY_PANEL, changes)) renderAccountList(FANSLY_PANEL);
   });
 
   $("fansly-login-btn").addEventListener("click", async () => {
     try {
-      await focusOrOpen("https://fansly.com/", "https://fansly.com/*");
+      await focusOrOpen("https://fansly.com/", "https://fansly.com/*", !fanslyCapture);
       showToast("Fansly opened — sign in, then return");
     } catch (e) {
       showToast("Couldn't open Fansly: " + e.message, "err");
@@ -479,7 +504,7 @@ async function initFansly() {
     if (!fanslyCapture) return;
     await copyToClipboard(
       fanslySessionJson(fanslyCapture),
-      "Fansly session copied — paste into Setup (Fansly)"
+      "Fansly session copied — paste it on the relay's Creators page (Fansly)"
     );
   });
 
@@ -491,7 +516,7 @@ async function initFansly() {
     }
     fanslyCapture = null;
     renderFansly();
-    showToast("Fansly capture cleared");
+    showToast("Capture cleared. A Fansly tab that is still signed in will be captured again");
   });
 }
 
@@ -535,6 +560,21 @@ async function initPrivacy() {
     renderPrivacy();
   });
 
+  $("privacy-login-btn").addEventListener("click", async () => {
+    try {
+      const origins = ["https://privacy.com.br/*", "https://*.privacy.com.br/*"];
+      if (!(await chrome.permissions.request({ origins }))) {
+        throw new Error("Chrome was not allowed to read privacy.com.br");
+      }
+      const resp = await send({ type: "enablePrivacy" });
+      if (untrusted(resp)) throw new Error(reasonOf(resp));
+      await focusOrOpen("https://privacy.com.br/", origins);
+      showToast("privacy.com.br opened. Sign in, then return here");
+    } catch (e) {
+      showToast(e.message, "err");
+    }
+  });
+
   $("privacy-copy-btn").addEventListener("click", async () => {
     if (!privacyCapture) return;
     await copyToClipboard(
@@ -547,3 +587,4 @@ async function initPrivacy() {
 init();
 initFansly();
 initPrivacy();
+initExtras();

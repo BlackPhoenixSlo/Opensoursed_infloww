@@ -8,10 +8,10 @@ import { DeniedPagePanel } from "@/components/shell/DeniedPage";
 import { useFlags } from "@/components/shell/useFlags";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
-import { PRIVACY_MANAGER_GROUP, visibleLinks } from "@/lib/nav";
+import { MANAGER_GROUP, visibleLinks } from "@/lib/nav";
 import { withCreator } from "@/lib/mirrorFrame";
 
-const ENTRIES = PRIVACY_MANAGER_GROUP.children;
+const ENTRIES = MANAGER_GROUP.privacy.children;
 
 export default function Page() {
   return (

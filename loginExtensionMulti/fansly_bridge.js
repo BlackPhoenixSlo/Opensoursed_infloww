@@ -9,21 +9,17 @@
     const p = data.payload;
     if (!p.token || !p.accountId) return;
 
-    try {
-      chrome.runtime.sendMessage({ type: "fanslyCapture", payload: p });
-    } catch (_) {}
-
     chrome.storage.local.get(["lastFanslyCapture"]).then((cur) => {
       // merge so a header-only refresh never wipes an earlier fuller capture
       const prev = (cur && cur.lastFanslyCapture) || {};
-      // never carry one account's handle onto another's capture
+      // never carry one account's handle or session id onto another's capture
       const sameAcct = !prev.accountId
         || String(prev.accountId) === String(p.accountId || "");
       chrome.storage.local.set({
         lastFanslyCapture: {
           platform: "fansly",
           token: p.token || prev.token || null,
-          id: p.id || prev.id || null,
+          id: p.id || (sameAcct ? prev.id : null) || null,
           accountId: p.accountId || prev.accountId || null,
           username: p.username || (sameAcct ? prev.username : null) || null,
           displayName: p.displayName || (sameAcct ? prev.displayName : null) || null,

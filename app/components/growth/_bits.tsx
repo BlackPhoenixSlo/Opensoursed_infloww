@@ -7,12 +7,6 @@ import { errText } from "@/lib/errText";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 export { useIfConfirm } from "@/hooks/useIfConfirm";
-export { Field, NumInput } from "@/components/ui/fields";
-
-export function fmtUsd(cents: number): string {
-  return `$${(Math.max(0, cents) / 100).toFixed(2)}`;
-}
-
 
 export const errMsg = (e: unknown, fallback: string) => errText(e, fallback);
 

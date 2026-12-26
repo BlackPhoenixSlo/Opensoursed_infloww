@@ -191,13 +191,6 @@ def test_intake_admit_of_creator_on_another_cell_takes_it_over():
     assert calls == [("onlyfans", PLACED)]
 
 
-def test_intake_cell_named_in_placement():
-    with _cell("s02", "s02"):
-        assert cr._intake_cell() == "s02"
-    with _cell("s02", None):
-        assert cr._intake_cell() is None
-
-
 def test_intake_platform_collision_and_prerestart_placement():
     accounts.account_dir(PLACED_HERE).mkdir(parents=True, exist_ok=True)
     accounts.account_dir(COLLIDE).mkdir(parents=True, exist_ok=True)
@@ -490,7 +483,6 @@ if __name__ == "__main__":
         test_grant_intake_first_owner_then_only_a_proven_login_takes_over,
         test_takeover_endpoint_moves_creator_placed_on_another_cell,
         test_intake_admit_of_creator_on_another_cell_takes_it_over,
-        test_intake_cell_named_in_placement,
         test_intake_platform_collision_and_prerestart_placement,
         test_pending_refuses_unproven_hijack_and_active_retries_with_saved_principal,
         test_refused_reservation_rolls_back_grant_transfer_atomically,

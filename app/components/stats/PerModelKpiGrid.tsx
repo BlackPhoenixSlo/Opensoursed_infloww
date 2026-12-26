@@ -13,8 +13,8 @@ import { useAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 import { accountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
-import { withUncountedIn } from "@/components/home/reportsMath";
-import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
+import { UncountedSales } from "@/components/ui/UncountedSales";
+import { nothingCounted, withUncountedIn } from "@/lib/uncounted";
 import { NSS_KEYS, nssPct, nssTip } from "@/components/home/newSubsSpent";
 import {
   fetchPerModelCardsRefresh,
@@ -77,7 +77,7 @@ function PerModelKpiGrid({ from, to }: Props) {
   );
 
   const data: PerModelResp | undefined = q.data;
-  const models = useMemo(() => withUncountedIn(data?.per_model ?? [], from, to), [data, from, to]);
+  const models = useMemo(() => withUncountedIn(data?.per_model ?? [], to), [data, to]);
   const anyRefreshing = models.some((m) => m.card?.refreshing);
 
   useEffect(() => {

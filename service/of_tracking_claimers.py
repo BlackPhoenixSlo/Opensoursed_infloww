@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -12,6 +12,7 @@ import automation_executor as ax
 import platforms
 from db.engine import get_session
 from db.models import LinkClaimer, LinkMeta
+from isotime import parse_iso as parse_of_time
 from of_promos import safe_int
 
 log = logging.getLogger("of-relay.of_tracking_api")
@@ -60,17 +61,6 @@ def lock(account_id: str) -> asyncio.Lock:
 
 def walk_lock(account_id: str) -> asyncio.Lock:
     return _WALK_LOCKS.setdefault(account_id, asyncio.Lock())
-
-
-def parse_of_time(v: Any) -> datetime | None:
-    if not v or not isinstance(v, str):
-        return None
-    try:
-        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    # OF endDate comes zoneless but is UTC (measured on a UTC+2 creator).
-    return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
 
 
 # OF dates no claim; subscribedByExpireDate is the fan's first subscribe + 10 years (UTC, measured within 1 s).

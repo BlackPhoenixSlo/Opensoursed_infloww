@@ -4,43 +4,14 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import { cn } from "@/lib/utils";
+import { createVisibilityObserver, subscribeVis } from "./gifVisibility";
 import { GIF_LOOP_INIT, MAX_GIF_LOOPS, gifLoopReducer, gifMounted, gifSlots, gifVisible } from "./vaultGifLoopState";
 
 const slots = gifSlots(MAX_GIF_LOOPS);
 export const GIF_ATTACH_DELAY_MS = 180;
 export const GIF_THUMBS_WAIT_CAP_MS = 1800;
 const THUMB_POLL_MS = 80;
-const visSyncs = new Set<() => void>();
-const onVisChange = () => { for (const fn of [...visSyncs]) fn(); };
-function subscribeVis(fn: () => void): () => void {
-  if (visSyncs.size === 0) document.addEventListener("visibilitychange", onVisChange);
-  visSyncs.add(fn);
-  return () => {
-    visSyncs.delete(fn);
-    if (visSyncs.size === 0) document.removeEventListener("visibilitychange", onVisChange);
-  };
-}
-
-let sharedIo: IntersectionObserver | null = null;
-const ioCallbacks = new Map<Element, (visible: boolean) => void>();
-function observeGif(el: Element, cb: (visible: boolean) => void): () => void {
-  if (typeof IntersectionObserver === "undefined") return () => {};
-  if (!sharedIo) {
-    sharedIo = new IntersectionObserver((entries) => {
-      for (const e of entries) ioCallbacks.get(e.target)?.(e.isIntersecting);
-    });
-  }
-  ioCallbacks.set(el, cb);
-  sharedIo.observe(el);
-  return () => {
-    ioCallbacks.delete(el);
-    sharedIo?.unobserve(el);
-    if (ioCallbacks.size === 0 && sharedIo) {
-      sharedIo.disconnect();
-      sharedIo = null;
-    }
-  };
-}
+const observeGif = createVisibilityObserver();
 
 function hoverOnlyLoop(): boolean {
   if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;

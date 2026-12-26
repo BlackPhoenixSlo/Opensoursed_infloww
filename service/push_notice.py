@@ -75,14 +75,24 @@ def _round_half_up(x: float) -> int:
     return math.floor(x + 0.5)
 
 
-def fmt_price(cents: Any) -> str:
+_SIGNS = {"USD": "$", "BRL": "R$", "EUR": "€", "GBP": "£", "MXN": "MX$"}
+
+
+def fmt_price(cents: Any, currency: str | None = "USD") -> str:
     n = _js_number(cents)
     if n is None:
         return "—"
     c = int(math.copysign(_round_half_up(abs(n)), n))
     a = abs(c)
-    s = f"{a // 100:,}" if a % 100 == 0 else f"{a / 100:,.2f}"
-    return f"{'-' if c < 0 else ''}${s}"
+    s = f"{a // 100:,}" if a % 100 == 0 and currency in (None, "USD") else f"{a / 100:,.2f}"
+    sign = _SIGNS.get(currency, f"{currency} ") if currency else ""
+    return f"{'-' if c < 0 else ''}{sign}{s}"
+
+
+def money_row(frame: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    msg = frame.get("api2_chat_message")
+    row = msg if isinstance(msg, Mapping) and msg.get("isTip") else frame.get("purchase_notified")
+    return row if isinstance(row, Mapping) else None
 
 
 _COMPONENT_SAFE = "!~*'()"
@@ -201,7 +211,7 @@ def resolve_sender(notice: Notice, fan: FanNames | None) -> Notice:
                    href=notification_href(notice.account_id, user, refresh=notice.type_key in MONEY))
 
 
-def _dm(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
+def _dm(aid: str, frame: Mapping[str, Any], currency: str | None) -> list[Notice]:
     msg = frame.get("api2_chat_message")
     if not isinstance(msg, Mapping) or msg.get("id") is None:
         return []
@@ -215,7 +225,7 @@ def _dm(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
     if msg.get("isTip"):
         amt = next((n for n in (_js_number(msg.get("tipAmount")), _js_number(msg.get("price")))
                     if n is not None and n > 0), None)
-        text = f"Tipped you {fmt_price(_round_half_up(amt * 100))}" if amt is not None else "Sent you a tip"
+        text = f"Tipped you {fmt_price(_round_half_up(amt * 100), currency)}" if amt is not None else "Sent you a tip"
         type_key = "tip"
     else:
         text = render_text(msg.get("text").strip() if isinstance(msg.get("text"), str) else "")
@@ -228,14 +238,14 @@ def _dm(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
     return [replace(_notice(aid, "m" + _js_str(msg.get("id")), type_key, type_key, user, text, href, at_ms), sender=fu)]
 
 
-def _purchase(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
+def _purchase(aid: str, frame: Mapping[str, Any], currency: str | None) -> list[Notice]:
     p = frame.get("purchase_notified")
     if not isinstance(p, Mapping) or not p.get("notif_id") or not is_fan_id(p.get("fan_id")):
         return []
     sender = {**p, "id": p["fan_id"]}
     user = _named_user(sender)
     cents = _js_number(p.get("amount_cents"))
-    text = f"Unlocked your PPV — {fmt_price(cents)}" if cents is not None and cents > 0 else "Unlocked your PPV"
+    text = f"Unlocked your PPV — {fmt_price(cents, currency)}" if cents is not None and cents > 0 else "Unlocked your PPV"
     href = notification_href(aid, user, refresh=True)
     at_ms = _at_ms(p.get("created_at"), frame)
     return [replace(_notice(aid, _js_str(p.get("notif_id")), "purchases", "purchases", user, text, href, at_ms),
@@ -283,7 +293,7 @@ def _toast(aid: str, t: Any, frame: Mapping[str, Any]) -> Notice | None:
     return replace(n, new_sub=True) if is_new_sub(t) else n
 
 
-def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
+def notices_for(frame: Mapping[str, Any], currency: str | None = "USD") -> list[Notice]:
     if not isinstance(frame, Mapping) or frame.get("__agency") is not None:
         return []
     aid = frame.get("__account_id")
@@ -291,9 +301,9 @@ def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
         return []
     aid = str(aid)
     if "api2_chat_message" in frame:
-        return _dm(aid, frame)
+        return _dm(aid, frame, currency)
     if "purchase_notified" in frame:
-        return _purchase(aid, frame)
+        return _purchase(aid, frame, currency)
     toasts = frame.get("toasts")
     if isinstance(toasts, list):
         return [n for t in toasts if (n := _toast(aid, t, frame)) is not None]

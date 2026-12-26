@@ -16,8 +16,9 @@ import client_pool
 import model_card_snapshot as mcs
 import of_stats_daily as osd
 import platforms
-from cadence import boot_grace
+from cadence import run_periodic
 from db.engine import get_session
+from isotime import parse_iso as _parse_iso
 from db.models import Account
 
 log = logging.getLogger("of-relay.model_card_refresh")
@@ -58,16 +59,6 @@ def stagger_offset_s(account_id: str, period_s: int = COUNTS_TTL_S) -> int:
 
 def is_refreshing(account_id: str) -> bool:
     return any(aid == account_id and not t.done() for (aid, _), t in list(_INFLIGHT.items()))
-
-
-def _parse_iso(val: str | None) -> datetime | None:
-    if not val:
-        return None
-    try:
-        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
-    except ValueError:
-        return None
 
 
 def _is_stale(ts_iso: str | None, ttl_s: int, now: datetime) -> bool:
@@ -257,12 +248,5 @@ async def tick(*, now: datetime | None = None) -> list[tuple[str, str]]:
 
 
 async def run_loop() -> None:
-    await boot_grace(BOOT_GRACE_S, name="model-card-refresh")
-    while True:
-        try:
-            await tick()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("model-card-refresh tick failed")
-        await asyncio.sleep(TICK_S)
+    await run_periodic(lambda: tick(), TICK_S, logger=log, error_msg="model-card-refresh tick failed",
+                       level=logging.ERROR, boot_grace_s=BOOT_GRACE_S, name="model-card-refresh")

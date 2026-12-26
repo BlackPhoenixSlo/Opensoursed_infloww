@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { mirrorImg } from "@/lib/ofMirrorAvatar";
 import { mirrorQuery, rowsOf } from "@/lib/ofMirrorData";
-import { own } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, own } from "@/lib/ofMirrorDom";
 import { closeMenu } from "@/lib/ofMirrorMenu";
 import { applyFormsEmpty, applyTagRows, LIST_ROW, markTagTabs, TAG_SORT_LABELS, tagHref, tagRowMenu, tagsRoute, tagViewClick, tagViewOf, type TagView } from "@/lib/ofMirrorPost";
 import { note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
@@ -103,23 +103,14 @@ export function useOfReleaseForms(frameRef: RefObject<HTMLIFrameElement | null>,
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
+    return bindMirrorFrame(frame, (doc) => {
       const handlers: ReleaseFormsHandlers | null = accountId
         ? {
             navigate: (href) => router.push(href),
             toggleTag: (body) => relay.patch("/api/of/v2/release-forms/toggle-show", body, { accountId }),
           }
         : null;
-      unbind = doc?.body ? bindReleaseForms(doc, { handlers, items, view: tagViewOf(new URLSearchParams(query)), accountId }) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      return bindReleaseForms(doc, { handlers, items, view: tagViewOf(new URLSearchParams(query)), accountId });
+    });
   }, [frameRef, src, on, accountId, router, items, query]);
 }

@@ -3,21 +3,13 @@
 
 import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
-import { applyMore, clock, dayOf, dropClass, fill, make, plain, stamp, track, valid, type MorePages } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, applyMore, clock, dayOf, dropClass, fill, make, plain, stamp, track, valid, type MorePages } from "@/lib/ofMirrorDom";
 import { fullDay, wallClock } from "@/lib/ofMirrorFeedsShared";
 import { fanDescription, type StatementUser } from "@/lib/ofMirrorFanInfo";
 
 export function applyStatementsStatus(doc: Document, error: string | null) {
   const text = [...doc.querySelectorAll<HTMLElement>(".b-table tbody > tr .empty-message > span")].find((s) => !s.closest("[style*='none']"));
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading…" : `Could not load: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, text, error);
 }
 
 export interface Transaction {

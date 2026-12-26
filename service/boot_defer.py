@@ -170,18 +170,10 @@ async def stop() -> None:
     _hook_tasks.clear()
 
 
-def _should_track(path: str) -> bool:
-    return not path.startswith(_IGNORE_PREFIXES)
-
-
-def _is_screen(path: str) -> bool:
-    return path.startswith(_SCREEN_PREFIXES)
-
-
 @contextlib.contextmanager
 def track_request(path: str):
     global _in_flight, _first_screen_seen, _settle_handle
-    if _released or not _armed or not _should_track(path):
+    if _released or not _armed or path.startswith(_IGNORE_PREFIXES):
         yield
         return
     _in_flight += 1
@@ -192,7 +184,7 @@ def track_request(path: str):
         yield
     finally:
         _in_flight = max(0, _in_flight - 1)
-        if _is_screen(path):
+        if path.startswith(_SCREEN_PREFIXES):
             _first_screen_seen = True
         if _first_screen_seen and _in_flight == 0 and _armed and not _released and _loop is not None:
             if _settle_handle is not None:

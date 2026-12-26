@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import { createPortal } from "react-dom";
 
 import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
+import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import { loadFavourites } from "@/lib/emojiFavourites";
 import { cn } from "@/lib/utils";
 import { CATEGORIES } from "./emojiData";
-import { placeEmojiPopover, type PopoverCoords } from "./emojiPopover";
-import { emojiPickerReducer, filterEmojis, initialPickerState, tabEmojis } from "./emojiPickerReducer";
+import { EMOJI_PANEL_SIZE, emojiPickerReducer, filterEmojis, initialPickerState, tabEmojis } from "./emojiPickerReducer";
 import { loadRecents, pushRecent, subscribeRecents } from "./emojiRecents";
 import { useInflowwPalette } from "./InflowwPalette";
 
@@ -67,7 +67,7 @@ export function EmojiPickerPopover({
     const update = () => {
       const r = anchorRef.current?.getBoundingClientRect();
       if (!r) return;
-      setCoords(placeEmojiPopover(r, { width: window.innerWidth, height: window.innerHeight }, align));
+      setCoords(anchorPanel(r, EMOJI_PANEL_SIZE, { width: window.innerWidth, height: window.innerHeight }, align));
     };
     update();
     window.addEventListener("resize", update);

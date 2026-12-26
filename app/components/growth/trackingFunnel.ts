@@ -29,9 +29,8 @@ export function summarizeTrackingFunnel(links: OfTrackingLink[], pending = 0): T
     }
     const countedShort = hasCounted && l.fans_counted! < l.subscribers;
     const missingCounts = !hasSpend || !hasCounted;
-    if (l.subscribers > 0 && (missingCounts || countedShort || !!l.pre_ledger)) {
-      spendPartial = true;
-    } else if (hasSpend && (!hasCounted || !!l.pre_ledger)) {
+    if ((l.subscribers > 0 && (missingCounts || countedShort || !!l.pre_ledger))
+      || (hasSpend && (!hasCounted || !!l.pre_ledger))) {
       spendPartial = true;
     }
   }

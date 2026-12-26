@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Mapping
 import app_open_warm
 import badge_reads_decide as decide
 import badge_watch
+import cadence
 import event_transcode_decide as td
 import events
 import of_call_counter
@@ -273,11 +274,8 @@ def on_mute(aid: str, chat_id: int, muted: bool) -> None:
 def request_window_read(account_id: str) -> None:
     if not ENABLED:
         return
-    try:
-        with _lock:
-            _queued.add(str(account_id))
-    except Exception:  # noqa: BLE001 — the frame path must not stop on a re-read ask
-        log.warning("badge_reads_queue_ask_failed account=%s", account_id, exc_info=True)
+    with _lock:
+        _queued.add(str(account_id))
 
 
 def _refresh_proxy_down(pumped: frozenset[str], now: int) -> None:
@@ -768,16 +766,7 @@ async def _queue_read(account_id: str) -> None:
 
 
 async def _loop() -> None:
-    import boot_defer
-    await boot_defer.wait_ready()
-    while True:
-        try:
-            await tick()
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001
-            log.warning("badge_reads_tick_failed", exc_info=True)
-        await asyncio.sleep(TICK_S)
+    await cadence.run_periodic(lambda: tick(), TICK_S, logger=log, error_msg="badge_reads_tick_failed", wait_ready=True)
 
 
 def start() -> asyncio.Task | None:

@@ -8,7 +8,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { mirrorQuery, USER_LISTS } from "@/lib/ofMirrorDataQueries";
 import { folderSortOf, listSubline, showListSort, sortFolders, withListSort, type FolderSort, type UserList } from "@/lib/ofMirrorDataLists";
 import { rowsOf } from "@/lib/ofMirrorPaging";
-import { own, setAttr, setText, track } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, own, setAttr, setText, track } from "@/lib/ofMirrorDom";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 
 export const PIN_PAGE = "/of-manager/home/state-feed-tabs-edit";
@@ -114,18 +114,8 @@ export function useOfPinHome(frameRef: RefObject<HTMLIFrameElement | null>, src:
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !page) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return void (unbind = undefined);
-      unbind = bindPinHome(doc, { scoped: !!accountId, lists: rows, error, sort: { sort: fsort, order: forder }, navigate: (href) => router.push(href) });
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) =>
+      bindPinHome(doc, { scoped: !!accountId, lists: rows, error, sort: { sort: fsort, order: forder }, navigate: (href) => router.push(href) }),
+    );
   }, [frameRef, page, accountId, rows, error, fsort, forder, router]);
 }

@@ -21,6 +21,7 @@ import login_throttle
 from db.engine import get_session
 from db.models import Chatter, ChatterUser, User
 from brand import BRAND_NAME
+from of_coerce import json_list
 from session_stamps import now_ms, sign
 
 ISSUER = BRAND_NAME
@@ -89,11 +90,7 @@ def new_recovery_codes() -> tuple[list[str], str]:
 
 
 def stored_codes(stored: str | None) -> list[str]:
-    try:
-        loaded = json.loads(stored) if stored else []
-    except ValueError:
-        return []
-    return [h for h in loaded if isinstance(h, str)] if isinstance(loaded, list) else []
+    return [h for h in json_list(stored) if isinstance(h, str)]
 
 
 def remaining_after(stored: str | None, code: str) -> str | None:

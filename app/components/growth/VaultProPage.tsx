@@ -71,7 +71,7 @@ function VaultHeader({ panels, onToggle }: {
     <header>
       <div className="flex items-center gap-2 flex-wrap">
         <h1 className="text-2xl font-semibold mr-1">Vault Pro</h1>
-        <AccountChips variant="select" accountId={accountId} accounts={accounts} onChange={setAccountId} />
+        <AccountChips accountId={accountId} accounts={accounts} onChange={setAccountId} />
         {accountId !== null && (
           <div className="flex items-center gap-2 ml-auto">
             <PanelToggle open={panels.addMedia} onClick={() => onToggle("addMedia")} icon={<Plus size={14} aria-hidden />} label="Add media" />

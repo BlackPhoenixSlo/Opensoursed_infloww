@@ -7,23 +7,15 @@ import {
   bindOffers,
   bindPromotionDialog,
   bindTrialDialog,
-  bundleBody,
-  bundleOptions,
   collectBundle,
   collectPromotion,
   collectTrial,
-  discountDisabled,
-  discountOptions,
   replaceText,
   shareDialog,
-  TRIAL_DURATIONS,
-  trialBody,
   trialHref,
   trialPick,
   trialsRoute,
   trialViewOf,
-  type BundleForm,
-  type TrialForm,
   AFTER_NEW_POST_PROMOTION,
   AFTER_NEW_POST_TRIAL,
   applyOfferTiles,
@@ -33,6 +25,7 @@ import {
   PROMOTION_MODAL,
   TRIAL_MODAL,
 } from "./ofMirrorOffers";
+import { bundleBody, bundleOptions, discountDisabled, discountOptions, TRIAL_DURATIONS, trialBody, type BundleForm, type TrialForm } from "./ofOfferRules";
 import { promotionBody, type PromotionForm } from "./ofPromotionForm";
 import { NOT_YET, SUBMITS } from "./ofMirrorWrites";
 import { applyPromotions } from "./ofMirrorFeedsStrip";

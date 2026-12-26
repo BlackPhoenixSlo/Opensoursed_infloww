@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
-import { mediaProcessing, nextRetryDelay, processingKey, RETRY_AT_MS, useMediaReadyRetry } from "./useMediaReadyRetry";
+import { inMediaWait, mediaProcessing, nextRetryDelay, RETRY_AT_MS, useMediaReadyRetry } from "./useMediaReadyRetry";
 
 const NOW = Date.parse("2026-12-12T05:05:40Z");
 const fresh = { url: null as unknown as string };
@@ -25,18 +25,15 @@ describe("mediaProcessing", () => {
   ])("%s", (_n, m, want) => expect(mediaProcessing(m)).toBe(want));
 });
 
-describe("processingKey", () => {
-  it.each<[string, OFMessage[], string]>([
-    ["fresh sent voice", [msg()], "101"],
-    ["settled voice", [settled()], ""],
-    ["optimistic row waits for receipt", [msg({ _pending: true, _tempId: -1 })], ""],
-    ["optimistic row not yet reconciled", [msg({ id: -1, _tempId: -1 })], ""],
-    ["send receipt keeps its _tempId", [msg({ _tempId: -1, _pending: false })], "101"],
-    ["failed row", [msg({ _failed: true })], ""],
-    ["older than 10 min", [msg({ createdAt: "2026-12-12T04:50:00Z" })], ""],
-    ["text only", [msg({ media: [] })], ""],
-    ["two waiting", [msg(), msg({ id: 102 })], "101,102"],
-  ])("%s", (_n, list, want) => expect(processingKey(list, NOW)).toBe(want));
+describe("inMediaWait", () => {
+  it.each<[string, OFMessage, boolean]>([
+    ["fresh sent voice", msg(), true],
+    ["optimistic row waits for receipt", msg({ _pending: true, _tempId: -1 }), false],
+    ["optimistic row not yet reconciled", msg({ id: -1, _tempId: -1 }), false],
+    ["send receipt keeps its _tempId", msg({ _tempId: -1, _pending: false }), true],
+    ["failed row", msg({ _failed: true }), false],
+    ["older than 10 min", msg({ createdAt: "2026-12-12T04:50:00Z" }), false],
+  ])("%s", (_n, m, want) => expect(inMediaWait(m, NOW)).toBe(want));
 });
 
 describe("nextRetryDelay", () => {

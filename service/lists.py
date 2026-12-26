@@ -214,10 +214,7 @@ async def _sync_do_not_mass(account_id: str, fan_id: int, name: str, *, add: boo
         of_synced = False
         log.warning("mass_exclude[%s]: OF sync failed (local change kept) account=%s fan=%s",
                     name, account_id, fan_id, exc_info=True)
-    try:
-        relay_cache.invalidate_user(account_id, fan_id)
-    except Exception:  # noqa: BLE001
-        log.debug("get_user invalidation skipped", exc_info=True)
+    relay_cache.invalidate_user(account_id, fan_id)
 
     return {"do_not_mass": add, "of_synced": of_synced, "of_list_id": target_of_list_id}
 

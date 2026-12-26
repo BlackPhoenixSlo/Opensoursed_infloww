@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
-import { own } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, own } from "@/lib/ofMirrorDom";
 import { applyListRows, folderSortOf, showListSort, sortFolders, withListSort, type FolderSort } from "@/lib/ofMirrorDataLists";
 import { ofMeQuery, type OfMe } from "@/lib/ofMirrorIdentity";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
@@ -634,13 +634,9 @@ export function useOfChats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     const frame = frameRef.current;
     if (!frame || !page) return;
     const v = chatsView(new URLSearchParams(viewKey));
-    let unbind: (() => void) | undefined;
     const writes = accountId ? chatsWrites(accountId, qc) : null;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return void (unbind = undefined);
-      unbind = bindChatList(doc, {
+    return bindMirrorFrame(frame, (doc) =>
+      bindChatList(doc, {
         view: v,
         chat,
         me,
@@ -650,13 +646,7 @@ export function useOfChats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
         writes,
         confirm: (text) => window.confirm(text),
         navigate: (href, replace) => (replace ? router.replace(href) : router.push(href)),
-      });
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      }),
+    );
   }, [frameRef, src, page, accountId, chat, viewKey, select, fsort, forder, me, folders, qc, router]);
 }

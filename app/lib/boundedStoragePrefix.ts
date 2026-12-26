@@ -228,19 +228,6 @@ export function noteStorageRead(prefix: string, key: string): void {
   }
 }
 
-export function touchStorageKey(
-  prefix: string,
-  key: string,
-  cap: number,
-  storage: Storage | null = typeof window !== "undefined" ? window.localStorage : null,
-): void {
-  if (!storage || cap <= 0 || !key.startsWith(prefix)) return;
-  const suffix = key.slice(prefix.length);
-  const order = readOrder(storage, prefix).filter((s) => s !== suffix);
-  order.push(suffix);
-  writeOrder(storage, prefix, order, cap);
-}
-
 export interface TrimStorageOptions {
   canEvict?: (key: string, storage: Storage) => boolean;
 }

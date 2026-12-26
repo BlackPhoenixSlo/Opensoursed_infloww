@@ -4,7 +4,8 @@
 import type { LucideIcon } from "lucide-react";
 
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
-import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
+import { UncountedSales } from "@/components/ui/UncountedSales";
+import { nothingCounted } from "@/lib/uncounted";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { type Gran, LineChart, fmtDollars } from "@/components/stats/chart";
 import ExportMenu, { type ExportChoice } from "@/components/stats/ExportMenu";

@@ -149,11 +149,11 @@ async def case_several_rooms_with_missed_messages_send_one_resync():
     assert len(_resyncs(got["tab"])) == 1, got
 
 
-async def case_one_missed_message_sends_no_resync():
+async def case_one_new_message_maybe_more_behind_it_sends_one_resync():
     one = tw.rooms(tw.room(FAN, 26, sender=FAN, unread=1), tw.room(FAN_B, 11, sender=FAN_B, unread=4))
     got, _ = await _pump(RECONNECT, [BASE, one])
     assert _ids(got["tab"]) == [tw.wid(tw.oid(26))], got
-    assert _resyncs(got["tab"]) == [], got
+    assert _resyncs(got["tab"]) == [{"resync": {}, "accounts": [AID], "__account_id": AID}], got
 
 
 async def case_the_first_connect_sends_no_resync():

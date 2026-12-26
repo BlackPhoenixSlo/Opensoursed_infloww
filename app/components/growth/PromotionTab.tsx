@@ -23,7 +23,7 @@ import SubscriptionBundles from "@/components/growth/SubscriptionBundles";
 import OfferClaimers from "@/components/growth/OfferClaimers";
 import { DASH, aeps, money, share, updatedAgo } from "@/components/growth/linkMetrics";
 import { claimsText, discountSteps, offerDate, promoAudience, promoOffer, visibleOffers } from "@/components/growth/offerFormat";
-import { EXPIRATIONS, PROMO_DURATIONS, PROMO_LIMITS, discountDisabled } from "@/lib/ofMirrorOffers";
+import { EXPIRATIONS, PROMO_DURATIONS, PROMO_LIMITS, discountDisabled } from "@/lib/ofOfferRules";
 import { promotionBody, type Audience, type PromotionForm } from "@/lib/ofPromotionForm";
 import {
   INITIAL_CREATE, RECREATE_MAX, RECREATE_MIN, blockReason, buildPayload, createPromotionReducer, keepRunningOn, landed, movedTo,
@@ -32,7 +32,7 @@ import {
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
-import { ofErrorMessage, unresolvedId } from "@/lib/ofMirrorWrites";
+import { ofErrorMessage, unresolvedId } from "@/lib/ofWriteErrors";
 import { RelayError } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { GrowthRailFrame } from "@/components/growth/GrowthFrame";

@@ -50,11 +50,16 @@ export const PRO_FILTERS: Filter[] = [
   { id: ALL_FILTER,   label: "All",           type: null         },
 ];
 
-export function useFeedName(accountIds: readonly string[]): string {
+export function useFeedName(accountIds: readonly string[], join?: string): string {
   const accounts = useActiveAccounts();
+  const accountRow = useAccountRows();
   const fallback = useFallbackPlatform();
-  const platforms = new Set(accounts.filter((a) => accountIds.includes(a.id)).map(accountPlatform));
-  return platforms.size > 1 ? "Fans" : copyPlatformName([...platforms][0] ?? fallback);
+  const names = [...new Set(accountIds.map((id) => {
+    const row = accountRow(id) ?? accounts.find((a) => a.id === id);
+    return PLATFORM_NAME[row ? accountPlatform(row) : fallback];
+  }))];
+  if (names.length === 0) return copyPlatformName(fallback);
+  return names.length > 1 && join === undefined ? "Fans" : names.join(join);
 }
 
 export interface NotificationItem {

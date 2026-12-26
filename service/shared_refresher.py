@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 import account_health
 import accounts
 import app_open_warm
+import cadence
 import events
 import of_pacing
 import of_ws
@@ -296,16 +297,8 @@ async def tick() -> None:
 
 
 async def _loop() -> None:
-    import boot_defer
-    await boot_defer.wait_ready()
-    while True:
-        try:
-            await tick()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.warning("shared_refresher_tick_failed", exc_info=True)
-        await asyncio.sleep(TICK_S)
+    await cadence.run_periodic(
+        lambda: tick(), TICK_S, logger=log, error_msg="shared_refresher_tick_failed", wait_ready=True)
 
 
 def start() -> asyncio.Task | None:

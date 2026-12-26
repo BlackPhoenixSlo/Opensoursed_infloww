@@ -8,14 +8,14 @@ One Platform registry entry plus one Backend module covers **Relay dispatch** on
 
 These are separate edits, each owned by a step below:
 
-- capture route (`service/accounts_admin_api.py`, Fansly's is `POST /admin/session/fansly`); a pasted-session Platform sets `pasted_session=True` on its `service/platform_metadata.py` entry, which routes that path in Cells (Caddy intake, `cell_mode`, `cell_scope.json`), and adds it to `INTAKE_PATHS` in `app/lib/cellRoute.ts` (`deploy/fleet/tests/test_cell_route_mirror.py` fails until it does)
-- `/img` host allowlist (`service/img_api.py`)
+- capture route `POST /admin/session/<key>` (Fansly's is `POST /admin/session/fansly`): a pasted-session Platform sets `pasted_session=True` on its `service/platform_metadata.py` entry and its Backend declares `PasteBody` (the paste body model; its class name is the OpenAPI component) + `paste_session(body) -> (account_id, session)` (raise `SessionRefused` for a 400); `service/accounts_admin_api.py` registers the route from the registry, no edit there. The flag also routes that path in Cells (Caddy intake, `cell_mode`, `cell_scope.json`), and adds it to `INTAKE_PATHS` in `app/lib/cellRoute.ts` (`deploy/fleet/tests/test_cell_route_mirror.py` fails until it does)
+- `/img` host allowlist: the Backend module declares its CDN, never `service/img_api.py`: `CDN_SUFFIXES` (suffixes fetched through the account's client, e.g. Fansly's `(".fansly.com",)`), or for a Backend that fetches its own media `MEDIA_HOSTS`, `PUBLIC_MEDIA_HOSTS` (shared cache), `AUTH_HOST`, `media_url_ok(url)` and `fetch_media(client, url, *, timeout, headers=None)` (Privacy's); optional `UNREACHABLE` is the 502 detail when the fetch fails. `platforms.cdn_suffixes()` / `media_backend(host)` / `public_media_hosts()` / `unreachable_detail(client)` read them
 - login extension host matches and interceptor (`loginExtensionMulti/manifest.json`, `fansly_interceptor.js`, `fansly_bridge.js`)
 - the app Platform table (`PLATFORMS` in `app/lib/platformTable.ts`)
 - the `Dockerfile` runtime-file `COPY` list (Fansly's names five `fansly/*.py` files; never the whole folder)
 - manager flag + Mirror: the key in `MANAGER_PLATFORMS` (`service/platform_metadata.py` and `app/lib/featureFlags.ts`, kept equal by the registry test; `MIRROR_PLATFORMS` too if it ships a Mirror)
-- manager pages: the `<KEY>_PAGE_OF` map in `service/settings_schema.py` and the page tuple in `service/permissions.py`
-- app nav: `app/components/shell/nav.ts` + `navData.ts`
+- manager pages: add `service/<key>_pages.py` (`PAGES`: page → label, read prefixes, OnlyFans counterpart page; dict order = nav order); `settings_schema.MANAGER_PAGES` loads it for every `MANAGER_PLATFORMS` key, so roles, built-in role defaults and route permissions pick it up with no edit to `settings_schema.py` or `permissions.py`
+- app nav: in `app/lib/navData.ts` the `<KEY>_PAGES` block (label, href, OnlyFans `of` page) and one `MANAGER_NAV_DATA` entry (group label, Role settings tab, links, `fullAi`); its group icon is one `MANAGER_ICON` entry in `app/lib/nav.ts` (missing = compile error). The sidebar, `allNavLinks`, Permission pages, built-in role pages and the Role settings tab derive from them; a password-login Platform also sets `loginId` on its `PLATFORMS` row
 - capture rig: the site's hosts in `fansly/capture/sites.py`
 
 Every other shared file that names a Platform key sits in `SHARED_MENTIONS` (`service/tests/test_platform_registry.py`) with a line cap and a reason; `case_platform_names_stay_in_their_own_modules` fails on a new file or a higher count. A Platform's own files (`<key>_*.py`, `remote_login_<key>.py`) are exempt.
@@ -59,7 +59,7 @@ A step is done when its check passes.
 | 5 | Websocket | recorded-frame translate test and pump test: one persisted inbound row, one automation trigger | Opus |
 | 6 | Registry entry + Backend module; `Dockerfile` runtime `COPY` names the new Shim package files | `scan()` flags the new key and entry name; the new Backend module (plus any revenue or route file) is on `ALLOWED`; the registry test's hard-coded `ALL` / `KEYS` / `SESSION_FILES` / `backends()` / `free_follow` asserts name the new entry; registry, dispatch and scan tests pass; `scripts/run-tests.sh`; the image imports the Backend module | Opus |
 | 7 | Session capture: extension hosts + interceptor, relay route, app login card, wizard entry | identity proven before anything is written; cross-Platform id collision rejected (409); link and relink through the real modal | Opus, Sonnet screenshots |
-| 8 | `/img` host allowlist | avatar 200, unlisted host refused | Opus |
+| 8 | `/img` host allowlist: `CDN_SUFFIXES` (or own-fetch `MEDIA_HOSTS`…) on the Backend module | avatar 200, unlisted host refused; `IMG_DECISIONS` in the registry test names the new hosts | Opus |
 | 9 | App Platform table + Capabilities | vitest + Platform switch screenshot | Opus |
 | 10 | Paid capture + revenue lane | each Proof purchase reconciled to its receipt: kind, amount, currency, buyer; one row across websocket + poll + restart; free actions bank nothing | owner, Opus |
 

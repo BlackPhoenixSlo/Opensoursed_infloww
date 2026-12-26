@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -8,6 +7,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 
 from . import rhythm
+from ._daylog import SLOT_KEYS as _SLOT_KEYS, slot_index as _photo_index, slot_key as _slot_key
+from jsonsafe import load_dict
 from ._fan_notes import substitute_placeholders
 from ._outbound_guard import apply_word_restriction
 from ._textutil import strip_emojis
@@ -71,37 +72,6 @@ def _time_activity(hour: int, acts: dict) -> tuple[str, str]:
     return ("night", acts.get("night", ""))
 
 
-def _photo_index(hour: int) -> int:
-    if 5 <= hour < 9:
-        return 0
-    if 9 <= hour < 12:
-        return 1
-    if 12 <= hour < 15:
-        return 2
-    if 15 <= hour < 18:
-        return 3
-    if 18 <= hour < 21:
-        return 4
-    return 5
-
-
-_SLOT_KEYS = ("morning_1", "morning_2", "afternoon_1", "afternoon_2", "evening", "night")
-
-
-def _slot_key(hour: int) -> str:
-    return _SLOT_KEYS[_photo_index(hour)]
-
-
-_SLOT_REPR_HOUR = {
-    "morning_1": 7, "morning_2": 10, "afternoon_1": 13,
-    "afternoon_2": 16, "evening": 19, "night": 22,
-}
-
-
-def _slot_hour(slot: str | None) -> int | None:
-    return _SLOT_REPR_HOUR.get(slot or "")
-
-
 def _pinned_line(cfg: dict, hour: int) -> str | None:
     pins = cfg.get("welcome_pins") or {}
     pin = pins.get(_slot_key(hour))
@@ -139,32 +109,14 @@ async def _load_ai_config(account_id: str) -> dict:
     cfg = await load_ai_config_row(account_id)
     if cfg is None:
         return {}
-    acts: dict = {}
-    if cfg.time_activities_json:
-        try:
-            acts = json.loads(cfg.time_activities_json) or {}
-        except Exception:
-            acts = {}
-    imgs: dict = {}
-    if cfg.time_images_json:
-        try:
-            imgs = json.loads(cfg.time_images_json) or {}
-        except Exception:
-            imgs = {}
-    pins: dict = {}
-    if getattr(cfg, "welcome_pinned_json", None):
-        try:
-            pins = json.loads(cfg.welcome_pinned_json) or {}
-        except Exception:
-            pins = {}
     return {
         "persona": cfg.persona,
         "utc_offset": cfg.utc_offset,
         "timezone": getattr(cfg, "timezone", None),
         "location": cfg.location,
-        "time_activities": acts,
-        "time_images": imgs,
-        "welcome_pins": pins,
+        "time_activities": load_dict(cfg.time_activities_json),
+        "time_images": load_dict(cfg.time_images_json),
+        "welcome_pins": load_dict(getattr(cfg, "welcome_pinned_json", None)),
         "model": cfg.model,
         "voice": getattr(cfg, "voice", None),
         "default_fan_name": getattr(cfg, "default_fan_name", None),

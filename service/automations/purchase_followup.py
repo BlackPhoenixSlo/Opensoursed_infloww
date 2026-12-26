@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, delete, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -23,6 +23,7 @@ from automations._common import (
 )
 from automations.names import resolve_fan_name
 from db.engine import get_session
+from isotime import parse_iso as _parse_iso
 from side_effect_gate import burst_refusal, burst_run_reason, native_automation_skip, reads_native_automations
 from db.models import (
     AutomationRule, Blacklist, Fan, Message, PurchaseFollowupClaim, PurchaseNotice,
@@ -61,16 +62,6 @@ def delay_of(steps: dict) -> list[int] | None:
 
 def floor_hours(steps: dict) -> int:
     return _EVERY_FLOOR_H if steps.get("frequency") in extras.FREQUENCIES else _LEGACY_FLOOR_H
-
-
-def _parse_iso(raw) -> datetime | None:
-    try:
-        ts = datetime.fromisoformat(str(raw)) if raw else None
-    except ValueError:
-        return None
-    if ts is not None and ts.tzinfo is not None:
-        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
-    return ts
 
 
 async def _live_rule(account_id: str) -> dict | None:

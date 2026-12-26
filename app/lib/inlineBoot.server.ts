@@ -1,7 +1,7 @@
 import type { InlineAnswer, InlineData } from "@/lib/inlineBoot";
 import { inlineKey, isBootedPath } from "@/lib/inlineBoot";
 import {
-  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH, RECENT_SEED_LIMIT,
+  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH, RECENT_SEED_LIMIT,
   recentChatsPath, ROSTER_COUNTS_PATH,
 } from "@/lib/bootPaths";
 import { bundlePath, type Screen } from "@/lib/screenKey";
@@ -9,7 +9,7 @@ import { bootScreen, type CookieRead } from "@/lib/screenEntry";
 
 export const INLINE_TIMEOUT_MS = 2_500;
 const PROBES = [ME_PATH, CHATTER_ME_PATH];
-// Cells: only agency-scoped reads Control answers itself; Creator/fan-in keys carry actor+grant+placement gen.
+// Cells: only agency-scoped reads Control answers itself; Creator/fan-in keys carry actor+grant+placement gen. The map releases the Cell reads, and without oi_actor a Cell answers them with an empty 200.
 const CELLS_EXTRAS = new Set([APPLIED_SETTINGS_PATH]);
 
 export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): string[] {
@@ -18,7 +18,9 @@ export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): s
   if (!isBootedPath(pathname)) return [];
   if (cookie("chatterly_session") && cookie("chatterly_chatter_session")) return [ME_PATH];
   const extra = extraPaths(pathname, bootScreen(pathAndSearch, cookie), cookie);
-  return [...PROBES, ...(process.env.OI_CELL_MAP ? extra.filter((p) => CELLS_EXTRAS.has(p)) : extra)].map(inlineKey);
+  if (!process.env.OI_CELL_MAP) return [...PROBES, ...extra].map(inlineKey);
+  const map = cookie("oi_actor") ? [CELL_MAP_PATH] : [];
+  return [...PROBES, ...map, ...extra.filter((p) => CELLS_EXTRAS.has(p))].map(inlineKey);
 }
 
 function accountPaths(cookie: CookieRead): string[] {

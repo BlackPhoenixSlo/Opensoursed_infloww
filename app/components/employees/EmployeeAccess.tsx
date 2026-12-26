@@ -37,10 +37,7 @@ export function AccessEditor({ chatterId }: { chatterId: string }) {
 function AccessDraft({ chatterId, initial }: { chatterId: string; initial: AccessResp }) {
   const qc = useQueryClient();
   const accountsQ = useAccounts();
-  const ownerAccounts = useMemo(
-    () => [...(accountsQ.data?.accounts ?? []), ...(accountsQ.data?.watchers ?? [])],
-    [accountsQ.data],
-  );
+  const ownerAccounts = [...(accountsQ.data?.accounts ?? []), ...(accountsQ.data?.watchers ?? [])];
   const ownerIds = ownerAccounts.map((a) => a.id);
 
   const [state, dispatch] = useReducer(employeeAccessReducer, initial, seedEmployeeAccess);
@@ -180,10 +177,7 @@ function FolderLimit({
     () => (listsQ.data?.list ?? []).filter((l) => l.type === "custom"),
     [listsQ.data],
   );
-  const selectedIds = useMemo(
-    () => new Set(entry.grants.map((g) => g.folder_id)),
-    [entry.grants],
-  );
+  const selectedIds = new Set(entry.grants.map((g) => g.folder_id));
 
   // Backfill null folder_name on seeded grants so names round-trip to the denormalised column.
   useEffect(() => {

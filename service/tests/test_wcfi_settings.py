@@ -448,5 +448,58 @@ def case_forced_prompt_wording():
     assert not cs.has_gifs(None) and not cs.has_gifs("nonsense")
 
 
+def _legacy_to_json(s: Settings) -> dict:
+    return {"max_turns": s.max_turns,
+            "questions": [{"key": q.key, "on": q.on, "wording": list(q.wording)} for q in s.questions],
+            "style_variants": list(s.style_variants), "breather_variants": list(s.breather_variants),
+            "reply_temperature": s.reply_temperature, "reply_max_chars": s.reply_max_chars,
+            "history_tail": s.history_tail, "pace_on": s.pace_on, "read_wpm": s.read_wpm,
+            "think_s": {k: list(v) for k, v in s.think.items()},
+            "gifs_on": s.gifs_on, "gif_pct": s.gif_pct,
+            "gif_ladder": list(s.gif_ladder), "gif_only_pct": s.gif_only_pct,
+            "emojis_on": s.emojis_on, "emoji_pct": s.emoji_pct, "rate_pic": s.rate_pic,
+            "rate_after_exchanges": s.rate_after_exchanges, "rate_discount_pct": s.rate_discount_pct,
+            "rate_ask_line": s.rate_ask_line, "rate_discount_caption": s.rate_discount_caption,
+            "rate_unclear_line": s.rate_unclear_line, "rate_nopic_asks": s.rate_nopic_asks,
+            "rate_nopic_wait_min": s.rate_nopic_wait_min,
+            "bot_max_fan_messages": s.bot_max_fan_messages, "old_fan_warmup": s.old_fan_warmup,
+            "rate_nopic_caption": s.rate_nopic_caption,
+            "rate_reask_line": s.rate_reask_line, "rate_discount_headline": s.rate_discount_headline,
+            "bot_opener_pct": s.bot_opener_pct, "bot_opener_lines": list(s.bot_opener_lines),
+            "bot_rated_lines": list(s.bot_rated_lines), "welcome_line": s.welcome_line,
+            "early_close": s.early_close, "early_close_lead": s.early_close_lead,
+            "early_tease_turns": s.early_tease_turns, "haggle_tease_pct": s.haggle_tease_pct,
+            "haggle_nudge_on": s.haggle_nudge_on, "haggle_max_nudges": s.haggle_max_nudges,
+            "sell_on": s.sell_on, "sell_min": s.sell_min, "sell_max": s.sell_max,
+            "sell_pct": s.sell_pct, "personal_caption_on": s.personal_caption_on,
+            "personal_ask_on": s.personal_ask_on, "rich_rate_on": s.rich_rate_on,
+            "react_first_on": s.react_first_on, "second_discount_when": s.second_discount_when}
+
+
+def _assert_same_shape(a, b, path=""):
+    assert type(a) is type(b), (path, type(a), type(b))
+    if isinstance(a, dict):
+        assert list(a.keys()) == list(b.keys()), (path, list(a.keys()), list(b.keys()))
+        for k in a:
+            _assert_same_shape(a[k], b[k], f"{path}.{k}")
+    elif isinstance(a, list):
+        assert len(a) == len(b), (path, len(a), len(b))
+        for i, (x, y) in enumerate(zip(a, b)):
+            _assert_same_shape(x, y, f"{path}[{i}]")
+    else:
+        assert a == b, (path, a, b)
+
+
+def case_to_json_matches_legacy_keys_order_and_types():
+    custom = Settings.from_steps({"tuning": {
+        "max_turns": 7, "reply_temperature": 0.45, "pace_on": False, "gifs_on": False,
+        "gif_pct": 25, "gif_ladder": [0.4, 0.8], "emojis_on": True, "emoji_pct": 60,
+        "sell_min": 15, "sell_max": 80, "second_discount_when": "ask",
+        "style_variants": ["short"], "think_s": {"simple": [1.0, 2.5]},
+    }})
+    for s in (Settings(), custom):
+        _assert_same_shape(s.to_json(), _legacy_to_json(s))
+
+
 if __name__ == "__main__":
     _harness.run()

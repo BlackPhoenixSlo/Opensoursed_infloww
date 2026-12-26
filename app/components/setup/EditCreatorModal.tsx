@@ -117,20 +117,23 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
         )}
         <EditCreatorForm value={value} onChange={setDetails} tags={profiles.tags} roster={roster} />
       </div>
-      {changing && <ChangeProxyModal accountId={account.id} current={bound} onClose={() => setChanging(false)} />}
-      {removingProxy && <RemoveProxyModal accountId={account.id} current={bound} onClose={() => setRemovingProxy(false)} />}
+      {changing && <ProxyModal mode="change" accountId={account.id} current={bound} onClose={() => setChanging(false)} />}
+      {removingProxy && <ProxyModal mode="remove" accountId={account.id} current={bound} onClose={() => setRemovingProxy(false)} />}
     </FlowModal>
   );
 }
 
-function ChangeProxyModal({ accountId, current, onClose }: { accountId: string; current: ProxyChoice; onClose: () => void }) {
+function ProxyModal({ mode, accountId, current, onClose }: {
+  mode: "change" | "remove"; accountId: string; current: ProxyChoice; onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [choice, setChoice] = useState<ProxyChoice>(current);
   const [busy, setBusy] = useState(false);
+  const remove = mode === "remove";
   const submit = async () => {
     setBusy(true);
     try {
-      await applyProxy(accountId, current, choice);
+      await applyProxy(accountId, current, remove ? { type: "none" } : choice);
       void qc.invalidateQueries({ queryKey: ["proxies"] });
       toast(T.switchProxySuccess);
       onClose();
@@ -142,48 +145,22 @@ function ChangeProxyModal({ accountId, current, onClose }: { accountId: string; 
   };
   return (
     <FlowModal
-      title={T.changeProxy}
+      title={remove ? "Remove proxy" : T.changeProxy}
       onClose={onClose}
       footer={
         <>
           <FlowButton onClick={onClose}>{T.cancel}</FlowButton>
-          <FlowButton primary disabled={!proxyChoiceReady(choice) || busy} onClick={() => void submit()}>{T.save}</FlowButton>
+          <FlowButton primary={!remove} stop={remove} disabled={busy || (!remove && !proxyChoiceReady(choice))} onClick={() => void submit()}>
+            {remove ? T.del : T.save}
+          </FlowButton>
         </>
       }
     >
-      <SelectProxyUI value={choice} onChange={setChoice} />
-    </FlowModal>
-  );
-}
-
-function RemoveProxyModal({ accountId, current, onClose }: { accountId: string; current: ProxyChoice; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await applyProxy(accountId, current, { type: "none" });
-      void qc.invalidateQueries({ queryKey: ["proxies"] });
-      toast(T.switchProxySuccess);
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, "err");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <FlowModal
-      title="Remove proxy"
-      onClose={onClose}
-      footer={
-        <>
-          <FlowButton onClick={onClose}>{T.cancel}</FlowButton>
-          <FlowButton stop disabled={busy} onClick={() => void submit()}>{T.del}</FlowButton>
-        </>
-      }
-    >
-      <p className="text-sm">Remove this proxy from the creator? The creator will connect directly from the server IP.</p>
+      {remove ? (
+        <p className="text-sm">Remove this proxy from the creator? The creator will connect directly from the server IP.</p>
+      ) : (
+        <SelectProxyUI value={choice} onChange={setChoice} />
+      )}
     </FlowModal>
   );
 }

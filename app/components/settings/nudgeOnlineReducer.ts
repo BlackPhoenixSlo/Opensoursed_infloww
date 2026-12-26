@@ -40,7 +40,6 @@ export type NudgeOnlineAction =
       draft: KeptDraft | null }
   | { type: "discardDraft" }
   | { type: "field"; k: FormKey; v: NudgeConfig[FormKey] }
-  | { type: "slots"; slots: NudgeSlots }
   | { type: "slot"; bucket: DayBucket; key: string; entry: NudgeSlotEntry }
   | { type: "jsonDraft"; text: string }
   | { type: "applyJson" }
@@ -208,8 +207,6 @@ export function nudgeOnlineReducer(state: NudgeOnlineState, action: NudgeOnlineA
       return { ...seeded(state, state.base), save: null, restored: null };
     case "field":
       return { ...state, save: null, form: { ...state.form, [action.k]: action.v } };
-    case "slots":
-      return withSlots(state, action.slots);
     case "slot":
       return withSlots(state, setSlot(state.slots, action.bucket, action.key, action.entry));
     case "jsonDraft":

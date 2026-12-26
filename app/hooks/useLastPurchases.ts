@@ -102,7 +102,3 @@ export function fanActivityFrom(
   }
   return { lastPurchase, recentSpend, lastPpvPurchase };
 }
-
-export function useLastPurchases(accountIds: string[]): Map<string, string> {
-  return useFanActivity(accountIds).lastPurchase;
-}

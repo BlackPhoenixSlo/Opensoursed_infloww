@@ -12,7 +12,7 @@ export const copyPlatformName = (p: AccountPlatform | null | undefined): string 
   platformRow(p)?.label ?? PLATFORM_NAME.onlyfans;
 
 export const shortPlatformName = (p: AccountPlatform): string =>
-  p === "onlyfans" ? "OF" : platformRow(p)?.label ?? "the platform";
+  platformRow(p)?.shortLabel ?? "the platform";
 
 export const aOrAn = (name: string): string => (/^[aeiou]/i.test(name) ? `an ${name}` : `a ${name}`);
 

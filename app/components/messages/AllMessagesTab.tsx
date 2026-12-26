@@ -10,9 +10,9 @@ import MessageDashboardFilters, { EMPTY_DASHBOARD_FILTERS } from "@/components/m
 import MessageDashboardForm, { initialParams, type DashboardParams } from "@/components/messages/MessageDashboardForm";
 import MessageDashboardTable from "@/components/messages/MessageDashboardTable";
 import MessageRowGeneric from "@/components/messages/MessageRowGeneric";
+import MessagesFeedList from "@/components/messages/MessagesFeedList";
 import MessagesFilters from "@/components/messages/MessagesFilters";
 import UnsendMessageButton, { canOfferUnsend } from "@/components/messages/UnsendMessageButton";
-import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
 import { IfButton } from "@/components/ui/infloww";
 import {
   buildPaidMessagesQuery,
@@ -26,7 +26,6 @@ import { PartialCells } from "@/components/ui/PartialCells";
 import { failedCellsOfPages } from "@/lib/cellStats";
 import { cn } from "@/lib/utils";
 import type { FanId } from "@/lib/fanId";
-import { TableSkeleton } from "@/components/ui/Skeleton";
 
 interface Props {
   from: string | null;
@@ -129,12 +128,6 @@ function AllTab({ from, to, fanId, onClearFanId }: Props) {
 
   const q = usePaidMessages(params);
 
-  const rows = useMemo(
-    () => (q.data?.pages ?? []).flatMap((p) => p.rows),
-    [q.data],
-  );
-  const failedCells = useMemo(() => failedCellsOfPages(q.data?.pages), [q.data]);
-
   return (
     <div className="space-y-3">
       <MessageDashboardFilters value={dash} onChange={setDash} />
@@ -178,45 +171,18 @@ function AllTab({ from, to, fanId, onClearFanId }: Props) {
         </div>
       )}
 
-      <PartialCells cells={failedCells} className="text-xs" onRetry={q.restart} />
-
-      {q.isError && (
-        <div className="p-4 text-sm text-err border border-err/30 bg-err/10 rounded-xl">
-          Failed to load: {(q.error as Error)?.message || "unknown error"}
-        </div>
-      )}
-
-      {q.isPending ? (
-        <TableSkeleton rows={6} className="m-4" />
-      ) : rows.length === 0 ? (
-        <div className="p-8 text-center text-sm text-fg-dim border border-border rounded-xl bg-panel">
-          No messages match these filters.
-        </div>
-      ) : (
-        <div
-          className={cn(
-            "space-y-2 transition-opacity",
-            q.isFetching && q.isPlaceholderData && "opacity-60",
-          )}
-        >
-          {rows.map((r) => (
-            <div key={`${r.account_id}:${r.fan_id}:${r.message_id}`} className="flex items-start gap-2">
-              <div className="flex-1 min-w-0">
-                <MessageRowGeneric row={r} />
-              </div>
-              {canOfferUnsend(r) && <UnsendMessageButton row={r} />}
+      <MessagesFeedList
+        query={q}
+        emptyText="No messages match these filters."
+        renderRow={(r) => (
+          <div key={`${r.account_id}:${r.fan_id}:${r.message_id}`} className="flex items-start gap-2">
+            <div className="flex-1 min-w-0">
+              <MessageRowGeneric row={r} />
             </div>
-          ))}
-
-          <InfiniteListFooter
-            hasNextPage={q.hasNextPage}
-            isFetchingNextPage={q.isFetchingNextPage}
-            fetchNextPage={q.fetchNextPage}
-            isError={q.isError}
-            endLabel="end of results"
-          />
-        </div>
-      )}
+            {canOfferUnsend(r) && <UnsendMessageButton row={r} />}
+          </div>
+        )}
+      />
     </div>
   );
 }

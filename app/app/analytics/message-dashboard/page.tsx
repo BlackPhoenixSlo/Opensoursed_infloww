@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import DateRangePicker, { DEFAULT_LABELS, type RangePreset } from "@/components/stats/DateRangePicker";
@@ -63,22 +63,19 @@ function MessagesPageInner() {
     setFanIdState(Number.isFinite(n) ? n : null);
   }, [search]);
 
-  const updateUrl = useCallback(
-    (next: { tab?: Tab; fanId?: number | null }) => {
-      const qs = new URLSearchParams(search.toString());
-      if (next.tab !== undefined) {
-        if (next.tab === DEFAULT_TAB) qs.delete("tab");
-        else qs.set("tab", next.tab);
-      }
-      if (next.fanId !== undefined) {
-        if (next.fanId == null) qs.delete("fan_id");
-        else qs.set("fan_id", String(next.fanId));
-      }
-      const qsStr = qs.toString();
-      router.replace(qsStr ? `/analytics/message-dashboard?${qsStr}` : "/analytics/message-dashboard", { scroll: false });
-    },
-    [router, search],
-  );
+  const updateUrl = (next: { tab?: Tab; fanId?: number | null }) => {
+    const qs = new URLSearchParams(search.toString());
+    if (next.tab !== undefined) {
+      if (next.tab === DEFAULT_TAB) qs.delete("tab");
+      else qs.set("tab", next.tab);
+    }
+    if (next.fanId !== undefined) {
+      if (next.fanId == null) qs.delete("fan_id");
+      else qs.set("fan_id", String(next.fanId));
+    }
+    const qsStr = qs.toString();
+    router.replace(qsStr ? `/analytics/message-dashboard?${qsStr}` : "/analytics/message-dashboard", { scroll: false });
+  };
 
   const setTab = (t: Tab) => {
     setTabState(t);
@@ -102,8 +99,6 @@ function MessagesPageInner() {
       nonce: (prev?.nonce ?? 0) + 1,
     }));
   };
-
-  const onClearFanId = useMemo(() => () => clearFanId(), [clearFanId]);
 
   const windowLabel = preset === "custom"
     ? from && to ? `${from} → ${to}` : "custom window"
@@ -157,7 +152,7 @@ function MessagesPageInner() {
                   from={fromIso}
                   to={toIso}
                   presetFanQuery={tippersPreset?.value ?? null}
-                  // nonce in key: remount so TipsTab's preset effect re-runs on a repeat pick
+                  // nonce in key: remount so TipsTab re-seeds its fan filter on a repeat pick
                   key={`tips:${tippersPreset?.nonce ?? 0}`}
                 />
               )}
@@ -166,7 +161,7 @@ function MessagesPageInner() {
                   from={fromIso}
                   to={toIso}
                   fanId={fanId}
-                  onClearFanId={onClearFanId}
+                  onClearFanId={clearFanId}
                 />
               )}
               {tab === "customs" && <CustomsTab />}

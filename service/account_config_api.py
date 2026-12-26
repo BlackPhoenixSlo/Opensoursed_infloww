@@ -14,6 +14,7 @@ import audience_include
 import llm_client
 import media_cotag
 from auth import assert_account_owned, get_request_user
+from jsonsafe import load_dict as _parse_obj
 from chatters import get_request_chatter
 from automations._common import (
     DEFAULT_MODEL, MODEL_PURPOSES, PURPOSE_DEFAULT_MODELS, purpose_default)
@@ -55,16 +56,6 @@ def _persona_fact_meta(voice: object) -> list[dict[str, Any]]:
     return [{"key": k, "label": labels.get(k, label),
              "operator_only": k in operator_only, "placeholder": placeholders[k]}
             for k, label in PERSONA_FACT_FIELDS]
-
-
-def _parse_obj(raw: str | None) -> dict:
-    if not raw:
-        return {}
-    try:
-        v = json.loads(raw)
-        return v if isinstance(v, dict) else {}
-    except (TypeError, ValueError):
-        return {}
 
 
 def _effective_effort(row: AccountAiConfig | None) -> str:

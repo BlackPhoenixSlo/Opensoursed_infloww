@@ -24,18 +24,22 @@ def typing_delay_seconds(text: str, wpm: float) -> float:
     return min(words / float(wpm) * 60.0, _MAX_TYPING_DELAY_S)
 
 
-async def load_typing_wpm(account_id: str) -> float:
+async def _load_webhook_setting(account_id: str, key: str, cast, default, test_default):
     if test_mode():
-        return 0.0
+        return test_default
     cfg = await load_ai_config_row(account_id)
     if cfg is not None and cfg.webhook_config_json:
         try:
             d = json.loads(cfg.webhook_config_json) or {}
-            if "typing_wpm" in d and d["typing_wpm"] is not None:
-                return max(0.0, float(d["typing_wpm"]))
+            if key in d and d[key] is not None:
+                return cast(d[key])
         except Exception:
-            log.warning("bad typing_wpm account=%s", account_id, exc_info=True)
-    return _DEFAULT_TYPING_WPM
+            log.warning("bad %s account=%s", key, account_id, exc_info=True)
+    return default
+
+
+async def load_typing_wpm(account_id: str) -> float:
+    return await _load_webhook_setting(account_id, "typing_wpm", lambda v: max(0.0, float(v)), _DEFAULT_TYPING_WPM, 0.0)
 
 
 _TYPING_REEMIT_S = 2.5
@@ -43,17 +47,7 @@ _DEFAULT_TYPING_INDICATOR = True
 
 
 async def load_typing_indicator(account_id: str) -> bool:
-    if test_mode():
-        return False
-    cfg = await load_ai_config_row(account_id)
-    if cfg is not None and cfg.webhook_config_json:
-        try:
-            d = json.loads(cfg.webhook_config_json) or {}
-            if "typing_indicator" in d and d["typing_indicator"] is not None:
-                return bool(d["typing_indicator"])
-        except Exception:
-            log.warning("bad typing_indicator account=%s", account_id, exc_info=True)
-    return _DEFAULT_TYPING_INDICATOR
+    return await _load_webhook_setting(account_id, "typing_indicator", bool, _DEFAULT_TYPING_INDICATOR, False)
 
 
 async def _emit_typing_for(account_id: str, fan_id: int, seconds: float) -> None:

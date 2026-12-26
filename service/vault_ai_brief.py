@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import json
 import re
 from typing import Any, Iterator
 
 import vault_jev_rules
+from jsonsafe import load_dict as load_fields
 
 EXPLICITNESS_LADDER = ("sfw", "suggestive", "explicit", "hardcore")
 
@@ -134,10 +134,6 @@ def is_nude(fields: dict[str, Any]) -> bool:
         return not seen
     return _scalar(fields, "clothing_state").lower() == "fully_nude"
 
-
-def fold_vis(states: list[str]) -> str:
-    ranked = [_VIS_RANK[s] for s in states if s in _VIS_RANK]
-    return VIS_STATES[max(ranked)] if ranked else ""
 
 
 CONTRADICTIONS: dict[str, str] = {
@@ -351,18 +347,6 @@ def settled_notes(fields: dict[str, Any] | None) -> list[str]:
     if codes:
         out.append("never in a free lane")
     return out
-
-
-def load_fields(raw: str | dict | None) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return raw
-    if not raw:
-        return {}
-    try:
-        out = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}
-    return out if isinstance(out, dict) else {}
 
 
 def _clean(v: Any) -> list[str]:

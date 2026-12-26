@@ -1,6 +1,6 @@
 """automations/full_ai_turn.py — Full AI Chat's shared Turn pipeline, one for every Mode.
 
-  load_turn_facts(account, fan, anchor, mode, *, session=None, side=None, photo=None) -> TurnFacts
+  load_turn_facts(account, fan, anchor, *, session=None, side=None, photo=None) -> TurnFacts
   TurnIO                 one Mode's I/O: trigger_kind, hold, send (None = records only), record
   run_turn(facts, io=None) -> TurnResult   io None = full_ai_test.IO (the Test chat)
 
@@ -87,8 +87,6 @@ from automations.full_ai_writers import (
 from automations.full_ai_config import loaded, turn_bound_s
 from automations.rhythm import INLINE_MAX_S
 from automations.welcome_chatter_for_info import _HISTORY_TAIL, _REPLY_MAX_CHARS
-from db.engine import get_session
-from db.models import AccountAiConfig
 
 log = logging.getLogger(__name__)
 
@@ -163,14 +161,12 @@ async def stored_config(account_id: str) -> dict:
     return got
 
 
-async def load_turn_facts(account, fan, anchor, mode, *, session=None, side=None, photo=None,
+async def load_turn_facts(account, fan, anchor, *, session=None, side=None, photo=None,
                           reply_to_n=None) -> TurnFacts:
-    if mode == "test":
-        cfg = await stored_config(account)
-        facts = await full_ai_test.fetch(account, fan, side, anchor, cfg[side], photo, reply_to_n=reply_to_n)
-        facts.config_rev = cfg["rev"]
-        return facts
-    raise NotImplementedError(f"load_turn_facts: Test chat only, not {mode!r}")
+    cfg = await stored_config(account)
+    facts = await full_ai_test.fetch(account, fan, side, anchor, cfg[side], photo, reply_to_n=reply_to_n)
+    facts.config_rev = cfg["rev"]
+    return facts
 
 
 @dataclass(frozen=True)

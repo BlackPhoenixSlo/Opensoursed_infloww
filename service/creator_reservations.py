@@ -538,13 +538,6 @@ def take_over_on_control(platform: str, account_id: str) -> None:
     raise CreatorMoved(msg, account_id, ready=ready)
 
 
-def _intake_cell() -> str | None:
-    try:
-        cell = read_placement().get("intake")
-    except (KeyError, OSError, ValueError, AttributeError):
-        return None
-    return cell if isinstance(cell, str) and cell else None
-
 
 def claim_on_control(platform: str, account_id: str, state: str) -> dict:
     import httpx

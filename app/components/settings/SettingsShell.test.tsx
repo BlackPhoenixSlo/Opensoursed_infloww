@@ -20,7 +20,7 @@ const back = vi.fn();
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
   usePathname: () => "/settings/account",
-  useRouter: () => ({ back, push }),
+  useRouter: () => ({ back, push, prefetch: () => {} }),
 }));
 let session: { user: { username: string; is_admin?: boolean } | null; chatter: { username: string } | null };
 let salesArchiveEnabled = true;

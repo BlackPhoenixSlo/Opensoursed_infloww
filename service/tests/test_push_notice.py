@@ -118,6 +118,8 @@ def test_payload_at_is_the_sale_time():
 
 def test_fmt_price():
     assert [pn.fmt_price(c) for c in (700, 750, 123456, None)] == ["$7", "$7.50", "$1,234.56", "—"]
+    assert [pn.fmt_price(c, "BRL") for c in (700, 123456, -500)] == ["R$7.00", "R$1,234.56", "-R$5.00"]
+    assert [pn.fmt_price(1250, c) for c in ("EUR", "ARS", None)] == ["€12.50", "ARS 12.50", "12.50"]
 
 
 def test_one_push_per_tip_across_chat_and_toasts_frames():

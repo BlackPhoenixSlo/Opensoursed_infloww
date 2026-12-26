@@ -282,15 +282,11 @@ def clauses(s: str) -> list[str]:
 
 
 def desc_nipple(d: str) -> bool:
-    for c in clauses(d):
-        if (NIP.search(c) or BREAST_BARE.search(c)) and not NEG.search(c): return True
-    return False
+    return any((NIP.search(c) or BREAST_BARE.search(c)) and not NEG.search(c) for c in clauses(d))
 
 
 def desc_vulva(d: str) -> bool:
-    for c in clauses(d):
-        if VUL.search(c) and not VUL_NEG.search(c): return True
-    return False
+    return any(VUL.search(c) and not VUL_NEG.search(c) for c in clauses(d))
 
 
 def desc_hit(d: str, rx: re.Pattern) -> bool:

@@ -7,7 +7,7 @@ import { registerIdentityReset } from "@/lib/identityReset";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
-import { accountPlatform, isPlatform } from "@/lib/platformTable";
+import { accountPlatform, isPlatform, PLATFORMS } from "@/lib/platformTable";
 import type { AccountMeta } from "@/lib/relay";
 
 export type NotifTypeKey =
@@ -77,7 +77,7 @@ export const DEFAULT_NOTIF_SETTINGS: NotifSettings = {
   },
   pro: { message: false, purchases: true, tip: true, subscribed: false },
   osPing: true,
-  platforms: { onlyfans: true, fansly: true, fanvue: true, privacy: true },
+  platforms: Object.fromEntries(PLATFORMS.map((p) => [p.key, true])) as Record<Platform, boolean>,
   sounds: {
     sale: { on: true, sound: "s1" },
     reminder: { on: true, sound: "s1" },

@@ -19,7 +19,7 @@ from db.models import LinkClaimer, LinkMeta, PromoCampaign, PromoListSetting, Tr
 from isotime import iso_z
 import of_pacing
 import tx_rollup
-from of_coerce import cents_or_none
+from of_coerce import cents_or_none, json_list
 from of_promos import safe_int, to_cents
 from of_tracking_api import _BUCKET, _MetaFields, _blank
 from of_tracking_claimers import parse_of_time, walk_lock
@@ -577,11 +577,7 @@ _TAG_MAX = 100  # Infloww's "Tag name" input limit
 
 
 def _tags(row: LinkMeta | None) -> list[str]:
-    try:
-        v = json.loads(row.tags_json) if row is not None and row.tags_json else []
-    except ValueError:
-        return []
-    return [t for t in v if isinstance(t, str)] if isinstance(v, list) else []
+    return [t for t in json_list(row.tags_json if row is not None else None) if isinstance(t, str)]
 
 
 def meta_fields(row: LinkMeta | None) -> dict[str, Any]:

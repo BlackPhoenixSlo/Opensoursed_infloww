@@ -8,8 +8,7 @@ export interface RedirectForm {
 export type Action =
   | { type: "edit"; field: "name" | "target"; value: string }
   | { type: "setBotCheck"; on: boolean }
-  | { type: "fail"; err: string }
-  | { type: "reset" };
+  | { type: "fail"; err: string };
 
 export const INITIAL_FORM: RedirectForm = { name: "", target: "", botCheck: false, err: null };
 
@@ -21,8 +20,6 @@ export function redirectFormReducer(state: RedirectForm, action: Action): Redire
       return { ...state, botCheck: action.on };
     case "fail":
       return { ...state, err: action.err };
-    case "reset":
-      return INITIAL_FORM;
   }
 }
 

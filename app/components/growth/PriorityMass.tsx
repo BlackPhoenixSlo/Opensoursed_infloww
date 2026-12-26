@@ -91,8 +91,7 @@ export function PriorityBanner({ max = PRIORITY_LIMITS.maxRecipients, hourly = P
 const isPrioritySeed = (a: PriorityMassAction, s: PriorityMassState) =>
   isAudienceSeed(a, s) || a.type === "applySavedSettings";
 
-export function PriorityMassComposer({ open, onClose, initialAccountId = null, nav, preset }: {
-  open: boolean;
+export function PriorityMassComposer({ onClose, initialAccountId = null, nav, preset }: {
   onClose: () => void;
   initialAccountId?: string | null;
   nav?: NewMessageNav;
@@ -111,8 +110,8 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   const { customLists, isLoading, data: lists, isFetching } = useFanLists(accountId);
   const sensitiveHits = useSensitiveHits(text, accountId);
   const numericPrice = priceOf(form);
-  const limits = useQuery({ ...runsQuery(accountId), enabled: open && !!accountId }).data;
-  const settingsQ = useMassComposerSettings<PriorityMassSettings>(open && !allModels ? accountId : null, "priority");
+  const limits = useQuery({ ...runsQuery(accountId), enabled: !!accountId }).data;
+  const settingsQ = useMassComposerSettings<PriorityMassSettings>(!allModels ? accountId : null, "priority");
   const saveSettings = useSaveMassComposerSettings<PriorityMassSettings>("priority");
   const resetSaveSettings = saveSettings.reset;
   useEffect(() => {
@@ -120,11 +119,11 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
   }, [accountId, allModels, resetSaveSettings]);
   const onNavAccount = nav?.onAccount;
   useEffect(() => {
-    if (open) onNavAccount?.(allModels ? null : accountId);
-  }, [accountId, allModels, onNavAccount, open]);
+    onNavAccount?.(allModels ? null : accountId);
+  }, [accountId, allModels, onNavAccount]);
 
   useEffect(() => {
-    if (!open || allModels || !accountId || form.seededFor === accountId) return;
+    if (allModels || !accountId || form.seededFor === accountId) return;
     if (settingsQ.isFetching || settingsQ.isError || settingsQ.data === undefined) return;
     if (!lists || isFetching) return;
     const saved = settingsQ.data?.settings;
@@ -139,7 +138,7 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
     }
     rawDispatch({ type: "seedExclude", accountId, listId: massExcludeListId(lists) });
   }, [
-    accountId, allModels, customLists, form.seededFor, isFetching, lists, open,
+    accountId, allModels, customLists, form.seededFor, isFetching, lists,
     settingsQ.data, settingsQ.isError, settingsQ.isFetching,
   ]);
 
@@ -180,7 +179,6 @@ export function PriorityMassComposer({ open, onClose, initialAccountId = null, n
     if (!why) send.mutate();
   }
 
-  if (!open) return null;
   const busy = send.isPending;
   const saving = saveSettings.isPending;
   const sent = priorityLocked(form);

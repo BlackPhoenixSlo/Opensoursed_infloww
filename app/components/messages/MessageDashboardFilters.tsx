@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Field } from "@/components/messages/MessagesFilters";
 import { Input } from "@/components/ui/primitives";
 
 import type { SenderType } from "@/hooks/usePaidMessages";
@@ -104,14 +105,5 @@ function PriceInput({ label, cents, onChange }: { label: string; cents: number |
       aria-label={label}
       className="text-xs py-1.5 w-20"
     />
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[10px] uppercase tracking-wide text-fg-dim">{label}</span>
-      {children}
-    </label>
   );
 }

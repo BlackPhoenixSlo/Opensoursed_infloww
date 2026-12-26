@@ -10,8 +10,10 @@ import json  # noqa: E402
 import os  # noqa: E402
 import random  # noqa: E402
 import socket  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import tempfile  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
@@ -44,7 +46,7 @@ F2_OUT = [4002, 4004, 4006, 4008, 4010]
 
 S_OWNER = "owner_stall_herd"
 MODELS, CHATS, HERD, LIMIT = 200, 300, 100, 100
-HERD_CPU_S = 4.0
+HERD_VM_KSTEPS = 10_000
 
 
 async def _seed_filter_world() -> None:
@@ -178,6 +180,18 @@ class _CpuSampler(threading.Thread):
             last, at = cpu, now
 
 
+def _vm_steps(proc: subprocess.Popen, out: Path) -> int:
+    out.unlink(missing_ok=True)
+    proc.send_signal(signal.SIGUSR1)
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return int(out.read_text())
+        except (FileNotFoundError, ValueError):
+            assert time.monotonic() < deadline, "relay never reported its SQLite VM steps"
+            time.sleep(0.05)
+
+
 async def _herd(base: str, pid: int) -> tuple[list[float], float]:
     clients = [httpx.AsyncClient(base_url=base, timeout=120, limits=httpx.Limits(max_keepalive_connections=0))
                for _ in range(HERD)]
@@ -202,7 +216,8 @@ async def _herd(base: str, pid: int) -> tuple[list[float], float]:
 def case_hundred_all_loads_do_not_stall_the_relay():
     port = _port()
     env = {k: v for k, v in os.environ.items() if k != "CHATTERLY_DB_NULLPOOL"}
-    cmd = [sys.executable, str(Path(__file__).with_name("_stall_relay.py")), str(port)] + (["--mutant"] if MUTANT else [])
+    vm_out = Path(tempfile.mkdtemp(prefix="stall_vm_")) / "steps"
+    cmd = [sys.executable, str(Path(__file__).with_name("_stall_relay.py")), str(port), str(vm_out)] + (["--mutant"] if MUTANT else [])
     proc = subprocess.Popen(cmd, cwd=str(_harness._SERVICE), env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -221,27 +236,32 @@ def case_hundred_all_loads_do_not_stall_the_relay():
         for _ in range(2):
             sampler = _CpuSampler(proc.pid)
             sampler.start()
+            before = _vm_steps(proc, vm_out)
             ds, cpu = asyncio.run(_herd(base, proc.pid))
+            steps = _vm_steps(proc, vm_out) - before
             time.sleep(1.5)
             sampler.stop.set()
             sampler.join()
             p95, mx = ds[int(len(ds) * 0.95) - 1], ds[-1]
-            rounds.append(cpu)
+            rounds.append(steps)
             print(f"    herd {len(ds)} x limit {LIMIT} on {MODELS} Creators: p95 {p95:.2f}s max {mx:.2f}s "
-                  f"relay cpu {cpu:.2f}s, per s {[round(d, 2) for d in sampler.deltas]}{' (MUTANT)' if MUTANT else ''}")
-        bad = min(rounds) > HERD_CPU_S
+                  f"relay cpu {cpu:.2f}s, sqlite vm steps {steps}k, per s {[round(d, 2) for d in sampler.deltas]}"
+                  f"{' (MUTANT)' if MUTANT else ''}")
+        bad = max(rounds) > HERD_VM_KSTEPS
         if MUTANT:
             if bad:
                 print("STALL_MUTANT_RED")
             else:
                 print("STALL_MUTANT_SURVIVED")
-        assert not bad, f"stall: best herd of {rounds} relay CPU seconds exceeded {HERD_CPU_S}s"
+        assert not bad, f"stall: herds of {rounds}k SQLite VM steps exceeded {HERD_VM_KSTEPS}k"
     finally:
         proc.terminate()
         try:
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+        vm_out.unlink(missing_ok=True)
+        vm_out.parent.rmdir()
 
 
 if __name__ == "__main__":

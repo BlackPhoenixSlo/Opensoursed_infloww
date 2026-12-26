@@ -1,0 +1,2889 @@
+{
+ "platformNav": {
+  "onlyfans": [
+   {
+    "label": "Dashboard",
+    "href": "/",
+    "icon": "Grid01Line"
+   },
+   {
+    "label": "OF Manager",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/of-manager/home"
+     },
+     {
+      "label": "Go live",
+      "href": "/of-manager/streaming"
+     },
+     {
+      "label": "New post",
+      "href": "/of-manager/new-post"
+     },
+     {
+      "label": "Notifications",
+      "href": "/of-manager/notifications"
+     },
+     {
+      "label": "Messages Basic",
+      "href": "/of-manager/messages"
+     },
+     {
+      "label": "Vault",
+      "href": "/of-manager/vault"
+     },
+     {
+      "label": "Queue",
+      "href": "/of-manager/queue"
+     },
+     {
+      "label": "Collections",
+      "href": "/of-manager/collections"
+     },
+     {
+      "label": "Bookmarks",
+      "href": "/of-manager/collections/bookmarks/all"
+     },
+     {
+      "label": "Statements",
+      "href": "/of-manager/statements"
+     },
+     {
+      "label": "Statistics",
+      "href": "/of-manager/statistics"
+     },
+     {
+      "label": "Bank",
+      "href": "/of-manager/bank"
+     },
+     {
+      "label": "My profile",
+      "href": "/of-manager/profile"
+     },
+     {
+      "label": "Release forms",
+      "href": "/of-manager/release-forms"
+     },
+     {
+      "label": "OF settings",
+      "href": "/of-manager/settings"
+     }
+    ],
+    "icon": "OnlyfansLine"
+   },
+   {
+    "label": "Analytics",
+    "children": [
+     {
+      "label": "Creator reports",
+      "href": "/analytics/creator-reports"
+     },
+     {
+      "label": "Employee reports",
+      "href": "/analytics/employee-reports"
+     },
+     {
+      "label": "Fan reports",
+      "href": "/analytics/fan-reports"
+     },
+     {
+      "label": "Chat export",
+      "href": "/analytics/chat-export"
+     },
+     {
+      "label": "Message dashboard",
+      "href": "/analytics/message-dashboard"
+     },
+     {
+      "label": "Sales records",
+      "href": "/analytics/sales-records",
+      "tabOf": "/analytics/employee-reports"
+     }
+    ],
+    "icon": "BarChart10Line"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesProLine"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "Growth",
+    "children": [
+     {
+      "label": "Smart Messages",
+      "href": "/growth/smart-messages"
+     },
+     {
+      "label": "Smart lists",
+      "href": "/growth/smart-lists",
+      "chatterHidden": true
+     },
+     {
+      "label": "Auto-follow",
+      "href": "/growth/auto-follow",
+      "chatterHidden": true
+     },
+     {
+      "label": "Scripts",
+      "href": "/growth/scripts"
+     },
+     {
+      "label": "Profile promotion",
+      "href": "/growth/profile-promotion",
+      "chatterHidden": true
+     },
+     {
+      "label": "Free trial links",
+      "href": "/growth/free-trial-links",
+      "chatterHidden": true
+     },
+     {
+      "label": "Tracking links",
+      "href": "/growth/tracking-links",
+      "chatterHidden": true
+     },
+     {
+      "label": "Redirect links",
+      "href": "/growth/redirect-links",
+      "chatterHidden": true,
+      "permission": "/growth/tracking-links"
+     },
+     {
+      "label": "Bio pages",
+      "href": "/growth/bio-pages",
+      "chatterHidden": true,
+      "permission": "/growth/tracking-links"
+     },
+     {
+      "label": "Sensitive words",
+      "href": "/growth/sensitive-words",
+      "chatterHidden": true
+     }
+    ],
+    "icon": "LineChartUp04Line"
+   },
+   {
+    "label": "Share for Share",
+    "children": [
+     {
+      "label": "Discover creators",
+      "href": "/share-for-share/discover-creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Requests",
+      "href": "/share-for-share/requests",
+      "chatterHidden": true
+     },
+     {
+      "label": "S4S schedule",
+      "href": "/share-for-share/schedule",
+      "chatterHidden": true
+     },
+     {
+      "label": "S4S settings",
+      "href": "/share-for-share/settings",
+      "chatterHidden": true
+     }
+    ],
+    "icon": "SwitchHorizontal01Line"
+   },
+   {
+    "label": "My Automations",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Auto Mass",
+      "href": "/growth/auto-mass"
+     },
+     {
+      "label": "Auto Post",
+      "href": "/growth/auto-post"
+     },
+     {
+      "label": "Auto Story",
+      "href": "/growth/auto-story"
+     },
+     {
+      "label": "Auto Funnel",
+      "href": "/growth/auto-funnel"
+     },
+     {
+      "label": "Gen-Info",
+      "href": "/growth/gen-info"
+     },
+     {
+      "label": "Welcome chat",
+      "href": "/growth/get-to-know-fans",
+      "notOptIn": true
+     },
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ],
+    "icon": "CalendarClock"
+   },
+   {
+    "label": "My AI Chatter",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Auto-reply",
+      "href": "/growth/auto-reply",
+      "hidden": true
+     }
+    ],
+    "icon": "Bot"
+   }
+  ],
+  "fansly": [
+   {
+    "label": "Fansly Manager",
+    "icon": "Heart",
+    "children": [
+     {
+      "label": "Homepage",
+      "href": "/fansly-manager/home",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Profile",
+      "href": "/fansly-manager/profile",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Subscriptions",
+      "href": "/fansly-manager/subscriptions",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Media Vault",
+      "href": "/fansly-manager/vault",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Scheduled Posts",
+      "href": "/fansly-manager/scheduled",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Lists",
+      "href": "/fansly-manager/lists",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Bookmarks",
+      "href": "/fansly-manager/bookmarks",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Messages",
+      "href": "/fansly-manager/messages",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Notifications",
+      "href": "/fansly-manager/notifications",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Creator Dashboard",
+      "href": "/fansly-manager/creator",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Earning Statistics",
+      "href": "/fansly-manager/earning-statistics",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Profile Statistics",
+      "href": "/fansly-manager/statistics",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Tracking Links",
+      "href": "/fansly-manager/tracking-links",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Settings",
+      "href": "/fansly-manager/settings",
+      "flag": "fansly_manager"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "My Automations",
+    "icon": "CalendarClock",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ]
+   }
+  ],
+  "fanvue": [
+   {
+    "label": "Fanvue Manager",
+    "icon": "Leaf",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/fanvue-manager/home",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/home",
+      "control": "nav#/home"
+     },
+     {
+      "label": "Profile",
+      "href": "/fanvue-manager/profile",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/profile",
+      "control": "nav#/{username}"
+     },
+     {
+      "label": "Create",
+      "href": "/fanvue-manager/create",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/new-post",
+      "control": "nav#/create",
+      "greyed": {
+       "reason": "not wired: read-only for now",
+       "text": "Read-only for now"
+      }
+     },
+     {
+      "label": "Messages",
+      "href": "/fanvue-manager/messages",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/messages",
+      "control": "nav#/messages"
+     },
+     {
+      "label": "Insights",
+      "href": "/fanvue-manager/insights",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/insights",
+      "control": "nav#/insights"
+     },
+     {
+      "label": "Vault",
+      "href": "/fanvue-manager/vault",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/vault",
+      "control": "nav#/vault"
+     },
+     {
+      "label": "Queue",
+      "href": "/fanvue-manager/queue",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/queue",
+      "control": "nav#/queue"
+     },
+     {
+      "label": "Mass messages",
+      "href": "/fanvue-manager/mass-messages",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/messages",
+      "control": "nav#/mass-messages"
+     },
+     {
+      "label": "Lists",
+      "href": "/fanvue-manager/lists",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/lists",
+      "control": "nav#/lists"
+     },
+     {
+      "label": "Notifications",
+      "href": "/fanvue-manager/notifications/all",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/notifications",
+      "control": "nav#/notifications/{type}"
+     },
+     {
+      "label": "Tracking links",
+      "href": "/fanvue-manager/tracking-links",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/tracking-links",
+      "control": "nav#/tracking-links"
+     },
+     {
+      "label": "Earnings",
+      "href": "/fanvue-manager/settings/payouts/earnings-and-payouts",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/statements",
+      "control": "nav#/settings/payouts/earnings-and-payouts"
+     },
+     {
+      "label": "Settings",
+      "href": "/fanvue-manager/settings",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/settings",
+      "control": "nav#/settings"
+     },
+     {
+      "label": "My AI",
+      "href": "/fanvue-manager/my-ai",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/messages",
+      "control": "nav#/my-ai",
+      "greyed": {
+       "reason": "platform_lacks:my_ai; Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI",
+       "text": "Fanvue's official API doesn't offer this \u00b7 Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI"
+      }
+     },
+     {
+      "label": "My Automations",
+      "href": "/fanvue-manager/automations",
+      "flag": "fanvue_manager",
+      "anyOf": [
+       "/full-ai-chatter",
+       "/growth/auto-mass",
+       "/growth/auto-post",
+       "/growth/auto-story",
+       "/growth/auto-funnel",
+       "/growth/gen-info"
+      ],
+      "control": "nav#/automations"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   }
+  ],
+  "privacy": [
+   {
+    "label": "Privacy Manager",
+    "icon": "ShieldCheck",
+    "children": [
+     {
+      "label": "Homepage",
+      "href": "/privacy-manager/home",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Profile",
+      "href": "/privacy-manager/profile",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Messages",
+      "href": "/privacy-manager/chat",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Statements",
+      "href": "/privacy-manager/myprivacy",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Bank",
+      "href": "/privacy-manager/banco",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Media Vault",
+      "href": "/privacy-manager/vault",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Collections",
+      "href": "/privacy-manager/colecoes",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Scheduled Posts",
+      "href": "/privacy-manager/agendado",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Notifications",
+      "href": "/privacy-manager/creator-hub",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Followers",
+      "href": "/privacy-manager/follow",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Settings",
+      "href": "/privacy-manager/settings",
+      "flag": "privacy_manager"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "My Automations",
+    "icon": "CalendarClock",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ]
+   }
+  ]
+ },
+ "sidebarFor": {
+  "onlyfans": [
+   {
+    "label": "Dashboard",
+    "href": "/",
+    "icon": "Grid01Line"
+   },
+   {
+    "label": "OF Manager",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/of-manager/home"
+     },
+     {
+      "label": "Go live",
+      "href": "/of-manager/streaming"
+     },
+     {
+      "label": "New post",
+      "href": "/of-manager/new-post"
+     },
+     {
+      "label": "Notifications",
+      "href": "/of-manager/notifications"
+     },
+     {
+      "label": "Messages Basic",
+      "href": "/of-manager/messages"
+     },
+     {
+      "label": "Vault",
+      "href": "/of-manager/vault"
+     },
+     {
+      "label": "Queue",
+      "href": "/of-manager/queue"
+     },
+     {
+      "label": "Collections",
+      "href": "/of-manager/collections"
+     },
+     {
+      "label": "Bookmarks",
+      "href": "/of-manager/collections/bookmarks/all"
+     },
+     {
+      "label": "Statements",
+      "href": "/of-manager/statements"
+     },
+     {
+      "label": "Statistics",
+      "href": "/of-manager/statistics"
+     },
+     {
+      "label": "Bank",
+      "href": "/of-manager/bank"
+     },
+     {
+      "label": "My profile",
+      "href": "/of-manager/profile"
+     },
+     {
+      "label": "Release forms",
+      "href": "/of-manager/release-forms"
+     },
+     {
+      "label": "OF settings",
+      "href": "/of-manager/settings"
+     }
+    ],
+    "icon": "OnlyfansLine"
+   },
+   {
+    "label": "Analytics",
+    "children": [
+     {
+      "label": "Creator reports",
+      "href": "/analytics/creator-reports"
+     },
+     {
+      "label": "Employee reports",
+      "href": "/analytics/employee-reports"
+     },
+     {
+      "label": "Fan reports",
+      "href": "/analytics/fan-reports"
+     },
+     {
+      "label": "Chat export",
+      "href": "/analytics/chat-export"
+     },
+     {
+      "label": "Message dashboard",
+      "href": "/analytics/message-dashboard"
+     },
+     {
+      "label": "Sales records",
+      "href": "/analytics/sales-records",
+      "tabOf": "/analytics/employee-reports"
+     }
+    ],
+    "icon": "BarChart10Line"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesProLine"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "Growth",
+    "children": [
+     {
+      "label": "Smart Messages",
+      "href": "/growth/smart-messages"
+     },
+     {
+      "label": "Smart lists",
+      "href": "/growth/smart-lists",
+      "chatterHidden": true
+     },
+     {
+      "label": "Auto-follow",
+      "href": "/growth/auto-follow",
+      "chatterHidden": true
+     },
+     {
+      "label": "Scripts",
+      "href": "/growth/scripts"
+     },
+     {
+      "label": "Profile promotion",
+      "href": "/growth/profile-promotion",
+      "chatterHidden": true
+     },
+     {
+      "label": "Free trial links",
+      "href": "/growth/free-trial-links",
+      "chatterHidden": true
+     },
+     {
+      "label": "Tracking links",
+      "href": "/growth/tracking-links",
+      "chatterHidden": true
+     },
+     {
+      "label": "Redirect links",
+      "href": "/growth/redirect-links",
+      "chatterHidden": true,
+      "permission": "/growth/tracking-links"
+     },
+     {
+      "label": "Bio pages",
+      "href": "/growth/bio-pages",
+      "chatterHidden": true,
+      "permission": "/growth/tracking-links"
+     },
+     {
+      "label": "Sensitive words",
+      "href": "/growth/sensitive-words",
+      "chatterHidden": true
+     }
+    ],
+    "icon": "LineChartUp04Line"
+   },
+   {
+    "label": "Share for Share",
+    "children": [
+     {
+      "label": "Discover creators",
+      "href": "/share-for-share/discover-creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Requests",
+      "href": "/share-for-share/requests",
+      "chatterHidden": true
+     },
+     {
+      "label": "S4S schedule",
+      "href": "/share-for-share/schedule",
+      "chatterHidden": true
+     },
+     {
+      "label": "S4S settings",
+      "href": "/share-for-share/settings",
+      "chatterHidden": true
+     }
+    ],
+    "icon": "SwitchHorizontal01Line"
+   },
+   {
+    "label": "My Automations",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Auto Mass",
+      "href": "/growth/auto-mass"
+     },
+     {
+      "label": "Auto Post",
+      "href": "/growth/auto-post"
+     },
+     {
+      "label": "Auto Story",
+      "href": "/growth/auto-story"
+     },
+     {
+      "label": "Auto Funnel",
+      "href": "/growth/auto-funnel"
+     },
+     {
+      "label": "Gen-Info",
+      "href": "/growth/gen-info"
+     },
+     {
+      "label": "Welcome chat",
+      "href": "/growth/get-to-know-fans",
+      "notOptIn": true
+     },
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ],
+    "icon": "CalendarClock"
+   },
+   {
+    "label": "My AI Chatter",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Auto-reply",
+      "href": "/growth/auto-reply",
+      "hidden": true
+     }
+    ],
+    "icon": "Bot"
+   },
+   {
+    "divider": true
+   },
+   {
+    "label": "Creators",
+    "children": [
+     {
+      "label": "Manage creators",
+      "href": "/creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Custom proxy",
+      "href": "/creators/proxy",
+      "chatterHidden": true
+     },
+     {
+      "label": "Leak tracker",
+      "href": "/creators/leaks",
+      "flag": "leak_tracker",
+      "flagIncludesPermission": true
+     }
+    ],
+    "icon": "UserSquareLine"
+   },
+   {
+    "label": "Employees",
+    "chatterHidden": true,
+    "children": [
+     {
+      "label": "Manage employees",
+      "href": "/employees"
+     },
+     {
+      "label": "Shift schedule",
+      "href": "/employees/shifts"
+     }
+    ],
+    "icon": "EmployeeLine"
+   }
+  ],
+  "fansly": [
+   {
+    "label": "Fansly Manager",
+    "icon": "Heart",
+    "children": [
+     {
+      "label": "Homepage",
+      "href": "/fansly-manager/home",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Profile",
+      "href": "/fansly-manager/profile",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Subscriptions",
+      "href": "/fansly-manager/subscriptions",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Media Vault",
+      "href": "/fansly-manager/vault",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Scheduled Posts",
+      "href": "/fansly-manager/scheduled",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Lists",
+      "href": "/fansly-manager/lists",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Bookmarks",
+      "href": "/fansly-manager/bookmarks",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Messages",
+      "href": "/fansly-manager/messages",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Notifications",
+      "href": "/fansly-manager/notifications",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Creator Dashboard",
+      "href": "/fansly-manager/creator",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Earning Statistics",
+      "href": "/fansly-manager/earning-statistics",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Profile Statistics",
+      "href": "/fansly-manager/statistics",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Tracking Links",
+      "href": "/fansly-manager/tracking-links",
+      "flag": "fansly_manager"
+     },
+     {
+      "label": "Settings",
+      "href": "/fansly-manager/settings",
+      "flag": "fansly_manager"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "My Automations",
+    "icon": "CalendarClock",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ]
+   },
+   {
+    "divider": true
+   },
+   {
+    "label": "Creators",
+    "children": [
+     {
+      "label": "Manage creators",
+      "href": "/creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Custom proxy",
+      "href": "/creators/proxy",
+      "chatterHidden": true
+     },
+     {
+      "label": "Leak tracker",
+      "href": "/creators/leaks",
+      "flag": "leak_tracker",
+      "flagIncludesPermission": true
+     }
+    ],
+    "icon": "UserSquareLine"
+   },
+   {
+    "label": "Employees",
+    "chatterHidden": true,
+    "children": [
+     {
+      "label": "Manage employees",
+      "href": "/employees"
+     },
+     {
+      "label": "Shift schedule",
+      "href": "/employees/shifts"
+     }
+    ],
+    "icon": "EmployeeLine"
+   }
+  ],
+  "fanvue": [
+   {
+    "label": "Fanvue Manager",
+    "icon": "Leaf",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/fanvue-manager/home",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/home",
+      "control": "nav#/home"
+     },
+     {
+      "label": "Profile",
+      "href": "/fanvue-manager/profile",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/profile",
+      "control": "nav#/{username}"
+     },
+     {
+      "label": "Create",
+      "href": "/fanvue-manager/create",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/new-post",
+      "control": "nav#/create",
+      "greyed": {
+       "reason": "not wired: read-only for now",
+       "text": "Read-only for now"
+      }
+     },
+     {
+      "label": "Messages",
+      "href": "/fanvue-manager/messages",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/messages",
+      "control": "nav#/messages"
+     },
+     {
+      "label": "Insights",
+      "href": "/fanvue-manager/insights",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/insights",
+      "control": "nav#/insights"
+     },
+     {
+      "label": "Vault",
+      "href": "/fanvue-manager/vault",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/vault",
+      "control": "nav#/vault"
+     },
+     {
+      "label": "Queue",
+      "href": "/fanvue-manager/queue",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/queue",
+      "control": "nav#/queue"
+     },
+     {
+      "label": "Mass messages",
+      "href": "/fanvue-manager/mass-messages",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/messages",
+      "control": "nav#/mass-messages"
+     },
+     {
+      "label": "Lists",
+      "href": "/fanvue-manager/lists",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/lists",
+      "control": "nav#/lists"
+     },
+     {
+      "label": "Notifications",
+      "href": "/fanvue-manager/notifications/all",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/notifications",
+      "control": "nav#/notifications/{type}"
+     },
+     {
+      "label": "Tracking links",
+      "href": "/fanvue-manager/tracking-links",
+      "flag": "fanvue_manager",
+      "permission": "/fanvue-manager/tracking-links",
+      "control": "nav#/tracking-links"
+     },
+     {
+      "label": "Earnings",
+      "href": "/fanvue-manager/settings/payouts/earnings-and-payouts",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/statements",
+      "control": "nav#/settings/payouts/earnings-and-payouts"
+     },
+     {
+      "label": "Settings",
+      "href": "/fanvue-manager/settings",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/settings",
+      "control": "nav#/settings"
+     },
+     {
+      "label": "My AI",
+      "href": "/fanvue-manager/my-ai",
+      "flag": "fanvue_manager",
+      "permission": "/of-manager/messages",
+      "control": "nav#/my-ai",
+      "greyed": {
+       "reason": "platform_lacks:my_ai; Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI",
+       "text": "Fanvue's official API doesn't offer this \u00b7 Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI"
+      }
+     },
+     {
+      "label": "My Automations",
+      "href": "/fanvue-manager/automations",
+      "flag": "fanvue_manager",
+      "anyOf": [
+       "/full-ai-chatter",
+       "/growth/auto-mass",
+       "/growth/auto-post",
+       "/growth/auto-story",
+       "/growth/auto-funnel",
+       "/growth/gen-info"
+      ],
+      "control": "nav#/automations"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "divider": true
+   },
+   {
+    "label": "Creators",
+    "children": [
+     {
+      "label": "Manage creators",
+      "href": "/creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Custom proxy",
+      "href": "/creators/proxy",
+      "chatterHidden": true
+     },
+     {
+      "label": "Leak tracker",
+      "href": "/creators/leaks",
+      "flag": "leak_tracker",
+      "flagIncludesPermission": true
+     }
+    ],
+    "icon": "UserSquareLine"
+   },
+   {
+    "label": "Employees",
+    "chatterHidden": true,
+    "children": [
+     {
+      "label": "Manage employees",
+      "href": "/employees"
+     },
+     {
+      "label": "Shift schedule",
+      "href": "/employees/shifts"
+     }
+    ],
+    "icon": "EmployeeLine"
+   }
+  ],
+  "privacy": [
+   {
+    "label": "Privacy Manager",
+    "icon": "ShieldCheck",
+    "children": [
+     {
+      "label": "Homepage",
+      "href": "/privacy-manager/home",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Profile",
+      "href": "/privacy-manager/profile",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Messages",
+      "href": "/privacy-manager/chat",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Statements",
+      "href": "/privacy-manager/myprivacy",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Bank",
+      "href": "/privacy-manager/banco",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Media Vault",
+      "href": "/privacy-manager/vault",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Collections",
+      "href": "/privacy-manager/colecoes",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Scheduled Posts",
+      "href": "/privacy-manager/agendado",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Notifications",
+      "href": "/privacy-manager/creator-hub",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Followers",
+      "href": "/privacy-manager/follow",
+      "flag": "privacy_manager"
+     },
+     {
+      "label": "Settings",
+      "href": "/privacy-manager/settings",
+      "flag": "privacy_manager"
+     }
+    ]
+   },
+   {
+    "label": "Scripts",
+    "href": "/growth/scripts",
+    "icon": "ScrollText"
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "label": "Vault Pro",
+    "href": "/growth/vault-pro",
+    "chatterHidden": true,
+    "icon": "Images"
+   },
+   {
+    "label": "My Automations",
+    "icon": "CalendarClock",
+    "chatterOptIn": true,
+    "children": [
+     {
+      "label": "Full AI Chat",
+      "href": "/full-ai-chatter",
+      "chatterHidden": true,
+      "notOptIn": true
+     },
+     {
+      "label": "AI rules",
+      "href": "/ai-rules",
+      "chatterHidden": true,
+      "notOptIn": true,
+      "tabOf": "/full-ai-chatter"
+     }
+    ]
+   },
+   {
+    "divider": true
+   },
+   {
+    "label": "Creators",
+    "children": [
+     {
+      "label": "Manage creators",
+      "href": "/creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Custom proxy",
+      "href": "/creators/proxy",
+      "chatterHidden": true
+     },
+     {
+      "label": "Leak tracker",
+      "href": "/creators/leaks",
+      "flag": "leak_tracker",
+      "flagIncludesPermission": true
+     }
+    ],
+    "icon": "UserSquareLine"
+   },
+   {
+    "label": "Employees",
+    "chatterHidden": true,
+    "children": [
+     {
+      "label": "Manage employees",
+      "href": "/employees"
+     },
+     {
+      "label": "Shift schedule",
+      "href": "/employees/shifts"
+     }
+    ],
+    "icon": "EmployeeLine"
+   }
+  ]
+ },
+ "firstPage": {
+  "onlyfans": "/",
+  "fansly": "/growth/scripts",
+  "fanvue": "/fanvue-manager/home",
+  "privacy": "/growth/scripts"
+ },
+ "allNavLinks": [
+  {
+   "label": "Dashboard",
+   "href": "/",
+   "icon": "Grid01Line"
+  },
+  {
+   "label": "Home",
+   "href": "/of-manager/home"
+  },
+  {
+   "label": "Go live",
+   "href": "/of-manager/streaming"
+  },
+  {
+   "label": "New post",
+   "href": "/of-manager/new-post"
+  },
+  {
+   "label": "Notifications",
+   "href": "/of-manager/notifications"
+  },
+  {
+   "label": "Messages Basic",
+   "href": "/of-manager/messages"
+  },
+  {
+   "label": "Vault",
+   "href": "/of-manager/vault"
+  },
+  {
+   "label": "Queue",
+   "href": "/of-manager/queue"
+  },
+  {
+   "label": "Collections",
+   "href": "/of-manager/collections"
+  },
+  {
+   "label": "Bookmarks",
+   "href": "/of-manager/collections/bookmarks/all"
+  },
+  {
+   "label": "Statements",
+   "href": "/of-manager/statements"
+  },
+  {
+   "label": "Statistics",
+   "href": "/of-manager/statistics"
+  },
+  {
+   "label": "Bank",
+   "href": "/of-manager/bank"
+  },
+  {
+   "label": "My profile",
+   "href": "/of-manager/profile"
+  },
+  {
+   "label": "Release forms",
+   "href": "/of-manager/release-forms"
+  },
+  {
+   "label": "OF settings",
+   "href": "/of-manager/settings"
+  },
+  {
+   "label": "Creator reports",
+   "href": "/analytics/creator-reports"
+  },
+  {
+   "label": "Employee reports",
+   "href": "/analytics/employee-reports"
+  },
+  {
+   "label": "Fan reports",
+   "href": "/analytics/fan-reports"
+  },
+  {
+   "label": "Chat export",
+   "href": "/analytics/chat-export"
+  },
+  {
+   "label": "Message dashboard",
+   "href": "/analytics/message-dashboard"
+  },
+  {
+   "label": "Sales records",
+   "href": "/analytics/sales-records",
+   "tabOf": "/analytics/employee-reports"
+  },
+  {
+   "label": "Messages Pro",
+   "href": "/messages-pro",
+   "popout": true,
+   "icon": "MessagesProLine"
+  },
+  {
+   "label": "Vault Pro",
+   "href": "/growth/vault-pro",
+   "chatterHidden": true,
+   "icon": "Images"
+  },
+  {
+   "label": "Smart Messages",
+   "href": "/growth/smart-messages"
+  },
+  {
+   "label": "Smart lists",
+   "href": "/growth/smart-lists",
+   "chatterHidden": true
+  },
+  {
+   "label": "Auto-follow",
+   "href": "/growth/auto-follow",
+   "chatterHidden": true
+  },
+  {
+   "label": "Scripts",
+   "href": "/growth/scripts"
+  },
+  {
+   "label": "Profile promotion",
+   "href": "/growth/profile-promotion",
+   "chatterHidden": true
+  },
+  {
+   "label": "Free trial links",
+   "href": "/growth/free-trial-links",
+   "chatterHidden": true
+  },
+  {
+   "label": "Tracking links",
+   "href": "/growth/tracking-links",
+   "chatterHidden": true
+  },
+  {
+   "label": "Redirect links",
+   "href": "/growth/redirect-links",
+   "chatterHidden": true,
+   "permission": "/growth/tracking-links"
+  },
+  {
+   "label": "Bio pages",
+   "href": "/growth/bio-pages",
+   "chatterHidden": true,
+   "permission": "/growth/tracking-links"
+  },
+  {
+   "label": "Sensitive words",
+   "href": "/growth/sensitive-words",
+   "chatterHidden": true
+  },
+  {
+   "label": "Discover creators",
+   "href": "/share-for-share/discover-creators",
+   "chatterHidden": true
+  },
+  {
+   "label": "Requests",
+   "href": "/share-for-share/requests",
+   "chatterHidden": true
+  },
+  {
+   "label": "S4S schedule",
+   "href": "/share-for-share/schedule",
+   "chatterHidden": true
+  },
+  {
+   "label": "S4S settings",
+   "href": "/share-for-share/settings",
+   "chatterHidden": true
+  },
+  {
+   "label": "Auto Mass",
+   "href": "/growth/auto-mass"
+  },
+  {
+   "label": "Auto Post",
+   "href": "/growth/auto-post"
+  },
+  {
+   "label": "Auto Story",
+   "href": "/growth/auto-story"
+  },
+  {
+   "label": "Auto Funnel",
+   "href": "/growth/auto-funnel"
+  },
+  {
+   "label": "Gen-Info",
+   "href": "/growth/gen-info"
+  },
+  {
+   "label": "Welcome chat",
+   "href": "/growth/get-to-know-fans",
+   "notOptIn": true
+  },
+  {
+   "label": "Full AI Chat",
+   "href": "/full-ai-chatter",
+   "chatterHidden": true,
+   "notOptIn": true
+  },
+  {
+   "label": "AI rules",
+   "href": "/ai-rules",
+   "chatterHidden": true,
+   "notOptIn": true,
+   "tabOf": "/full-ai-chatter"
+  },
+  {
+   "label": "Auto-reply",
+   "href": "/growth/auto-reply",
+   "hidden": true
+  },
+  {
+   "label": "Manage creators",
+   "href": "/creators",
+   "chatterHidden": true
+  },
+  {
+   "label": "Custom proxy",
+   "href": "/creators/proxy",
+   "chatterHidden": true
+  },
+  {
+   "label": "Leak tracker",
+   "href": "/creators/leaks",
+   "flag": "leak_tracker",
+   "flagIncludesPermission": true
+  },
+  {
+   "label": "Manage employees",
+   "href": "/employees"
+  },
+  {
+   "label": "Shift schedule",
+   "href": "/employees/shifts"
+  },
+  {
+   "label": "Homepage",
+   "href": "/fansly-manager/home",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Profile",
+   "href": "/fansly-manager/profile",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Subscriptions",
+   "href": "/fansly-manager/subscriptions",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Media Vault",
+   "href": "/fansly-manager/vault",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Scheduled Posts",
+   "href": "/fansly-manager/scheduled",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Lists",
+   "href": "/fansly-manager/lists",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Bookmarks",
+   "href": "/fansly-manager/bookmarks",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Messages",
+   "href": "/fansly-manager/messages",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Notifications",
+   "href": "/fansly-manager/notifications",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Creator Dashboard",
+   "href": "/fansly-manager/creator",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Earning Statistics",
+   "href": "/fansly-manager/earning-statistics",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Profile Statistics",
+   "href": "/fansly-manager/statistics",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Tracking Links",
+   "href": "/fansly-manager/tracking-links",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Settings",
+   "href": "/fansly-manager/settings",
+   "flag": "fansly_manager"
+  },
+  {
+   "label": "Home",
+   "href": "/fanvue-manager/home",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/home",
+   "control": "nav#/home"
+  },
+  {
+   "label": "Profile",
+   "href": "/fanvue-manager/profile",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/profile",
+   "control": "nav#/{username}"
+  },
+  {
+   "label": "Create",
+   "href": "/fanvue-manager/create",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/new-post",
+   "control": "nav#/create",
+   "greyed": {
+    "reason": "not wired: read-only for now",
+    "text": "Read-only for now"
+   }
+  },
+  {
+   "label": "Messages",
+   "href": "/fanvue-manager/messages",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/messages",
+   "control": "nav#/messages"
+  },
+  {
+   "label": "Insights",
+   "href": "/fanvue-manager/insights",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/insights",
+   "control": "nav#/insights"
+  },
+  {
+   "label": "Vault",
+   "href": "/fanvue-manager/vault",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/vault",
+   "control": "nav#/vault"
+  },
+  {
+   "label": "Queue",
+   "href": "/fanvue-manager/queue",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/queue",
+   "control": "nav#/queue"
+  },
+  {
+   "label": "Mass messages",
+   "href": "/fanvue-manager/mass-messages",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/messages",
+   "control": "nav#/mass-messages"
+  },
+  {
+   "label": "Lists",
+   "href": "/fanvue-manager/lists",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/lists",
+   "control": "nav#/lists"
+  },
+  {
+   "label": "Notifications",
+   "href": "/fanvue-manager/notifications/all",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/notifications",
+   "control": "nav#/notifications/{type}"
+  },
+  {
+   "label": "Tracking links",
+   "href": "/fanvue-manager/tracking-links",
+   "flag": "fanvue_manager",
+   "permission": "/fanvue-manager/tracking-links",
+   "control": "nav#/tracking-links"
+  },
+  {
+   "label": "Earnings",
+   "href": "/fanvue-manager/settings/payouts/earnings-and-payouts",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/statements",
+   "control": "nav#/settings/payouts/earnings-and-payouts"
+  },
+  {
+   "label": "Settings",
+   "href": "/fanvue-manager/settings",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/settings",
+   "control": "nav#/settings"
+  },
+  {
+   "label": "My AI",
+   "href": "/fanvue-manager/my-ai",
+   "flag": "fanvue_manager",
+   "permission": "/of-manager/messages",
+   "control": "nav#/my-ai",
+   "greyed": {
+    "reason": "platform_lacks:my_ai; Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI",
+    "text": "Fanvue's official API doesn't offer this \u00b7 Fanvue's own My AI chatbot has no API and may still reply to fans alongside our AI"
+   }
+  },
+  {
+   "label": "My Automations",
+   "href": "/fanvue-manager/automations",
+   "flag": "fanvue_manager",
+   "anyOf": [
+    "/full-ai-chatter",
+    "/growth/auto-mass",
+    "/growth/auto-post",
+    "/growth/auto-story",
+    "/growth/auto-funnel",
+    "/growth/gen-info"
+   ],
+   "control": "nav#/automations"
+  },
+  {
+   "label": "Homepage",
+   "href": "/privacy-manager/home",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Profile",
+   "href": "/privacy-manager/profile",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Messages",
+   "href": "/privacy-manager/chat",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Statements",
+   "href": "/privacy-manager/myprivacy",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Bank",
+   "href": "/privacy-manager/banco",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Media Vault",
+   "href": "/privacy-manager/vault",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Collections",
+   "href": "/privacy-manager/colecoes",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Scheduled Posts",
+   "href": "/privacy-manager/agendado",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Notifications",
+   "href": "/privacy-manager/creator-hub",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Followers",
+   "href": "/privacy-manager/follow",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Settings",
+   "href": "/privacy-manager/settings",
+   "flag": "privacy_manager"
+  },
+  {
+   "label": "Settings",
+   "href": "/settings",
+   "icon": "Settings04Line"
+  },
+  {
+   "label": "Help center",
+   "href": "/help-center",
+   "icon": "HelpCircleLine"
+  }
+ ],
+ "permissionPages": [
+  "/",
+  "/of-manager/home",
+  "/of-manager/streaming",
+  "/of-manager/new-post",
+  "/of-manager/notifications",
+  "/of-manager/messages",
+  "/of-manager/vault",
+  "/of-manager/queue",
+  "/of-manager/collections",
+  "/of-manager/collections/bookmarks/all",
+  "/of-manager/statements",
+  "/of-manager/statistics",
+  "/of-manager/bank",
+  "/of-manager/profile",
+  "/of-manager/release-forms",
+  "/of-manager/settings",
+  "/analytics/creator-reports",
+  "/analytics/employee-reports",
+  "/analytics/fan-reports",
+  "/analytics/chat-export",
+  "/analytics/message-dashboard",
+  "/analytics/sales-records",
+  "/messages-pro",
+  "/growth/vault-pro",
+  "/growth/smart-messages",
+  "/growth/smart-lists",
+  "/growth/auto-follow",
+  "/growth/scripts",
+  "/growth/profile-promotion",
+  "/growth/free-trial-links",
+  "/growth/tracking-links",
+  "/growth/sensitive-words",
+  "/share-for-share/discover-creators",
+  "/share-for-share/requests",
+  "/share-for-share/schedule",
+  "/share-for-share/settings",
+  "/growth/auto-mass",
+  "/growth/auto-post",
+  "/growth/auto-story",
+  "/growth/auto-funnel",
+  "/growth/gen-info",
+  "/growth/get-to-know-fans",
+  "/full-ai-chatter",
+  "/ai-rules",
+  "/growth/auto-reply",
+  "/creators",
+  "/creators/proxy",
+  "/creators/leaks",
+  "/employees",
+  "/employees/shifts",
+  "/fansly-manager/home",
+  "/fansly-manager/profile",
+  "/fansly-manager/subscriptions",
+  "/fansly-manager/vault",
+  "/fansly-manager/scheduled",
+  "/fansly-manager/lists",
+  "/fansly-manager/bookmarks",
+  "/fansly-manager/messages",
+  "/fansly-manager/notifications",
+  "/fansly-manager/creator",
+  "/fansly-manager/earning-statistics",
+  "/fansly-manager/statistics",
+  "/fansly-manager/tracking-links",
+  "/fansly-manager/settings",
+  "/fanvue-manager/messages",
+  "/fanvue-manager/vault",
+  "/fanvue-manager/lists",
+  "/fanvue-manager/insights",
+  "/fanvue-manager/queue",
+  "/fanvue-manager/notifications",
+  "/fanvue-manager/tracking-links",
+  "/privacy-manager/home",
+  "/privacy-manager/profile",
+  "/privacy-manager/chat",
+  "/privacy-manager/myprivacy",
+  "/privacy-manager/banco",
+  "/privacy-manager/vault",
+  "/privacy-manager/colecoes",
+  "/privacy-manager/agendado",
+  "/privacy-manager/creator-hub",
+  "/privacy-manager/follow",
+  "/privacy-manager/settings"
+ ],
+ "roles": [
+  {
+   "id": "owner",
+   "name": "Owner",
+   "description": "",
+   "permissions": {
+    "/": true,
+    "/of-manager/home": true,
+    "/of-manager/streaming": true,
+    "/of-manager/new-post": true,
+    "/of-manager/notifications": true,
+    "/of-manager/messages": true,
+    "/of-manager/vault": true,
+    "/of-manager/queue": true,
+    "/of-manager/collections": true,
+    "/of-manager/collections/bookmarks/all": true,
+    "/of-manager/statements": true,
+    "/of-manager/statistics": true,
+    "/of-manager/bank": true,
+    "/of-manager/profile": true,
+    "/of-manager/release-forms": true,
+    "/of-manager/settings": true,
+    "/analytics/creator-reports": true,
+    "/analytics/employee-reports": true,
+    "/analytics/fan-reports": true,
+    "/analytics/chat-export": true,
+    "/analytics/message-dashboard": true,
+    "/analytics/sales-records": true,
+    "/messages-pro": true,
+    "/growth/vault-pro": true,
+    "/growth/smart-messages": true,
+    "/growth/smart-lists": true,
+    "/growth/auto-follow": true,
+    "/growth/scripts": true,
+    "/growth/profile-promotion": true,
+    "/growth/free-trial-links": true,
+    "/growth/tracking-links": true,
+    "/growth/sensitive-words": true,
+    "/share-for-share/discover-creators": true,
+    "/share-for-share/requests": true,
+    "/share-for-share/schedule": true,
+    "/share-for-share/settings": true,
+    "/growth/auto-mass": false,
+    "/growth/auto-post": false,
+    "/growth/auto-story": false,
+    "/growth/auto-funnel": false,
+    "/growth/gen-info": false,
+    "/growth/get-to-know-fans": true,
+    "/full-ai-chatter": true,
+    "/ai-rules": true,
+    "/growth/auto-reply": false,
+    "/creators": true,
+    "/creators/proxy": true,
+    "/creators/leaks": true,
+    "/employees": true,
+    "/employees/shifts": true,
+    "/fansly-manager/home": true,
+    "/fansly-manager/profile": true,
+    "/fansly-manager/subscriptions": true,
+    "/fansly-manager/vault": true,
+    "/fansly-manager/scheduled": true,
+    "/fansly-manager/lists": true,
+    "/fansly-manager/bookmarks": true,
+    "/fansly-manager/messages": true,
+    "/fansly-manager/notifications": true,
+    "/fansly-manager/creator": true,
+    "/fansly-manager/earning-statistics": true,
+    "/fansly-manager/statistics": true,
+    "/fansly-manager/tracking-links": true,
+    "/fansly-manager/settings": true,
+    "/fanvue-manager/messages": true,
+    "/fanvue-manager/vault": true,
+    "/fanvue-manager/lists": true,
+    "/fanvue-manager/insights": true,
+    "/fanvue-manager/queue": true,
+    "/fanvue-manager/notifications": true,
+    "/fanvue-manager/tracking-links": true,
+    "/privacy-manager/home": true,
+    "/privacy-manager/profile": true,
+    "/privacy-manager/chat": true,
+    "/privacy-manager/myprivacy": true,
+    "/privacy-manager/banco": true,
+    "/privacy-manager/vault": true,
+    "/privacy-manager/colecoes": true,
+    "/privacy-manager/agendado": true,
+    "/privacy-manager/creator-hub": true,
+    "/privacy-manager/follow": true,
+    "/privacy-manager/settings": true
+   },
+   "scope": "all"
+  },
+  {
+   "id": "admin",
+   "name": "Admin",
+   "description": "",
+   "permissions": {
+    "/": true,
+    "/of-manager/home": true,
+    "/of-manager/streaming": true,
+    "/of-manager/new-post": true,
+    "/of-manager/notifications": true,
+    "/of-manager/messages": true,
+    "/of-manager/vault": true,
+    "/of-manager/queue": true,
+    "/of-manager/collections": true,
+    "/of-manager/collections/bookmarks/all": true,
+    "/of-manager/statements": true,
+    "/of-manager/statistics": true,
+    "/of-manager/bank": true,
+    "/of-manager/profile": true,
+    "/of-manager/release-forms": true,
+    "/of-manager/settings": true,
+    "/analytics/creator-reports": true,
+    "/analytics/employee-reports": true,
+    "/analytics/fan-reports": true,
+    "/analytics/chat-export": true,
+    "/analytics/message-dashboard": true,
+    "/analytics/sales-records": true,
+    "/messages-pro": true,
+    "/growth/vault-pro": true,
+    "/growth/smart-messages": true,
+    "/growth/smart-lists": true,
+    "/growth/auto-follow": true,
+    "/growth/scripts": true,
+    "/growth/profile-promotion": true,
+    "/growth/free-trial-links": true,
+    "/growth/tracking-links": true,
+    "/growth/sensitive-words": true,
+    "/share-for-share/discover-creators": true,
+    "/share-for-share/requests": true,
+    "/share-for-share/schedule": true,
+    "/share-for-share/settings": true,
+    "/growth/auto-mass": false,
+    "/growth/auto-post": false,
+    "/growth/auto-story": false,
+    "/growth/auto-funnel": false,
+    "/growth/gen-info": false,
+    "/growth/get-to-know-fans": true,
+    "/full-ai-chatter": true,
+    "/ai-rules": true,
+    "/growth/auto-reply": false,
+    "/creators": true,
+    "/creators/proxy": true,
+    "/creators/leaks": true,
+    "/employees": true,
+    "/employees/shifts": true,
+    "/fansly-manager/home": true,
+    "/fansly-manager/profile": true,
+    "/fansly-manager/subscriptions": true,
+    "/fansly-manager/vault": true,
+    "/fansly-manager/scheduled": true,
+    "/fansly-manager/lists": true,
+    "/fansly-manager/bookmarks": true,
+    "/fansly-manager/messages": true,
+    "/fansly-manager/notifications": true,
+    "/fansly-manager/creator": true,
+    "/fansly-manager/earning-statistics": true,
+    "/fansly-manager/statistics": true,
+    "/fansly-manager/tracking-links": true,
+    "/fansly-manager/settings": true,
+    "/fanvue-manager/messages": true,
+    "/fanvue-manager/vault": true,
+    "/fanvue-manager/lists": true,
+    "/fanvue-manager/insights": true,
+    "/fanvue-manager/queue": true,
+    "/fanvue-manager/notifications": true,
+    "/fanvue-manager/tracking-links": true,
+    "/privacy-manager/home": true,
+    "/privacy-manager/profile": true,
+    "/privacy-manager/chat": true,
+    "/privacy-manager/myprivacy": true,
+    "/privacy-manager/banco": true,
+    "/privacy-manager/vault": true,
+    "/privacy-manager/colecoes": true,
+    "/privacy-manager/agendado": true,
+    "/privacy-manager/creator-hub": true,
+    "/privacy-manager/follow": true,
+    "/privacy-manager/settings": true
+   },
+   "scope": "all"
+  },
+  {
+   "id": "team-leader",
+   "name": "Team Leader",
+   "description": "",
+   "scope": "subordinates",
+   "permissions": {
+    "/": true,
+    "/of-manager/home": true,
+    "/of-manager/streaming": false,
+    "/of-manager/new-post": false,
+    "/of-manager/notifications": true,
+    "/of-manager/messages": true,
+    "/of-manager/vault": true,
+    "/of-manager/queue": false,
+    "/of-manager/collections": false,
+    "/of-manager/collections/bookmarks/all": false,
+    "/of-manager/statements": false,
+    "/of-manager/statistics": false,
+    "/of-manager/bank": false,
+    "/of-manager/profile": false,
+    "/of-manager/release-forms": false,
+    "/of-manager/settings": false,
+    "/analytics/creator-reports": true,
+    "/analytics/employee-reports": true,
+    "/analytics/fan-reports": false,
+    "/analytics/chat-export": false,
+    "/analytics/message-dashboard": true,
+    "/analytics/sales-records": true,
+    "/messages-pro": true,
+    "/growth/vault-pro": false,
+    "/growth/smart-messages": true,
+    "/growth/smart-lists": false,
+    "/growth/auto-follow": false,
+    "/growth/scripts": true,
+    "/growth/profile-promotion": false,
+    "/growth/free-trial-links": false,
+    "/growth/tracking-links": false,
+    "/growth/sensitive-words": false,
+    "/share-for-share/discover-creators": false,
+    "/share-for-share/requests": false,
+    "/share-for-share/schedule": false,
+    "/share-for-share/settings": false,
+    "/growth/auto-mass": false,
+    "/growth/auto-post": false,
+    "/growth/auto-story": false,
+    "/growth/auto-funnel": false,
+    "/growth/gen-info": false,
+    "/growth/get-to-know-fans": true,
+    "/full-ai-chatter": false,
+    "/ai-rules": false,
+    "/growth/auto-reply": false,
+    "/creators": true,
+    "/creators/proxy": true,
+    "/creators/leaks": true,
+    "/employees": true,
+    "/employees/shifts": true,
+    "/fansly-manager/home": true,
+    "/fansly-manager/profile": false,
+    "/fansly-manager/subscriptions": false,
+    "/fansly-manager/vault": true,
+    "/fansly-manager/scheduled": false,
+    "/fansly-manager/lists": false,
+    "/fansly-manager/bookmarks": false,
+    "/fansly-manager/messages": true,
+    "/fansly-manager/notifications": true,
+    "/fansly-manager/creator": true,
+    "/fansly-manager/earning-statistics": true,
+    "/fansly-manager/statistics": false,
+    "/fansly-manager/tracking-links": false,
+    "/fansly-manager/settings": false,
+    "/fanvue-manager/messages": true,
+    "/fanvue-manager/vault": true,
+    "/fanvue-manager/lists": false,
+    "/fanvue-manager/insights": false,
+    "/fanvue-manager/queue": false,
+    "/fanvue-manager/notifications": true,
+    "/fanvue-manager/tracking-links": false,
+    "/privacy-manager/home": true,
+    "/privacy-manager/profile": false,
+    "/privacy-manager/chat": true,
+    "/privacy-manager/myprivacy": false,
+    "/privacy-manager/banco": false,
+    "/privacy-manager/vault": true,
+    "/privacy-manager/colecoes": false,
+    "/privacy-manager/agendado": false,
+    "/privacy-manager/creator-hub": true,
+    "/privacy-manager/follow": false,
+    "/privacy-manager/settings": false
+   }
+  },
+  {
+   "id": "chatter",
+   "name": "Chatter",
+   "description": "",
+   "scope": "team",
+   "permissions": {
+    "/": true,
+    "/of-manager/home": false,
+    "/of-manager/streaming": false,
+    "/of-manager/new-post": false,
+    "/of-manager/notifications": true,
+    "/of-manager/messages": true,
+    "/of-manager/vault": false,
+    "/of-manager/queue": false,
+    "/of-manager/collections": false,
+    "/of-manager/collections/bookmarks/all": false,
+    "/of-manager/statements": false,
+    "/of-manager/statistics": false,
+    "/of-manager/bank": false,
+    "/of-manager/profile": false,
+    "/of-manager/release-forms": false,
+    "/of-manager/settings": false,
+    "/analytics/creator-reports": false,
+    "/analytics/employee-reports": true,
+    "/analytics/fan-reports": false,
+    "/analytics/chat-export": false,
+    "/analytics/message-dashboard": false,
+    "/analytics/sales-records": false,
+    "/messages-pro": true,
+    "/growth/vault-pro": false,
+    "/growth/smart-messages": false,
+    "/growth/smart-lists": false,
+    "/growth/auto-follow": false,
+    "/growth/scripts": true,
+    "/growth/profile-promotion": false,
+    "/growth/free-trial-links": false,
+    "/growth/tracking-links": false,
+    "/growth/sensitive-words": false,
+    "/share-for-share/discover-creators": false,
+    "/share-for-share/requests": false,
+    "/share-for-share/schedule": false,
+    "/share-for-share/settings": false,
+    "/growth/auto-mass": false,
+    "/growth/auto-post": false,
+    "/growth/auto-story": false,
+    "/growth/auto-funnel": false,
+    "/growth/gen-info": false,
+    "/growth/get-to-know-fans": true,
+    "/full-ai-chatter": false,
+    "/ai-rules": false,
+    "/growth/auto-reply": false,
+    "/creators": false,
+    "/creators/proxy": false,
+    "/creators/leaks": false,
+    "/employees": false,
+    "/employees/shifts": false,
+    "/fansly-manager/home": false,
+    "/fansly-manager/profile": false,
+    "/fansly-manager/subscriptions": false,
+    "/fansly-manager/vault": false,
+    "/fansly-manager/scheduled": false,
+    "/fansly-manager/lists": false,
+    "/fansly-manager/bookmarks": false,
+    "/fansly-manager/messages": true,
+    "/fansly-manager/notifications": true,
+    "/fansly-manager/creator": false,
+    "/fansly-manager/earning-statistics": false,
+    "/fansly-manager/statistics": false,
+    "/fansly-manager/tracking-links": false,
+    "/fansly-manager/settings": false,
+    "/fanvue-manager/messages": true,
+    "/fanvue-manager/vault": false,
+    "/fanvue-manager/lists": false,
+    "/fanvue-manager/insights": false,
+    "/fanvue-manager/queue": false,
+    "/fanvue-manager/notifications": true,
+    "/fanvue-manager/tracking-links": false,
+    "/privacy-manager/home": false,
+    "/privacy-manager/profile": false,
+    "/privacy-manager/chat": true,
+    "/privacy-manager/myprivacy": false,
+    "/privacy-manager/banco": false,
+    "/privacy-manager/vault": false,
+    "/privacy-manager/colecoes": false,
+    "/privacy-manager/agendado": false,
+    "/privacy-manager/creator-hub": true,
+    "/privacy-manager/follow": false,
+    "/privacy-manager/settings": false,
+    "/#card-earnings": false,
+    "/#card-employee-sales": false,
+    "/#card-per-model": false,
+    "/analytics/employee-reports#reassign-sales": false,
+    "/analytics/employee-reports#manage-report-data": false,
+    "/analytics/employee-reports#export": false
+   }
+  },
+  {
+   "id": "creator",
+   "name": "Creator",
+   "description": "",
+   "scope": "self",
+   "permissions": {
+    "/": false,
+    "/of-manager/home": true,
+    "/of-manager/streaming": false,
+    "/of-manager/new-post": true,
+    "/of-manager/notifications": false,
+    "/of-manager/messages": false,
+    "/of-manager/vault": true,
+    "/of-manager/queue": true,
+    "/of-manager/collections": true,
+    "/of-manager/collections/bookmarks/all": true,
+    "/of-manager/statements": false,
+    "/of-manager/statistics": false,
+    "/of-manager/bank": false,
+    "/of-manager/profile": true,
+    "/of-manager/release-forms": true,
+    "/of-manager/settings": false,
+    "/analytics/creator-reports": false,
+    "/analytics/employee-reports": false,
+    "/analytics/fan-reports": false,
+    "/analytics/chat-export": false,
+    "/analytics/message-dashboard": false,
+    "/analytics/sales-records": false,
+    "/messages-pro": false,
+    "/growth/vault-pro": true,
+    "/growth/smart-messages": false,
+    "/growth/smart-lists": false,
+    "/growth/auto-follow": false,
+    "/growth/scripts": false,
+    "/growth/profile-promotion": false,
+    "/growth/free-trial-links": false,
+    "/growth/tracking-links": false,
+    "/growth/sensitive-words": false,
+    "/share-for-share/discover-creators": false,
+    "/share-for-share/requests": false,
+    "/share-for-share/schedule": false,
+    "/share-for-share/settings": false,
+    "/growth/auto-mass": false,
+    "/growth/auto-post": false,
+    "/growth/auto-story": false,
+    "/growth/auto-funnel": false,
+    "/growth/gen-info": false,
+    "/growth/get-to-know-fans": false,
+    "/full-ai-chatter": false,
+    "/ai-rules": false,
+    "/growth/auto-reply": false,
+    "/creators": false,
+    "/creators/proxy": false,
+    "/creators/leaks": false,
+    "/employees": false,
+    "/employees/shifts": false,
+    "/fansly-manager/home": true,
+    "/fansly-manager/profile": true,
+    "/fansly-manager/subscriptions": true,
+    "/fansly-manager/vault": true,
+    "/fansly-manager/scheduled": true,
+    "/fansly-manager/lists": true,
+    "/fansly-manager/bookmarks": true,
+    "/fansly-manager/messages": false,
+    "/fansly-manager/notifications": false,
+    "/fansly-manager/creator": false,
+    "/fansly-manager/earning-statistics": false,
+    "/fansly-manager/statistics": false,
+    "/fansly-manager/tracking-links": false,
+    "/fansly-manager/settings": false,
+    "/fanvue-manager/messages": false,
+    "/fanvue-manager/vault": true,
+    "/fanvue-manager/lists": true,
+    "/fanvue-manager/insights": false,
+    "/fanvue-manager/queue": true,
+    "/fanvue-manager/notifications": false,
+    "/fanvue-manager/tracking-links": false,
+    "/privacy-manager/home": true,
+    "/privacy-manager/profile": true,
+    "/privacy-manager/chat": false,
+    "/privacy-manager/myprivacy": false,
+    "/privacy-manager/banco": false,
+    "/privacy-manager/vault": true,
+    "/privacy-manager/colecoes": true,
+    "/privacy-manager/agendado": true,
+    "/privacy-manager/creator-hub": false,
+    "/privacy-manager/follow": true,
+    "/privacy-manager/settings": false
+   }
+  }
+ ],
+ "permissionTabs": [
+  {
+   "tab": "General",
+   "entries": [
+    {
+     "kind": "page",
+     "page": {
+      "label": "Dashboard",
+      "href": "/"
+     }
+    },
+    {
+     "kind": "group",
+     "key": "General:Analytics",
+     "title": "Analytics",
+     "pages": [
+      {
+       "label": "Creator reports",
+       "href": "/analytics/creator-reports"
+      },
+      {
+       "label": "Employee reports",
+       "href": "/analytics/employee-reports"
+      },
+      {
+       "label": "Fan reports",
+       "href": "/analytics/fan-reports"
+      },
+      {
+       "label": "Chat export",
+       "href": "/analytics/chat-export"
+      },
+      {
+       "label": "Message dashboard",
+       "href": "/analytics/message-dashboard"
+      },
+      {
+       "label": "Sales records",
+       "href": "/analytics/sales-records"
+      }
+     ]
+    },
+    {
+     "kind": "page",
+     "page": {
+      "label": "Messages Pro",
+      "href": "/messages-pro"
+     }
+    },
+    {
+     "kind": "page",
+     "page": {
+      "label": "Vault Pro",
+      "href": "/growth/vault-pro"
+     }
+    },
+    {
+     "kind": "group",
+     "key": "General:Growth",
+     "title": "Growth",
+     "pages": [
+      {
+       "label": "Smart Messages",
+       "href": "/growth/smart-messages"
+      },
+      {
+       "label": "Smart lists",
+       "href": "/growth/smart-lists"
+      },
+      {
+       "label": "Auto-follow",
+       "href": "/growth/auto-follow"
+      },
+      {
+       "label": "Scripts",
+       "href": "/growth/scripts"
+      },
+      {
+       "label": "Profile promotion",
+       "href": "/growth/profile-promotion"
+      },
+      {
+       "label": "Free trial links",
+       "href": "/growth/free-trial-links"
+      },
+      {
+       "label": "Tracking links",
+       "href": "/growth/tracking-links"
+      },
+      {
+       "label": "Sensitive words",
+       "href": "/growth/sensitive-words"
+      }
+     ]
+    },
+    {
+     "kind": "group",
+     "key": "General:Share for Share",
+     "title": "Share for Share",
+     "pages": [
+      {
+       "label": "Discover creators",
+       "href": "/share-for-share/discover-creators"
+      },
+      {
+       "label": "Requests",
+       "href": "/share-for-share/requests"
+      },
+      {
+       "label": "S4S schedule",
+       "href": "/share-for-share/schedule"
+      },
+      {
+       "label": "S4S settings",
+       "href": "/share-for-share/settings"
+      }
+     ]
+    },
+    {
+     "kind": "group",
+     "key": "General:My Automations",
+     "title": "My Automations",
+     "pages": [
+      {
+       "label": "Auto Mass",
+       "href": "/growth/auto-mass"
+      },
+      {
+       "label": "Auto Post",
+       "href": "/growth/auto-post"
+      },
+      {
+       "label": "Auto Story",
+       "href": "/growth/auto-story"
+      },
+      {
+       "label": "Auto Funnel",
+       "href": "/growth/auto-funnel"
+      },
+      {
+       "label": "Gen-Info",
+       "href": "/growth/gen-info"
+      },
+      {
+       "label": "Welcome chat",
+       "href": "/growth/get-to-know-fans"
+      },
+      {
+       "label": "Full AI Chat",
+       "href": "/full-ai-chatter"
+      },
+      {
+       "label": "AI rules",
+       "href": "/ai-rules"
+      }
+     ],
+     "optIn": "Off for chatters by default, except Welcome chat. Tick a page to let this role open it; it applies while Enforce role permissions is on."
+    },
+    {
+     "kind": "group",
+     "key": "General:My AI Chatter",
+     "title": "My AI Chatter",
+     "pages": [
+      {
+       "label": "Auto-reply",
+       "href": "/growth/auto-reply"
+      }
+     ],
+     "optIn": "Off for chatters by default. Tick a page to let this role open it; it applies while Enforce role permissions is on."
+    },
+    {
+     "kind": "group",
+     "key": "General:Creators",
+     "title": "Creators",
+     "pages": [
+      {
+       "label": "Manage creators",
+       "href": "/creators"
+      },
+      {
+       "label": "Custom proxy",
+       "href": "/creators/proxy"
+      },
+      {
+       "label": "Leak tracker",
+       "href": "/creators/leaks"
+      }
+     ]
+    },
+    {
+     "kind": "group",
+     "key": "General:Employees",
+     "title": "Employees",
+     "pages": [
+      {
+       "label": "Manage employees",
+       "href": "/employees"
+      },
+      {
+       "label": "Shift schedule",
+       "href": "/employees/shifts"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tab": "OnlyFans",
+   "entries": [
+    {
+     "kind": "group",
+     "key": "OnlyFans:OF Manager",
+     "title": "OF Manager",
+     "pages": [
+      {
+       "label": "Home",
+       "href": "/of-manager/home"
+      },
+      {
+       "label": "Go live",
+       "href": "/of-manager/streaming"
+      },
+      {
+       "label": "New post",
+       "href": "/of-manager/new-post"
+      },
+      {
+       "label": "Notifications",
+       "href": "/of-manager/notifications"
+      },
+      {
+       "label": "Messages Basic",
+       "href": "/of-manager/messages"
+      },
+      {
+       "label": "Vault",
+       "href": "/of-manager/vault"
+      },
+      {
+       "label": "Queue",
+       "href": "/of-manager/queue"
+      },
+      {
+       "label": "Collections",
+       "href": "/of-manager/collections"
+      },
+      {
+       "label": "Bookmarks",
+       "href": "/of-manager/collections/bookmarks/all"
+      },
+      {
+       "label": "Statements",
+       "href": "/of-manager/statements"
+      },
+      {
+       "label": "Statistics",
+       "href": "/of-manager/statistics"
+      },
+      {
+       "label": "Bank",
+       "href": "/of-manager/bank"
+      },
+      {
+       "label": "My profile",
+       "href": "/of-manager/profile"
+      },
+      {
+       "label": "Release forms",
+       "href": "/of-manager/release-forms"
+      },
+      {
+       "label": "OF settings",
+       "href": "/of-manager/settings"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tab": "Fansly",
+   "entries": [
+    {
+     "kind": "group",
+     "key": "Fansly:Fansly Manager",
+     "title": "Fansly Manager",
+     "pages": [
+      {
+       "label": "Homepage",
+       "href": "/fansly-manager/home"
+      },
+      {
+       "label": "Profile",
+       "href": "/fansly-manager/profile"
+      },
+      {
+       "label": "Subscriptions",
+       "href": "/fansly-manager/subscriptions"
+      },
+      {
+       "label": "Media Vault",
+       "href": "/fansly-manager/vault"
+      },
+      {
+       "label": "Scheduled Posts",
+       "href": "/fansly-manager/scheduled"
+      },
+      {
+       "label": "Lists",
+       "href": "/fansly-manager/lists"
+      },
+      {
+       "label": "Bookmarks",
+       "href": "/fansly-manager/bookmarks"
+      },
+      {
+       "label": "Messages",
+       "href": "/fansly-manager/messages"
+      },
+      {
+       "label": "Notifications",
+       "href": "/fansly-manager/notifications"
+      },
+      {
+       "label": "Creator Dashboard",
+       "href": "/fansly-manager/creator"
+      },
+      {
+       "label": "Earning Statistics",
+       "href": "/fansly-manager/earning-statistics"
+      },
+      {
+       "label": "Profile Statistics",
+       "href": "/fansly-manager/statistics"
+      },
+      {
+       "label": "Tracking Links",
+       "href": "/fansly-manager/tracking-links"
+      },
+      {
+       "label": "Settings",
+       "href": "/fansly-manager/settings"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tab": "Fanvue",
+   "entries": [
+    {
+     "kind": "group",
+     "key": "Fanvue:Fanvue Manager",
+     "title": "Fanvue Manager",
+     "pages": [
+      {
+       "label": "Fanvue messages",
+       "href": "/fanvue-manager/messages"
+      },
+      {
+       "label": "Fanvue vault",
+       "href": "/fanvue-manager/vault"
+      },
+      {
+       "label": "Fanvue lists",
+       "href": "/fanvue-manager/lists"
+      },
+      {
+       "label": "Fanvue insights",
+       "href": "/fanvue-manager/insights"
+      },
+      {
+       "label": "Fanvue queue",
+       "href": "/fanvue-manager/queue"
+      },
+      {
+       "label": "Fanvue notifications",
+       "href": "/fanvue-manager/notifications"
+      },
+      {
+       "label": "Fanvue tracking links",
+       "href": "/fanvue-manager/tracking-links"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tab": "Privacy",
+   "entries": [
+    {
+     "kind": "group",
+     "key": "Privacy:Privacy Manager",
+     "title": "Privacy Manager",
+     "pages": [
+      {
+       "label": "Homepage",
+       "href": "/privacy-manager/home"
+      },
+      {
+       "label": "Profile",
+       "href": "/privacy-manager/profile"
+      },
+      {
+       "label": "Messages",
+       "href": "/privacy-manager/chat"
+      },
+      {
+       "label": "Statements",
+       "href": "/privacy-manager/myprivacy"
+      },
+      {
+       "label": "Bank",
+       "href": "/privacy-manager/banco"
+      },
+      {
+       "label": "Media Vault",
+       "href": "/privacy-manager/vault"
+      },
+      {
+       "label": "Collections",
+       "href": "/privacy-manager/colecoes"
+      },
+      {
+       "label": "Scheduled Posts",
+       "href": "/privacy-manager/agendado"
+      },
+      {
+       "label": "Notifications",
+       "href": "/privacy-manager/creator-hub"
+      },
+      {
+       "label": "Followers",
+       "href": "/privacy-manager/follow"
+      },
+      {
+       "label": "Settings",
+       "href": "/privacy-manager/settings"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "notifPlatforms": {
+  "onlyfans": true,
+  "fansly": true,
+  "fanvue": true,
+  "privacy": true
+ }
+}

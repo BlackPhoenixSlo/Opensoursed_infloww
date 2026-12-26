@@ -4,7 +4,6 @@ import logging
 import asyncio
 import contextlib
 import json
-import os
 import random
 import time
 import weakref
@@ -115,12 +114,9 @@ def _schedule_wake(delay_s: float) -> None:
 
 
 async def _wake_after(delay_s: float) -> None:
-    try:
-        if delay_s > 0:
-            await asyncio.sleep(delay_s)
-        ax.wake_supervisor()
-    except Exception:  # pragma: no cover — defensive
-        pass
+    if delay_s > 0:
+        await asyncio.sleep(delay_s)
+    ax.wake_supervisor()
 
 
 async def _fan_mid_funnel(account_id: str, fan_id: int, *, s=None) -> bool:

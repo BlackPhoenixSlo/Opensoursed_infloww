@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
-import type { UserList } from "@/lib/ofMirrorDataLists";
+import type { UserList } from "@/lib/ofFanLists";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 

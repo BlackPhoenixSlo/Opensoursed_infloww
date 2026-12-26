@@ -1,4 +1,5 @@
 import type { FanInsights } from "@/hooks/useFanInsights";
+import type { UncountedEntry } from "@/hooks/useStats";
 import { abortable, CELL_FANOUT_TIMEOUT_MS, CellMapChanged, cellPartialError, cellTimeoutSignal, eachCellSettled, withCellRead } from "@/lib/cellMap";
 import { cellGrant } from "@/lib/cellInbox";
 import { type CellPartial, revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
@@ -218,6 +219,7 @@ export interface ReportRevRow extends RevSums {
 }
 export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> extends CellPartial {
   rows: R[]; history_missing_days?: number; currency?: string | null; subtotals?: RevenueSubtotal[];
+  uncounted?: Record<string, UncountedEntry>;
 }
 
 function addSums<T extends RevSums>(into: T, from: RevSums): T {
@@ -254,8 +256,10 @@ export function mergeReportRevenue<R extends ReportRevRow>(parts: ReportRevResp<
     ? byTotalThenKind(a, b)
     : byCodePoint(a.day ?? "", b.day ?? "") || (a.weekday ?? 0) - (b.weekday ?? 0) || (a.hour ?? 0) - (b.hour ?? 0) || byTotalThenKind(a, b)));
   const gaps = parts.filter((p) => p.history_missing_days !== undefined);
+  const uncounted = Object.assign({}, ...parts.map((p) => p.uncounted ?? {})) as Record<string, UncountedEntry>;
   return { rows: out, ...currencyOf(parts), ...revenueSubtotals(parts),
-    ...(gaps.length > 0 && { history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) }) };
+    ...(gaps.length > 0 && { history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) }),
+    ...(Object.keys(uncounted).length > 0 && { uncounted }) };
 }
 
 type PerAccount = { name: string; per_account: Record<string, number> };

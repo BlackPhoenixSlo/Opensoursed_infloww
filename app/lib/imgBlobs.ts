@@ -83,10 +83,6 @@ export function rememberImgResult(key: string, load: Promise<ImgLoadResult | nul
   return p;
 }
 
-export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Blob | null> {
-  return rememberImgResult(key, load.then((blob) => (blob ? { blob, cacheable: true } : null)));
-}
-
 export function preloadImg(proxied: string): void {
   const key = imgIdentity(proxied);
   if (!key || blobs.has(key) || typeof fetch === "undefined") return;

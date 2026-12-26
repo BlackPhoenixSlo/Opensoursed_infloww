@@ -4,9 +4,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { uncountedIn } from "@/components/home/reportsMath";
 import { EmptyState, IF_TABLE, IfBody, IfCard, IfRangePicker } from "@/components/ui/infloww";
-import { nothingCounted, UncountedSales } from "@/components/ui/UncountedSales";
+import { UncountedSales } from "@/components/ui/UncountedSales";
+import { nothingCounted, uncountedIn } from "@/lib/uncounted";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import type { UncountedEntry } from "@/hooks/useStats";
 import { type AppliedSettings, appliedQuery } from "@/lib/appliedSettings";
@@ -41,7 +41,7 @@ export function useFanslyRevenue(accountId: string, picked?: DateSpan) {
   const rows = q.data?.rows ?? [];
   const total = rows.reduce((s, r) => s + (r.total_cents ?? 0), 0);
   const count = rows.reduce((s, r) => s + (r.count ?? 0), 0);
-  const uncounted = [uncountedIn(q.data?.uncounted?.[accountId], toLocalIso(range.from, false, relayZone), toLocalIso(range.to, true, relayZone))];
+  const uncounted = [uncountedIn(q.data?.uncounted?.[accountId], toLocalIso(range.to, true, relayZone))];
   return { range, q, rows, total, count, uncounted, none: nothingCounted(uncounted, total) };
 }
 

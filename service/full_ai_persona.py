@@ -95,9 +95,7 @@ def clean_name(raw: Any) -> str:
 def clamp_age(x: Any) -> int:
     if isinstance(x, bool):
         return DEFAULT_REGISTER_AGE
-    if isinstance(x, float) and x.is_integer():
-        x = int(x)
-    elif isinstance(x, str) and re.fullmatch(r"\s*\d{1,3}\s*", x):
+    if (isinstance(x, float) and x.is_integer()) or (isinstance(x, str) and re.fullmatch(r"\s*\d{1,3}\s*", x)):
         x = int(x)
     if not isinstance(x, int) or x > 99:
         return DEFAULT_REGISTER_AGE

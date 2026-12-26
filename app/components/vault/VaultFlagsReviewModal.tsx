@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 
@@ -166,10 +166,7 @@ export default function VaultFlagsReviewModal({
   const { data: acc } = useFlagsAccuracy(accountId, true);
   const [done, setDone] = useState<Map<number, number>>(new Map());
 
-  const open = useMemo(
-    () => (data?.items ?? []).filter((i) => !done.has(i.media_id)),
-    [data, done],
-  );
+  const open = (data?.items ?? []).filter((i) => !done.has(i.media_id));
   const corrected = [...done.values()].filter((n) => n > 0).length;
 
   function onSaved(mediaId: number, changes: number) {

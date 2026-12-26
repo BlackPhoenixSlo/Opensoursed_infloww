@@ -33,9 +33,6 @@ def _last(ch: Any) -> tuple[int, int, dict] | None:
         return None
 
 
-def last_ids(rows: list) -> dict[int, int]:
-    return {mid: fan for fan, mid, _ in filter(None, map(_last, rows))}
-
 
 def missing(rows: list, have: AbstractSet[tuple[int, int]]) -> list[int]:
     out: list[int] = []

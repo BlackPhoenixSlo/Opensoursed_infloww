@@ -51,10 +51,8 @@ export function purchaseShown(id: string, seen: PurchaseSeen, why?: RailWhy): vo
   hold(told, key, true, TOLD_MAX);
   noted.delete(key);
   waiting.delete(key);
-  try {
-    perfLog(perfOpId("purchase.toast"), "purchase.toast", "done",
-      why ? { ...seen, outcome: "rail", why } : { ...seen, outcome: "toast" });
-  } catch { }
+  perfLog(perfOpId("purchase.toast"), "purchase.toast", "done",
+    why ? { ...seen, outcome: "rail", why } : { ...seen, outcome: "toast" });
 }
 
 const PENDING_MAX = 500;

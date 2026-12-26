@@ -2,7 +2,8 @@
 from __future__ import annotations
 import argparse, importlib.util, os, re, subprocess, sys
 from pathlib import Path
-LANES = (("desktop", "desktop/"), ("mobile", "mobile/"), ("slop-lib", "slop/lib/"), ("proxy-health", "scripts/proxy-health/"), ("deploy-fleet", "deploy/fleet/"))
+LANES = (("desktop", "desktop/"), ("mobile", "mobile/"), ("slop-lib", "slop/lib/"), ("proxy-health", "scripts/proxy-health/"), ("deploy-fleet", "deploy/fleet/"),
+         ("cell-route-mirror", ("app/lib/cellRoute.ts", "service/platforms.py", "service/platform_metadata.py")))
 
 def _norm(p: str) -> str:
     return re.sub(r"^(\./)+", "", p.replace("\\", "/"))
@@ -34,6 +35,7 @@ def lane_command(name: str, root: Path, py: str, jobs: int, timeout: int) -> tup
     if name == "deploy-fleet":
         xd = ["-n", str(jobs), "--dist", "loadscope"] if importlib.util.find_spec("xdist") else []
         return ([py, "-m", "pytest", "-q", *xd, str(root / "deploy/fleet/tests"), str(root / "deploy/fleet/bin")], root)
+    if name == "cell-route-mirror": return ([py, "-m", "pytest", "-q", str(root / "deploy/fleet/tests/test_cell_route_mirror.py")], root)
     raise ValueError(f"unknown lane: {name}")
 
 def main(argv: list[str] | None = None) -> int:

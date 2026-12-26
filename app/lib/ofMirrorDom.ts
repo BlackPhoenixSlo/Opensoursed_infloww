@@ -221,3 +221,31 @@ export function applyMore(doc: Document, body: Element, more: MorePages) {
   io.observe(box);
   track(doc, () => io.disconnect());
 }
+
+export function applyEmptyStatus(doc: Document, el: HTMLElement | null | undefined, error: string | null, noun = "") {
+  if (!el) return;
+  const [was, style] = [el.textContent, el.getAttribute("style")];
+  track(doc, () => {
+    el.textContent = was;
+    if (style === null) el.removeAttribute("style");
+    else el.setAttribute("style", style);
+  });
+  const suffix = noun ? ` ${noun}` : "";
+  el.textContent = error === null ? `Loading${suffix}…` : `Could not load${suffix}: ${error}`;
+  if (error !== null) el.style.color = "#ff4545";
+}
+
+export function bindMirrorFrame(frame: HTMLIFrameElement, fn: (doc: Document) => (() => void) | void): () => void {
+  let unbind: (() => void) | undefined;
+  const run = () => {
+    unbind?.();
+    const doc = frame.contentDocument;
+    unbind = doc?.body ? fn(doc) || undefined : undefined;
+  };
+  if (frame.contentDocument?.readyState === "complete") run();
+  frame.addEventListener("load", run);
+  return () => {
+    frame.removeEventListener("load", run);
+    unbind?.();
+  };
+}

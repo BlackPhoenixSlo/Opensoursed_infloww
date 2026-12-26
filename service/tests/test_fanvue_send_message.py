@@ -696,7 +696,7 @@ async def case_only_an_exact_zero_is_free_a_price_is_whole_cents_from_3_and_wire
 async def case_the_resale_guard_sees_dict_attachments_by_their_strict_id():
     seen = []
 
-    async def verdict(_account, _fan_id, vault_ids, previews):
+    async def verdict(_account, _fan_id, vault_ids, previews, **_):
         seen.append((vault_ids, previews))
         return ownership.ResaleVerdict(ownership.RESALE_OWNED_VIDEO, [PHOTO2], [], 0)
 

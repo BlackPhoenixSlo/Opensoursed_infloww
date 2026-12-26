@@ -56,3 +56,21 @@ it.each([[false], [true]])("Total: one Cell answering 500 to the revenue read (r
   renderWithProviders(<DashboardPeriodProvider><DashboardHeader /></DashboardPeriodProvider>);
   expect(await screen.findByText(/Partial data · s03 unavailable/)).toBeTruthy();
 });
+
+it.each([
+  ["nothing counted", [], "Not counted yet", "2 recent sales seen, amount not known yet"],
+  ["some counted", [{ day: null, kind: "tip", total_cents: 1250, count: 1, net_cents: 1000 }], "10", "2 more recent sales seen, amount not known yet"],
+])("Total: a Creator's uncounted sales on one Cell mark the agency total (%s)", async (_name, rows, figure, line) => {
+  const seen = { state: "read", as_of: new Date().toISOString(), events: 2, reasons: { unknown_amount: 2 } };
+  get.mockImplementation(async (path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return MAP;
+    if (path.startsWith("/admin/settings/applied")) return APPLIED;
+    if (path.startsWith("/admin/stats/referrals")) return { rows: [], unavailable: [] };
+    if (path.includes("status=reversed")) return { rows: [] };
+    return ctx?.cellId === "s03" ? { rows: [], uncounted: { "20": seen } } : { rows };
+  });
+  renderWithProviders(<DashboardPeriodProvider><DashboardHeader /></DashboardPeriodProvider>);
+  const total = document.querySelector<HTMLElement>('[data-control="total"]')!;
+  expect(await within(total).findByText(line)).toBeTruthy();
+  expect(within(total).getByText(figure)).toBeTruthy();
+});

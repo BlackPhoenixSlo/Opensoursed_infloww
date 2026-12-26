@@ -17,13 +17,14 @@ export const elOf = (doc: Document) => (tag: string, cls = "", text?: string) =>
   return e;
 };
 export function iconOf(doc: Document, name: string, cls = "g-icon") {
+  const id = name.startsWith("icon-") ? name : `icon-${name}`;
   const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("data-icon-name", `icon-${name}`);
+  svg.setAttribute("data-icon-name", id);
   svg.setAttribute("class", cls);
   const use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `#icon-${name}`);
-  use.setAttribute("xlink:href", `#icon-${name}`);
+  use.setAttribute("href", `#${id}`);
+  use.setAttribute("xlink:href", `#${id}`);
   svg.append(use);
   return svg;
 }

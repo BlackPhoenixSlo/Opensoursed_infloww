@@ -141,17 +141,6 @@ def transcode_webp_bounded(
     return (data, "image/webp"), False
 
 
-def transcode_webp(
-    raw: bytes,
-    content_type: str | None,
-    *,
-    width: int | None = None,
-    fit: str | None = None,
-    quality: int = DEFAULT_WEBP_QUALITY,
-) -> tuple[bytes, str] | None:
-    out, _ = transcode_webp_bounded(raw, content_type, width=width, fit=fit, quality=quality)
-    return out
-
 
 def variant_suffix(width: int | None, fit: str | None = None) -> str:
     if width is None:

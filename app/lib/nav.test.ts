@@ -9,8 +9,8 @@ import {
   FANSLY_NAV,
   FANVUE_NAV,
   PERMISSION_PAGES,
+  MANAGER_GROUP,
   PLATFORM_NAV,
-  PRIVACY_MANAGER_GROUP,
   PRIVACY_NAV,
   SETTINGS_TABS,
   SIDEBAR,
@@ -43,6 +43,7 @@ import { fanvueLookup } from "@/lib/fanvueManagerRoute";
 import { NO_FLAGS } from "@/lib/featureFlags";
 import { mirrorPageOfHref } from "@/lib/of-mirror-route";
 import { PRIVACY_MIRROR_SECTIONS } from "@/lib/privacy-mirror-pages";
+import { withFlags } from "@/test-support/flags";
 
 const OWNER = { chatterOnly: false, grantedPages: null };
 
@@ -581,12 +582,12 @@ describe("Privacy Manager nav (PRIVACY_NAV)", () => {
   ];
   const on = { ...NO_FLAGS, privacy_manager: true };
   const entries = (f: Parameters<typeof visibleSidebar>[1]) => {
-    const group = visibleSidebar(PRIVACY_NAV, f).find((n) => isGroup(n) && n.label === PRIVACY_MANAGER_GROUP.label);
+    const group = visibleSidebar(PRIVACY_NAV, f).find((n) => isGroup(n) && n.label === MANAGER_GROUP.privacy.label);
     return group && isGroup(group) ? group.children.map((c) => c.label) : [];
   };
 
   it("is one Privacy Manager group whose entries are the section table's sections, one each", () => {
-    expect(PRIVACY_NAV.filter((n) => isGroup(n) && n.label === PRIVACY_MANAGER_GROUP.label)).toHaveLength(1);
+    expect(PRIVACY_NAV.filter((n) => isGroup(n) && n.label === MANAGER_GROUP.privacy.label)).toHaveLength(1);
     expect(outline(PRIVACY_NAV)[0]).toBe(`Privacy Manager: ${PRIVACY_MANAGER.map(([label]) => label).join(" / ")}`);
     const sections = PRIVACY_MANAGER.map(([, href]) => href.slice("/privacy-manager/".length));
     expect([...sections].sort()).toEqual(Object.keys(PRIVACY_MIRROR_SECTIONS).sort());
@@ -839,7 +840,7 @@ describe("Fanvue Manager nav (fanvue-manager-ui phase-02)", () => {
     const [section, ...path] = href.slice("/fanvue-manager/".length).split("/");
     return `nav#${fanvueLookup(section, path)!.row.pattern}`;
   };
-  const on = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  const on = withFlags({ fansly_manager: true, fanvue_manager: true });
   const off = { ...on, fanvue_manager: false };
   const entries = (f: Parameters<typeof visibleSidebar>[1], pathname = "/fanvue-manager/home") => {
     const group = visibleSidebar(sidebarFor("onlyfans", pathname), f).find((n) => isGroup(n) && n.label === "Fanvue Manager");

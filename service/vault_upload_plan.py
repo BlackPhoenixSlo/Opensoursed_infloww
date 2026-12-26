@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -8,6 +7,7 @@ from dataclasses import dataclass, replace
 
 import gdrive
 import media_prep
+from of_coerce import json_list
 from vault_ai_effective import normalize_tags
 
 # Shares vault_upload's logger name on purpose: log routing is unchanged.
@@ -48,10 +48,8 @@ class Limits:
         out = self
         if out.carrier_batch < 1:
             out = replace(out, carrier_batch=1)
-        if not out.compress_enabled and out.max_download_bytes > out.max_bytes:
+        if (not out.compress_enabled and out.max_download_bytes > out.max_bytes) or out.max_download_bytes < out.max_bytes:
             # Nothing between fetch and upload can shrink the file, so a bigger fetch ceiling only buys a wasted download.
-            out = replace(out, max_download_bytes=out.max_bytes)
-        elif out.max_download_bytes < out.max_bytes:
             out = replace(out, max_download_bytes=out.max_bytes)
         if out.compress_enabled and out.target_bytes >= out.max_bytes:
             target = int(out.max_bytes * 0.95)
@@ -144,11 +142,7 @@ def drive_meta(f: "gdrive.DriveFile") -> dict | None:
 
 
 def parse_metas(raw: str | None) -> list[dict | None]:
-    try:
-        got = json.loads(raw) if raw else []
-    except ValueError:
-        return []
-    return [parse_meta(m) for m in got] if isinstance(got, list) else []
+    return json_list(raw, parse_meta)
 
 
 # The listing isn't filtered yet (docs, dupes, oversized count), so 2:1 headroom; Drive memo hits are already done when caps run, so a re-run can finish with up to max_files * this.

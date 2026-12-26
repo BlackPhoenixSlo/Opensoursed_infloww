@@ -34,6 +34,7 @@ JWT_EXP_S = 12 * 3600
 PLATFORM_TTL_S = 60.0
 SENT_PRUNE_S = 3600
 FAN_NAME_TIMEOUT_S = 0.2
+CURRENCY_TIMEOUT_S = 1.0
 FAN_NAME_WARN_S = 60
 WARM_START_TIMEOUT_S = 2.0
 RESCOPE = frozenset({"assignment_changed", "sessions_revoked"})
@@ -72,6 +73,8 @@ _db_warned = False
 _fan_name_warn_at: dict[int, float] = {}
 _disabled: str | None = None
 _platforms: dict[str, tuple[float, str]] = {}
+_currencies: dict[str, tuple[float, str | None]] = {}
+_currency_reads: dict[str, asyncio.Task] = {}
 _marks: tuple[float, dict[str, str]] | None = None
 _lat_ms: collections.deque = collections.deque(maxlen=1000)
 _n = collections.Counter()
@@ -164,6 +167,44 @@ async def _platform(aid: str) -> str | None:
     return hit[1]
 
 
+async def _currency(frame: dict) -> str | None:
+    import platforms
+    row, aid = pn.money_row(frame), str(frame.get("__account_id") or "")
+    if row is None or not aid:
+        return "USD"
+    platform = await _platform(aid)
+    if platform is None or platforms.get(platform).usd_ledger:
+        return "USD"
+    if isinstance(own := row.get("currency"), str) and own:
+        return own
+    hit = _currencies.get(aid)
+    if hit is None or time.monotonic() - hit[0] > PLATFORM_TTL_S:
+        task = _currency_reads.get(aid)
+        if task is None or task.done():
+            task = _currency_reads[aid] = asyncio.create_task(_read_currency(aid))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=CURRENCY_TIMEOUT_S)
+        except TimeoutError:
+            return hit[1] if hit else None
+    return hit[1]
+
+
+async def _read_currency(aid: str) -> str | None:
+    import tx_rollup
+    from db.engine import get_session
+    try:
+        async with get_session() as s:
+            cur = (await tx_rollup.ledger(s, [aid])).of(aid)
+    except Exception:
+        log.warning("push currency read failed account=%s", aid, exc_info=True)
+        cur = None
+    finally:
+        if _currency_reads.get(aid) is asyncio.current_task():
+            del _currency_reads[aid]
+    _currencies[aid] = (time.monotonic(), cur)
+    return cur
+
+
 async def _creator_marks() -> dict[str, str]:
     global _marks
     now = time.monotonic()
@@ -228,7 +269,7 @@ async def _dispatch() -> None:
     while True:
         t0, frame = await _inbox.get()
         try:
-            notices = pn.notices_for(frame)
+            notices = pn.notices_for(frame, await _currency(frame))
             if not notices:
                 continue
             is_dm = "api2_chat_message" in frame
@@ -724,6 +765,9 @@ async def stop() -> None:
             await t
     _tasks.clear()
     _retries.clear()
+    for t in _currency_reads.values():
+        t.cancel()
+    _currency_reads.clear()
     _workers.clear()
     _dead.clear()
     await push_fan_names.reset()

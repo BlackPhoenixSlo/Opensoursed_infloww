@@ -7,7 +7,7 @@ import { cacheSummaryKey, mirrorItemsQuery, type VaultCacheSummary } from "@/hoo
 import { fetchAllVaultLists, vaultListsKey, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { vaultWholeSource } from "@/hooks/vaultRefresh";
 import type { FanId } from "@/lib/fanId";
-import { onIdle } from "@/lib/idle";
+import { onIdle, whenVisible } from "@/lib/idle";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import { preloadImages } from "@/lib/ofMedia";
 import { relay, type VaultMedia } from "@/lib/relay";
@@ -34,17 +34,6 @@ function recordWarmedThumb(url: string): void {
     if (oldest !== undefined) warmedThumbUrls.delete(oldest);
   }
   warmedThumbUrls.add(url);
-}
-
-function waitForVisible(onVisible: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  const onChange = () => {
-    if (document.hidden) return;
-    document.removeEventListener("visibilitychange", onChange);
-    onVisible();
-  };
-  document.addEventListener("visibilitychange", onChange);
-  return () => document.removeEventListener("visibilitychange", onChange);
 }
 
 export interface WarmDeviceEnv extends NetInfo {
@@ -186,7 +175,7 @@ export function warmVaultThumbs(
     stopIdle = null;
     if (stopped) return;
     if (typeof document !== "undefined" && document.hidden) {
-      stopVis = waitForVisible(() => {
+      stopVis = whenVisible(() => {
         stopVis = null;
         if (!stopped && idx < pending.length) stopIdle = onIdle(pump, 1_500);
       });
@@ -272,7 +261,7 @@ export function warmAccountMirrorFolders(
       return;
     }
     if (typeof document !== "undefined" && document.hidden) {
-      stopVis = waitForVisible(() => {
+      stopVis = whenVisible(() => {
         stopVis = null;
         if (!stopped && idx < entries.length) stopIdle = onIdle(step, 2_000);
       });

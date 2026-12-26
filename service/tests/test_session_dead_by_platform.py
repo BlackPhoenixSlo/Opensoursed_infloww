@@ -372,9 +372,45 @@ def case_a_replaced_fansly_client_cannot_kill_the_fresh_session():
             assert fresh and fresh[0] is not old, wire.calls
             assert wire.count(ME) == (reconnect_on == ME), wire.calls
             assert "reauth_required" not in r.text and _dead(aid) is None, (r.status_code, r.text, _dead(aid))
+            assert r.status_code == 409 and "session_changed" in r.text, (r.status_code, r.text)
             assert fansly_backend.get_client(aid) is fresh[0], "the old client's 401 evicted the fresh one"
             r = _read(aid)
         assert r.status_code == 401 and _dead(aid) == "session_expired", (r.status_code, r.text, _dead(aid))
+
+
+def case_a_session_replaced_on_disk_outside_save_cannot_be_killed_by_the_old_client():
+    aid = _new_fansly()
+    client = fansly_backend.get_client(aid)
+    with _fansly(_all_401):
+        try:
+            client.groups()
+        except fansly_backend.APIError as e:
+            exc = e
+    assert fansly_backend.session_dead_reason(exc) == "session_expired"
+    path = fansly_backend.session_path(aid)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "token": "second"}))
+    assert fansly_backend.session_dead_reason(exc) is None
+    assert fansly_backend.http_error(exc)[0] == 409, fansly_backend.http_error(exc)
+    assert asyncio.run(account_health.mark_session_dead(
+        aid, "session_expired", current=account_health.still_current(exc))) is False
+    assert _dead(aid) is None, _dead(aid)
+
+
+def case_an_odd_401_body_still_reaches_the_identity_check():
+    for body in (b'{"error":"Unauthorized"}', b'[]'):
+        client = fansly_backend.get_client(_new_fansly())
+        with _fansly(lambda _http, _path, body=body: _response(401, body)) as wire:
+            try:
+                client.groups()
+                raise AssertionError("a 401 returned cleanly")
+            except fansly_backend.APIError as e:
+                assert e.session_refused and wire.count(ME) == 1, (body, e, wire.calls)
+
+
+def case_a_401_without_a_client_never_raises_in_the_verdict():
+    exc = fansly_backend.APIError("GET /x: 401", _response(401))
+    exc.session_refused = True
+    assert fansly_backend.session_dead_reason(exc) == "session_expired"
 
 
 def case_a_reconnect_before_the_mark_is_written_wins():
@@ -437,6 +473,36 @@ def case_the_socket_asks_through_the_same_function():
     assert wire.count(ME) == 1, wire.calls
     _save_fansly(aid, "second")
     assert not dead.current(), "a socket on the old session may still kill the fresh one"
+
+
+def case_a_socket_on_a_session_replaced_on_disk_cannot_kill_it():
+    aid = _new_fansly()
+    client = fansly_backend.get_client(aid)
+
+    async def refused():
+        try:
+            await fansly_backend.ws(client)._confirm_auth_failure()
+        except SessionDead as e:
+            return e
+
+    with _fansly(_all_401):
+        dead = asyncio.run(refused())
+    assert dead is not None and dead.current(), dead
+    path = fansly_backend.session_path(aid)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "token": "second"}))
+    assert not dead.current(), "a socket on the old token may still kill the session on disk"
+
+    class Socket:
+        def __init__(self, _client):
+            pass
+
+        async def events(self):
+            raise dead
+            yield
+
+    with patch.object(fansly_backend, "ws", Socket):
+        asyncio.run(server._ws_pump_for_account(aid))
+    assert _dead(aid) is None, _dead(aid)
 
 
 def case_a_retired_sockets_verdict_does_not_evict_the_fresh_client():

@@ -319,9 +319,22 @@ async def case_story_skips_cotag_on_solo_media():
     media_cotag.reset_caches()
 
 
+async def case_bool_hours_to_live_ignored():
+    aid = "acc_as_bool_ttl"
+    await _seed_account(aid)
+    _use_fake([_photo(1)])
+
+    res = await run_once(aid, KIND, payload={
+        "folder_id": 42, "per_run": 1, "hours_to_live": True, "remove_vault_dupe": False,
+    })
+    assert res["posted"] == 1 and res["hours_to_live"] is None, res
+    assert await _jobs(aid, "unsend_messages") == []
+
+
 _harness.run(
     case_post_and_schedule_delete,
     case_keep_no_delete,
+    case_bool_hours_to_live_ignored,
     case_dry_run_plans_nothing,
     case_no_usable_photos_skips,
     case_media_files_pool,

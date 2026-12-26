@@ -5,23 +5,20 @@ import { useEffect, type RefObject } from "react";
 import { useScope } from "@/contexts/ScopeContext";
 import { useOfManagerAccounts } from "@/hooks/useAccounts";
 import { ofMeQuery, useOfProfileTarget, type OfMe } from "@/lib/ofMe";
-import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
-import { fillSlot, htmlLines } from "@/lib/ofMirrorDom";
+import { formatCount } from "@/lib/ofFanLists";
+import { iconOf as icon, mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
+import { bindMirrorFrame, fillSlot, htmlLines } from "@/lib/ofMirrorDom";
 import { setOfHtml } from "@/lib/ofMirrorFormat";
 import { hasOfFormatting } from "@/lib/ofRichText";
 
-export { ofMeQuery, type OfMe };
+export { formatCount, ofMeQuery, type OfMe };
 
 const PH = { username: "yourmodel", name: "Your Model", bio: "Welcome to my page.", price: "$5.00" };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
 
-// OF's own rounding in formatCount below: 999950 reads "1000.0K" there too.
+// OF's own rounding in formatCount: 999950 reads "1000.0K" there too.
 const badge = (n: number) => (n > 99 ? "99+" : String(n));
-export function formatCount(n: number): string {
-  const { length } = `${n}`;
-  return length >= 8 ? `${(n / 1e6).toFixed(1)}M` : length >= 7 ? `${(n / 1e6).toFixed(2)}M` : length >= 4 ? `${(n / 1e3).toFixed(1)}K` : String(n);
-}
 
 function applyNavCounts(doc: Document, me: OfMe): void {
   for (const el of doc.querySelectorAll<HTMLElement>("[data-oi-count]")) {
@@ -294,16 +291,6 @@ export interface SwitcherModel {
   avatar?: string | null;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const icon = (doc: Document, id: string, cls = "g-icon") => {
-  const svg = doc.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", cls);
-  svg.setAttribute("aria-hidden", "true");
-  const use = doc.createElementNS(SVG_NS, "use");
-  use.setAttribute("href", `#${id}`);
-  svg.append(use);
-  return svg;
-};
 const el = (doc: Document, tag: string, cls: string, text?: string) => {
   const e = doc.createElement(tag);
   e.className = cls;
@@ -452,31 +439,16 @@ export function useOfIdentity(frameRef: RefObject<HTMLIFrameElement | null>, src
     const frame = frameRef.current;
     if (!frame) return;
     const models = switcherModels(accounts, accountId, me);
-    let unbind = () => {};
-    const bind = () => {
-      unbind();
-      const doc = frame.contentDocument;
-      unbind = doc?.body
-        ? bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), mirrorImg(accountId))
-        : () => {};
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind();
-    };
+    return bindMirrorFrame(frame, (doc) =>
+      bindSwitcher(doc, models, accountId, (id) => setScope({ kind: "model", accountId: id }), mirrorImg(accountId)),
+    );
   }, [frameRef, src, me, accountId, accounts, setScope]);
 
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !me || !accountId) return;
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (doc?.body) applyIdentity(doc, me, mirrorImg(accountId), viewingOther ? (otherUser ?? null) : undefined);
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => frame.removeEventListener("load", apply);
+    return bindMirrorFrame(frame, (doc) => {
+      applyIdentity(doc, me, mirrorImg(accountId), viewingOther ? (otherUser ?? null) : undefined);
+    });
   }, [frameRef, src, me, accountId, viewingOther, otherUser]);
 }

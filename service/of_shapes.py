@@ -125,4 +125,8 @@ def slim_frame(m: dict, *, inbound: bool, queue_flag: bool = False) -> str | Non
                 break
         if stills:
             out["media"] = stills
+    if isinstance(media, list) and any(isinstance(it, dict) and "grantBought" in it for it in media):
+        from relay_shim import media_vault_id
+        out["boughtIds"] = [mid for it in media if isinstance(it, dict) and it.get("grantBought")
+                            and (mid := media_vault_id(it))]
     return json.dumps(out) if out else None

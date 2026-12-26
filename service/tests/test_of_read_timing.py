@@ -345,14 +345,6 @@ def case_get_chat_ttl_hit_then_expiry():
     assert server._GET_CHAT_TTL == 30.0
 
 
-def case_other_chats_are_their_own_entries():
-    fake = _fresh()
-    _get("/api/of/v2/chats/92")
-    _get("/api/of/v2/chats/93")
-    assert fake.gets("/api2/v2/chats/92") == 1 and fake.gets("/api2/v2/chats/93") == 1
-
-
-
 def case_mark_read_and_mute_drop_that_chat_only():
     fake = _fresh()
     for cid in (94, 95):

@@ -206,7 +206,7 @@ def _test_compares(path: Path) -> list[tuple[str, int]]:
 
 def case_no_test_compare_left():
     found = {f: _test_compares(AUTOMATIONS / f) for f in FOUR}
-    allowed = {"full_ai_turn.py": ["load_turn_facts"]}
+    allowed = {}
     for f, hits in found.items():
         assert [fn for fn, _ in hits] == allowed.get(f, []), (f, hits)
     planted = ast.parse('def g(mode):\n    return mode == "test"\n')

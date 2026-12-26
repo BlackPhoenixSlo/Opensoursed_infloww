@@ -4,45 +4,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { giphyUrl } from "@/lib/ofMedia";
 import { cn } from "@/lib/utils";
+import { createVisibilityObserver, subscribeVis } from "./gifVisibility";
 
-const visListeners = new Set<() => void>();
-const onVisChange = () => {
-  for (const fn of [...visListeners]) fn();
-};
-
-function subscribeVis(fn: () => void): () => void {
-  if (visListeners.size === 0) document.addEventListener("visibilitychange", onVisChange);
-  visListeners.add(fn);
-  return () => {
-    visListeners.delete(fn);
-    if (visListeners.size === 0) document.removeEventListener("visibilitychange", onVisChange);
-  };
-}
-
-let sharedIo: IntersectionObserver | null = null;
-const ioCallbacks = new Map<Element, (visible: boolean) => void>();
-
-function observeBox(el: Element, cb: (visible: boolean) => void): () => void {
-  if (typeof IntersectionObserver === "undefined") {
-    cb(true);
-    return () => {};
-  }
-  if (!sharedIo) {
-    sharedIo = new IntersectionObserver((entries) => {
-      for (const e of entries) ioCallbacks.get(e.target)?.(e.isIntersecting);
-    }, { rootMargin: "200px" });
-  }
-  ioCallbacks.set(el, cb);
-  sharedIo.observe(el);
-  return () => {
-    ioCallbacks.delete(el);
-    sharedIo?.unobserve(el);
-    if (ioCallbacks.size === 0 && sharedIo) {
-      sharedIo.disconnect();
-      sharedIo = null;
-    }
-  };
-}
+const observeBox = createVisibilityObserver({ rootMargin: "200px", fallbackVisible: true });
 
 export function giphyDisplayUrl(giphyId: string): string {
   if (/^https?:\/\//i.test(giphyId)) return giphyId;

@@ -249,7 +249,7 @@ class Stack:
 
     def _next_build(self, nenv: dict[str, str], log: str, cwd: Path = ROOT / "app") -> None:
         t0 = time.time()
-        build = self._spawn(["node", "node_modules/next/dist/bin/next", "build", "--turbopack"], nenv,
+        build = self._spawn(["node", "node_modules/next/dist/bin/next", "build", "--webpack"], nenv,
                             log, cwd=cwd)
         deadline = time.monotonic() + 900
         try:

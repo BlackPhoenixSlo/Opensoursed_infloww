@@ -8,6 +8,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 
+import cadence
 import of_pacing
 import of_ws
 import platforms
@@ -132,16 +133,7 @@ async def tick() -> None:
 
 
 async def _loop() -> None:
-    import boot_defer
-    await boot_defer.wait_ready()
-    while True:
-        try:
-            await tick()
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001
-            log.warning("owe_verify_tick_failed", exc_info=True)
-        await asyncio.sleep(TICK_S)
+    await cadence.run_periodic(lambda: tick(), TICK_S, logger=log, error_msg="owe_verify_tick_failed", wait_ready=True)
 
 
 def start() -> asyncio.Task | None:

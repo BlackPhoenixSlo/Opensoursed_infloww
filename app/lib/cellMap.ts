@@ -562,14 +562,6 @@ export function useStreamReconnecting(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => reconnecting, () => reconnecting);
 }
 
-export function useGreyAccounts(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribe, () => grey, () => grey);
-}
-
-export function useLoadingAccounts(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribe, () => loading, () => loading);
-}
-
 export function useInboxCellStatus(query: Query | undefined): {
   grey: ReadonlySet<string>; loading: ReadonlySet<string>; rereading: ReadonlySet<string>; quiet: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
 } {

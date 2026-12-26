@@ -53,10 +53,6 @@ function itemHasContent(it: Item, kind: Kind): boolean {
   return itemText(it) !== "" || (kind === "mass_premade" ? hasFunnel(it) : itemHasMedia(it));
 }
 
-export function hasContent(payload: Record<string, unknown>, kind: Kind): boolean {
-  return listItems(payload, kind).some((raw) => itemHasContent(asItem(raw), kind));
-}
-
 function posNumber(v: unknown): boolean {
   return typeof v === "number" && Number.isFinite(v) && v > 0;
 }

@@ -35,6 +35,8 @@ import {
 } from "@/components/home/netMissingNote";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { UncountedSales } from "@/components/ui/UncountedSales";
+import { uncountedIn } from "@/lib/uncounted";
 
 
 export const WHITE = "text-white [html[data-theme=light]_&]:text-fg";
@@ -349,6 +351,7 @@ export default function DashboardHeader() {
   const tiles: Tiles = { revenue, referrals, reversed, ready, basis, one };
   const retryTotals = retryFailed(revenue, reversed, referrals);
   const others = one.others([{ data: revenue.data }, refRead], basis === "Net");
+  const uncounted = Object.values(revenue.data?.uncounted ?? {}).map((e) => uncountedIn(e, to));
 
   return (
     <IfCard aria-labelledby="dash-earnings-title">
@@ -398,8 +401,10 @@ export default function DashboardHeader() {
             {!ready || revenue.isPending ? (
               <span className="h-[45px] flex items-center"><Shimmer what={label("total")} className="h-[34px] w-32" /></span>
             ) : (
-              <Figure text={money(totalCents, cur, fmtCents)} refreshing={revenue.isFetching || referrals.isFetching || referralsRefreshing(referrals.data)}
-                partial={referralsGap(referrals) === "none" ? undefined : TOTAL_PARTIAL} />
+              <UncountedSales entries={uncounted} cents={totalCents}>
+                <Figure text={money(totalCents, cur, fmtCents)} refreshing={revenue.isFetching || referrals.isFetching || referralsRefreshing(referrals.data)}
+                  partial={referralsGap(referrals) === "none" ? undefined : TOTAL_PARTIAL} />
+              </UncountedSales>
             )}
             <OtherCurrencies subs={others} own={null} className="mt-1" />
           </div>

@@ -8,6 +8,7 @@ import { useAppliedSettings } from "@/lib/appliedSettings";
 import { relay, RelayError } from "@/lib/relay";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { rowsOf } from "@/lib/ofMirrorData";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import type { Transaction } from "@/lib/ofMirrorFeedsStatements";
 import { DASH, usd } from "@/lib/ofMirrorMoney";
 import { BLUE } from "@/lib/ofMirrorChart";
@@ -346,15 +347,10 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
       ALL_SOURCES.forEach((s, i) => (data[s] = shown(s, routes[i], { data: results[i].data, failed: results[i].isError, at: results[i].dataUpdatedAt, error: results[i].error })));
       PAGED.forEach((s, i) => (data[s] = shown(s, lists[i].route, { data: lists[i].body, failed: lists[i].error, at: lists[i].at, error: lists[i].failure }, { project: pagedFallback })));
     }
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (!doc?.body) return;
+    return bindMirrorFrame(frame, (doc) => {
       bindMenu(doc, p, userStart);
       bindPicks(doc);
       applyStats(doc, page, data, p, { picks: pk, v2, v3, me, accountId, img: mirrorImg(accountId), retry, asOf, tz });
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => frame.removeEventListener("load", apply);
+    });
   }, [frameRef, src, page, accountId, stamp, key, tz, p.startApi, p.endApi, pk, v2, v3, me]); // eslint-disable-line react-hooks/exhaustive-deps
 }

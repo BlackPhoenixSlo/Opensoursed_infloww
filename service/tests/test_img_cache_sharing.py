@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 _CACHE_DIR = Path(tempfile.gettempdir()) / f"img_cache_test_{uuid.uuid4().hex}"
 os.environ["IMG_CACHE_DIR"] = str(_CACHE_DIR)
+os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 import server  # noqa: E402 — after _harness (DB) + IMG_CACHE_DIR are bound
 import img_api  # noqa: E402

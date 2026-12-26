@@ -21,6 +21,7 @@ describe("isStaleChunkError", () => {
   it.each([
     ["ChunkLoadError name", Object.assign(new Error("x"), { name: "ChunkLoadError" }), true],
     ["webpack", new Error("Loading chunk 812 failed."), true],
+    ["webpack css", Object.assign(new Error("Loading CSS chunk 812 failed.\n(/_next/static/css/a.css)"), { code: "CSS_CHUNK_LOAD_FAILED" }), true],
     ["turbopack", new Error("Failed to load chunk /_next/static/chunks/a.js from module 1"), true],
     ["chrome dynamic import", new TypeError("Failed to fetch dynamically imported module: /a.js"), true],
     ["firefox dynamic import", new TypeError("error loading dynamically imported module: /a.js"), true],

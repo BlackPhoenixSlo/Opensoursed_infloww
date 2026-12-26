@@ -217,9 +217,6 @@ def _validate_intervals(idx: int, step: dict) -> None:
 
 
 def _validate_step(idx: int, step: Any) -> dict:
-    if not isinstance(step, dict):
-        raise HTTPException(422, f"step[{idx}] must be an object")
-
     if "step" not in step:
         raise HTTPException(422, f"step[{idx}] is missing 'step'")
     s_no = _whole_int(f"step[{idx}].step", step["step"])
@@ -254,8 +251,6 @@ def _validate_step(idx: int, step: Any) -> dict:
 def _validate_steps(steps: Any) -> list[dict]:
     if steps is None:
         return []
-    if not isinstance(steps, list):
-        raise HTTPException(422, "steps must be a list")
     out = [_validate_step(i, st) for i, st in enumerate(steps)]
     # A dangling `next` target would strand a fan mid-storyline.
     step_numbers = {int(st["step"]) for st in out}
@@ -507,8 +502,6 @@ def _vault_ids(key: str, raw: Any) -> list[int]:
 def _validate_steps_media(raw: Any) -> dict[str, dict]:
     if raw is None:
         return {}
-    if not isinstance(raw, dict):
-        raise HTTPException(422, "steps_media must be an object keyed by step number")
     out: dict[str, dict] = {}
     for k, v in raw.items():
         ks = str(k)

@@ -5,8 +5,8 @@ import { X } from "lucide-react";
 import type { OFListState } from "@/hooks/useOFUser";
 import type { FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
-import { chatToolWrites } from "@/lib/ofMirrorChatTools";
-import { message as writeError } from "@/lib/ofMirrorWrites";
+import { chatToolWrites } from "@/lib/ofFanLists";
+import { message as writeError } from "@/lib/ofWriteErrors";
 import { cn } from "@/lib/utils";
 import { applyListMembership, INITIAL_LIST_DROP, listDropFor, listDropReducer, rowLocked } from "./saveToLists";
 

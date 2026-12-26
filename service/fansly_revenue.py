@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, NamedTuple
@@ -32,6 +31,7 @@ _KIND = "ppv_message"
 _UNCOUNTED = {"2007_unpriced": "unknown_amount", "2007_malformed": "unreadable", "2008": "unknown_amount",
               "7001": "unknown_amount", "15006": "unknown_amount", "32007": "unknown_amount",
               "45012": "unknown_amount"}
+_GIFT_CODE_FREE_TRIALS = {"15016"}
 
 
 def _cents(price_usd: Any) -> int | None:
@@ -127,6 +127,7 @@ async def run_one_tick(account_id: str) -> TickResult:
         raise
 
     seen = dict(feed["unbanked_seen"])
+    unbanked = list(feed["unbanked"])
     dropped = any(seen.get(f"{code}_{reason}")
                   for code in _BANKING_SET for reason in ("unpriced", "malformed"))
     sales: list[Sale] = []
@@ -138,15 +139,13 @@ async def run_one_tick(account_id: str) -> TickResult:
             dropped = True
             key = f"{row['code']}_{parsed}"
             seen[key] = seen.get(key, 0) + 1
+            unbanked.append((key, row.get("created_at")))
     if _last_seen.get(account_id, {}) != seen:
         _last_seen[account_id] = seen
         level = logging.WARNING if dropped else logging.INFO
         log.log(level, "fansly_revenue_unbanked_seen account=%s counts=%s",
                 account_id, json.dumps(seen, sort_keys=True))
-    uncounted: Counter[str] = Counter()
-    for key, n in seen.items():
-        if key in _UNCOUNTED:
-            uncounted[_UNCOUNTED[key]] += n
+    uncounted = [(_occurred_at(at), _UNCOUNTED.get(key, "unreadable")) for key, at in unbanked if key not in _GIFT_CODE_FREE_TRIALS]
     if not sales:
         await mark_scanned(account_id, inserted=0, uncounted=uncounted)
         return TickResult(rows_inserted=0)

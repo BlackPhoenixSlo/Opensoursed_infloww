@@ -18,10 +18,9 @@ from starlette.concurrency import run_in_threadpool
 
 import admission
 import cdn_resign
-import fanvue_backend
 import img_clip
 import img_wire
-import privacy_backend
+import platforms
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, OF_CDN_SUFFIXES
 from relay_host import get_request_client as _get_client
 from relay_host import load_client as _load_client
@@ -38,11 +37,8 @@ cache_router = APIRouter()
 
 
 # OF's CDN signs URLs with AWS:SourceIp=<egress IP>/32, so the fetch is tunnelled through the account's client; known CDN hosts only (SSRF).
-_ALLOWED_CDN_SUFFIXES = (
-    *OF_CDN_SUFFIXES,
-    ".fansly.com",
-    ".fanvue.com",
-)
+_ALLOWED_CDN_SUFFIXES = (*OF_CDN_SUFFIXES, *platforms.cdn_suffixes())
+_PUBLIC_MEDIA_HOSTS = platforms.public_media_hosts()
 
 # Unsigned static hosts (desktop sends them direct too) go out the relay's own WAN to save proxy bandwidth; signed cdn*.onlyfans.com stays on the account's proxy.
 _DIRECT_CDN_HOST = re.compile(r"static\d*\.onlyfans\.com|public\.onlyfans\.com")
@@ -106,7 +102,7 @@ def _img_cache_key(u: str, account: str | None, scope: str = "") -> str | None:
     parsed = _urlparse(u)
     host = (parsed.hostname or "").lower()
     base = host + (parsed.path or "")
-    if not (_DIRECT_CDN_HOST.fullmatch(host) or host in privacy_backend.PUBLIC_MEDIA_HOSTS):
+    if not (_DIRECT_CDN_HOST.fullmatch(host) or host in _PUBLIC_MEDIA_HOSTS):
         if not account:
             return None
         base = f"{account}\0{base}"
@@ -423,8 +419,8 @@ async def proxy_image(
     if parsed.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="bad scheme")
     host = (parsed.hostname or "").lower()
-    privacy = host in privacy_backend.MEDIA_HOSTS
-    if not (privacy_backend.media_url_ok(u) if privacy else any(host.endswith(s) for s in _ALLOWED_CDN_SUFFIXES)):
+    media = platforms.media_backend(host)
+    if not (media.media_url_ok(u) if media else any(host.endswith(s) for s in _ALLOWED_CDN_SUFFIXES)):
         raise HTTPException(status_code=400, detail="host not allowed")
 
     range_hdr = request.headers.get("range") or request.headers.get("Range")
@@ -437,12 +433,12 @@ async def proxy_image(
     account = None if direct else await run_in_threadpool(_gate_request_account, request)
     client = None
     scope = ""
-    if privacy:
+    if media:
         client = await run_in_threadpool(_get_client, request)
-        if not isinstance(client, privacy_backend.Shim):
+        if not isinstance(client, media.Shim):
             raise HTTPException(status_code=400, detail="host not allowed for this account")
         account = client.account_id
-        if host == privacy_backend.AUTH_HOST:
+        if host == media.AUTH_HOST:
             scope = f"{client.account_id}?{parsed.query}"
 
     global _img_cache_hits, _img_cache_misses
@@ -452,8 +448,8 @@ async def proxy_image(
         return cached
     _img_cache_misses += 1
 
-    if privacy:
-        fetch_sync = functools.partial(privacy_backend.fetch_media, client, timeout=client.timeout_s)
+    if media:
+        fetch_sync = functools.partial(media.fetch_media, client, timeout=client.timeout_s)
     else:
         if _DIRECT_CDN_HOST.fullmatch(host):
             http, timeout_s = _DIRECT_HTTP, DEFAULT_TIMEOUT_S
@@ -462,7 +458,7 @@ async def proxy_image(
             http, timeout_s = client.http, client.timeout_s
         fetch_sync = functools.partial(http.get, timeout=timeout_s, stream=True)
     resign_aid = str(getattr(client, "account_id", "") or "")
-    if resign_aid and media_id is not None and not privacy:
+    if resign_aid and media_id is not None and not media:
         from vault_ai_api import is_hidden_vault_media
 
         if await is_hidden_vault_media(resign_aid, media_id):
@@ -494,12 +490,12 @@ async def proxy_image(
         try:
             def get(url: str) -> Any:
                 return run_in_threadpool(fetch_sync, url, headers=upstream_headers or None)
-            r, fetch_u = await cdn_resign.fetch(resign_aid, None if privacy else media_id, u, client, get, IMG_RESIGN)
+            r, fetch_u = await cdn_resign.fetch(resign_aid, None if media else media_id, u, client, get, IMG_RESIGN)
         except HTTPException:
             raise
         except Exception as e:
-            if isinstance(client, fanvue_backend.Shim):
-                raise HTTPException(status_code=502, detail=fanvue_backend.UNREACHABLE) from e
+            if unreachable := platforms.unreachable_detail(client):
+                raise HTTPException(status_code=502, detail=unreachable) from e
             raise HTTPException(status_code=502, detail=f"upstream fetch failed: {e}")
         if r.status_code not in (200, 206):
             raise HTTPException(status_code=r.status_code, detail="upstream non-2xx")
@@ -511,8 +507,8 @@ async def proxy_image(
                     _cache_clip, stale, clip, u,
                     lambda: fetch_sync(fetch_u), account, scope)
             except HTTPException as e:
-                if isinstance(client, fanvue_backend.Shim) and str(e.detail).startswith("upstream fetch failed"):
-                    raise HTTPException(status_code=502, detail=fanvue_backend.UNREACHABLE) from e
+                if (unreachable := platforms.unreachable_detail(client)) and str(e.detail).startswith("upstream fetch failed"):
+                    raise HTTPException(status_code=502, detail=unreachable) from e
                 raise
             slot.exit()
             return resp

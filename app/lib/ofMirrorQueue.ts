@@ -10,7 +10,7 @@ import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import { plain } from "@/lib/ofMirrorData";
 import { hasOfFormatting, isOfHtml, ofPlainText } from "@/lib/ofRichText";
-import { valid } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, valid } from "@/lib/ofMirrorDom";
 import { mirrorKey } from "@/lib/ofMirrorKeys";
 import { fromWallClock, QUEUE, useAgencyZone, wallClock, type QueueActions, type QueueKind } from "@/lib/ofMirrorFeedsShared";
 import { QUEUE_CHANGE, queueDay } from "@/lib/ofMirrorFeedsSchedule";
@@ -505,19 +505,10 @@ export function useOfQueue(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !month) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
+    return bindMirrorFrame(frame, (doc) => {
       const now = () => wallClock(new Date(), zone);
-      unbind = doc?.body ? bindCalendar(doc, queueStart(date, now()), now) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      return bindCalendar(doc, queueStart(date, now()), now);
+    });
   }, [frameRef, src, month, date, zone]);
 
   useEffect(() => {
@@ -553,17 +544,6 @@ export function useOfQueue(frameRef: RefObject<HTMLIFrameElement | null>, src: s
       setScope({ kind: "model", accountId: accountId! });
       router.push(href);
     }
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindQueue(doc, handlers, zone) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindQueue(doc, handlers, zone));
   }, [frameRef, src, on, accountId, qc, zone, setScope, router]);
 }

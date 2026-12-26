@@ -7,6 +7,7 @@ export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
 export const CHUNK_RELOAD_RESET_MS = 30 * 60_000;
 export const STALE_CHUNK_MESSAGES = [
   "Loading chunk",
+  "Loading CSS chunk",
   "Failed to load chunk",
   "Failed to fetch dynamically imported module",
   "error loading dynamically imported module",

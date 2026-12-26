@@ -13,6 +13,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import img_wire
+from of_coerce import int_or_none as _int_or_none
 import of_chat_vault_slim
 import vault_ai_vision
 import vault_cache
@@ -24,7 +25,6 @@ import vault_frames
 import vault_mirror
 import vault_of_folders
 import relay_coalesce
-import relay_host
 from side_effect_gate import refuse_if_platform_lacks
 import vault_ingest
 import vault_jev_flags
@@ -58,12 +58,6 @@ describe_one = vault_ai_vision.describe_one
 
 _MAX_HIDE_PER_CALL = vault_of_folders._MAX_HIDE_PER_CALL
 _OF_HIDE_CHUNK = vault_of_folders._OF_HIDE_CHUNK
-_DB_IN_CHUNK = vault_of_folders._DB_IN_CHUNK
-list_duplicates = vault_of_folders.list_duplicates
-get_folder_plan = vault_of_folders.get_folder_plan
-_read_of_list_members = vault_of_folders._read_of_list_members
-_apply_list_membership = vault_of_folders._apply_list_membership
-_push_folder_to_of = vault_of_folders._push_folder_to_of
 _mirror_ai_folders_to_of = vault_of_folders._mirror_ai_folders_to_of
 _readback_membership = vault_of_folders._readback_membership
 publish_folder_to_of = vault_of_folders.publish_folder_to_of
@@ -73,9 +67,6 @@ _reject_foreign_media = vault_of_folders._reject_foreign_media
 create_of_folder = vault_of_folders.create_of_folder
 add_to_of_folder = vault_of_folders.add_to_of_folder
 remove_from_of_folder = vault_of_folders.remove_from_of_folder
-rename_of_folder = vault_of_folders.rename_of_folder
-delete_of_folder = vault_of_folders.delete_of_folder
-sort_of_folders = vault_of_folders.sort_of_folders
 
 router = APIRouter()
 
@@ -1108,13 +1099,6 @@ async def set_folder_price(payload: dict = Body(...)) -> dict[str, Any]:
     return {"account_id": account_id, "ref": ref, "price_cents": cents}
 
 
-def _int_or_none(v: Any) -> int | None:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return None
-
-
 @router.post("/admin/vault-ai/reorder")
 async def reorder(payload: dict = Body(...)) -> dict[str, Any]:
     """Set manual_order for media. If `folder_id` is given, order is per-folder
@@ -1253,8 +1237,6 @@ async def pack_triage(payload: dict = Body(...)) -> dict[str, Any]:
         "folders": folders,
     }
 
-
-import vault_cache  # noqa: E402
 
 
 import vault_ai_brief  # noqa: E402  (canonical FLAG_KEYS + flags_known)

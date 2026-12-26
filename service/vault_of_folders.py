@@ -11,7 +11,6 @@ from sqlalchemy import delete, func, select, update
 
 import automation_executor as ax
 import platforms
-import relay_host
 from side_effect_gate import refuse_if_platform_lacks
 import vault_cache
 import vault_dupes
@@ -144,7 +143,6 @@ def _topics_or_422(raw: Any) -> list[str]:
                                                       "unknown": e.args[0]}) from None
 
 
-PENDING_OF_LIST_ID = -1
 _PENDING_STALE_S = 120
 _creating_folders: set[int] = set()
 
@@ -166,10 +164,6 @@ def _pending_is_fresh(val: int) -> bool:
     import time
     claimed_at = -int(val)
     return claimed_at > 1 and (time.time() - claimed_at) < _PENDING_STALE_S
-
-
-def _positive_list_id(val: int | None) -> int | None:
-    return int(val) if val and int(val) > 0 else None
 
 
 async def _of_list_id_by_name(client, name: str) -> int | None:

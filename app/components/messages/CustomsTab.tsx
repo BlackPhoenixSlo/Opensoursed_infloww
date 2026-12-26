@@ -102,25 +102,19 @@ function Section({
     await Promise.all([orderPull, briefPull, ctxPull]);
   }, [fetchBrief]);
 
-  const toggle = useCallback(
-    (r: CustomRow) => {
-      if (pane?.key === rowKey(r)) {
-        ledger.current = reopenLedger(ledger.current, { type: "paneMoved" });
-        dispatch({ type: "close" });
-        return;
-      }
-      void openRow(r);
-    },
-    [pane?.key, openRow],
-  );
+  const toggle = (r: CustomRow) => {
+    if (pane?.key === rowKey(r)) {
+      ledger.current = reopenLedger(ledger.current, { type: "paneMoved" });
+      dispatch({ type: "close" });
+      return;
+    }
+    void openRow(r);
+  };
 
-  const askBrief = useCallback(
-    (r: CustomRow, p: Pane) => {
-      dispatch({ type: "briefRetry", seq: p.seq });
-      void fetchBrief(r, p.seq, p.at);
-    },
-    [fetchBrief],
-  );
+  const askBrief = (r: CustomRow, p: Pane) => {
+    dispatch({ type: "briefRetry", seq: p.seq });
+    void fetchBrief(r, p.seq, p.at);
+  };
 
   const copyHandoff = useCallback(async (r: CustomRow, p: Pane) => {
     const n = ++copySeq.current;
@@ -129,41 +123,35 @@ function Section({
     if (ok) setTimeout(() => dispatch({ type: "copyExpired", n }), 2000);
   }, []);
 
-  const pull = useCallback(
-    async (r: CustomRow) => {
-      const key = rowKey(r);
-      const ticket = pullTicket(ledger.current, fanKey(r));
-      dispatch({ type: "pullStart", key });
-      let error: string | undefined;
-      let notice: PullNotice | undefined;
-      try {
-        const res = await relay.post<{ status: "complete" | PullNotice; error?: string }>(
-          `/admin/messages/${r.account_id}/${r.fan_id}/rescrape-now`,
-          {},
-        );
-        if (res.status === "complete") {
-          if (mayReopen(ledger.current, ticket)) await openRow(r);
-        } else {
-          error = res.error;
-          notice = res.status;
-        }
-      } catch (e) {
-        error = e instanceof Error ? e.message : "pull failed";
+  const pull = async (r: CustomRow) => {
+    const key = rowKey(r);
+    const ticket = pullTicket(ledger.current, fanKey(r));
+    dispatch({ type: "pullStart", key });
+    let error: string | undefined;
+    let notice: PullNotice | undefined;
+    try {
+      const res = await relay.post<{ status: "complete" | PullNotice; error?: string }>(
+        `/admin/messages/${r.account_id}/${r.fan_id}/rescrape-now`,
+        {},
+      );
+      if (res.status === "complete") {
+        if (mayReopen(ledger.current, ticket)) await openRow(r);
+      } else {
+        error = res.error;
+        notice = res.status;
       }
-      dispatch({ type: "pullDone", key, error, notice });
-    },
-    [openRow],
-  );
+    } catch (e) {
+      error = e instanceof Error ? e.message : "pull failed";
+    }
+    dispatch({ type: "pullDone", key, error, notice });
+  };
 
-  const clear = useCallback(
-    async (r: CustomRow) => {
-      const fan = fanKey(r);
-      ledger.current = reopenLedger(ledger.current, { type: "cleared", fan });
-      if (!(await onClear(r))) return;
-      dispatch({ type: "cleared", fan });
-    },
-    [onClear],
-  );
+  const clear = async (r: CustomRow) => {
+    const fan = fanKey(r);
+    ledger.current = reopenLedger(ledger.current, { type: "cleared", fan });
+    if (!(await onClear(r))) return;
+    dispatch({ type: "cleared", fan });
+  };
 
   return (
     <section className="mb-8">
@@ -339,20 +327,17 @@ export default function CustomsTab() {
     void load();
   }, [load]);
 
-  const clear = useCallback(
-    async (r: CustomRow): Promise<boolean> => {
-      dispatch({ type: "clearStart", busy: { key: rowKey(r), fan: fanKey(r) } });
-      try {
-        await relay.post("/admin/customs/clear", buildClearPayload(r), { cellAccountId: r.account_id });
-        dispatch({ type: "clearOk", accountId: r.account_id, fanId: r.fan_id, loadSeq: loadSeq.current });
-        return true;
-      } catch (e) {
-        dispatch({ type: "clearErr", err: e instanceof Error ? e.message : "failed to clear" });
-        return false;
-      }
-    },
-    [],
-  );
+  const clear = async (r: CustomRow): Promise<boolean> => {
+    dispatch({ type: "clearStart", busy: { key: rowKey(r), fan: fanKey(r) } });
+    try {
+      await relay.post("/admin/customs/clear", buildClearPayload(r), { cellAccountId: r.account_id });
+      dispatch({ type: "clearOk", accountId: r.account_id, fanId: r.fan_id, loadSeq: loadSeq.current });
+      return true;
+    } catch (e) {
+      dispatch({ type: "clearErr", err: e instanceof Error ? e.message : "failed to clear" });
+      return false;
+    }
+  };
 
   const owed = (rows || []).filter((r) => r.marked);
   const review = (rows || []).filter((r) => !r.marked);

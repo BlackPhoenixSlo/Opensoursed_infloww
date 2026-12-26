@@ -40,7 +40,6 @@ PUBLICATION_UNCERTAIN = "uncertain"
 POST_REMOVED = "post_removed"
 WINDOW = timedelta(hours=25)
 PROFILE_FIELDS = ("opted_in", "discovery_visible", "daily_limit", "display_name", "username", "avatar_url")
-SLOT_FIELDS = ("status", "reason", "of_post_id", "posted_at", "remove_at")
 # A Cell's report only moves Control's order forward; canceled and failed are both final.
 _RANK = {"scheduled": 0, "posting": 1, "posted": 2, "canceled": 3, "failed": 3}
 UNPLACED = "S4S media needs both Creators placed on a Cell"

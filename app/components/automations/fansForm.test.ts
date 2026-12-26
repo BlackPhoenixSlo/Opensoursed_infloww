@@ -22,7 +22,6 @@ describe("fansReducer", () => {
     ["include twice keeps one", initFans(stored([])), [set(4, "include"), set(4, "include")], stored([4])],
     ["others keep their order", initFans(stored([1, 2, 3])), [set(2, "none"), set(9, "include")], stored([1, 3, 9])],
     ["everyone clears includes, keeps excludes", initFans(stored([1, 2], [3])), [{ type: "everyone" }], stored([], [3])],
-    ["reset drops edits", initFans(stored([1])), [set(2, "exclude"), { type: "reset", stored: stored([7], [8]) }], stored([7], [8])],
   ])("%s", (_n, from, actions, want) => {
     expect(run(actions, from)).toEqual(want);
   });

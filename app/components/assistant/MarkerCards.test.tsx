@@ -128,6 +128,18 @@ describe("AnswerText markers", () => {
     expect(screen.getByText("Top 5 models · 2 more")).toBeTruthy();
   });
 
+  it("a Creator whose sales are not counted yet never reads as $0", async () => {
+    const seen = { state: "read", as_of: new Date().toISOString(), events: 2, reasons: { unknown_amount: 2 } };
+    serve({
+      "/admin/stats/revenue": { rows: [], uncounted: { f: seen } },
+      "/admin/stats/per-model": { per_model: [{ account_id: "f", display_name: "Fan", total_revenue_cents: 0, currency: "USD", uncounted: seen }] },
+    });
+    renderWithProviders(<AnswerText pages={ALL} text="[[data:revenue|7d|this]] [[data:per_model|7d|all]]" focus="1001" />);
+    await waitFor(() => expect(screen.getAllByText("Not counted yet")).toHaveLength(2));
+    expect(screen.queryByText("$0")).toBeNull();
+    expect(screen.getByText("2 recent sales seen, amount not known yet")).toBeTruthy();
+  });
+
   it("money in other currencies reads in its own currency, never as dollars", async () => {
     serve({
       "/admin/stats/revenue": { rows: [{ total_cents: 500 }], subtotals: [{ currency: "USD", cents: 500 }, { currency: "BRL", cents: 1050 }] },
@@ -136,6 +148,14 @@ describe("AnswerText markers", () => {
     renderWithProviders(<AnswerText pages={ALL} text="[[data:revenue|7d|this]] [[data:per_model|7d|all]]" focus="1001" />);
     expect(await screen.findByText("$5 · R$10.50")).toBeTruthy();
     expect(await screen.findByText("€2.61")).toBeTruthy();
+  });
+
+  it("uncounted dollar sales never hide money counted in another currency", async () => {
+    const seen = { state: "read", as_of: new Date().toISOString(), events: 2, reasons: { unknown_amount: 2 } };
+    serve({ "/admin/stats/revenue": { rows: [], subtotals: [{ currency: "BRL", cents: 1050 }], uncounted: { f: seen } } });
+    const { container } = renderWithProviders(<AnswerText pages={ALL} text="[[data:revenue|7d|this]]" focus="1001" />);
+    await screen.findByText("Not counted yet");
+    expect(container.textContent).toContain("R$10.50");
   });
 
   it("one non-USD Creator's revenue and top spenders read in its currency, once", async () => {

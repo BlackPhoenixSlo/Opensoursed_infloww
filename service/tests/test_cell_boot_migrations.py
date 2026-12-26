@@ -14,14 +14,14 @@ import employees  # noqa: E402
 import settings_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import UserSetting  # noqa: E402
-from settings_schema import FANSLY_PAGE_OF, FANVUE_PAGE_OF, PRIVACY_PAGE_OF  # noqa: E402
+from settings_schema import MANAGER_PAGES, page_of  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 OWNER = IDS["agency_a_owner"]
 COLL = "/of-manager/collections"
-FV, OF = next(iter(FANVUE_PAGE_OF.items()))
-FS = next(k for k, v in FANSLY_PAGE_OF.items() if v == OF)
-PR = next(k for k, v in PRIVACY_PAGE_OF.items() if v == OF)
+FV, OF = next(iter(page_of(MANAGER_PAGES["fanvue"]).items()))
+FS = next(k for k, v in page_of(MANAGER_PAGES["fansly"]).items() if v == OF)
+PR = next(k for k, v in page_of(MANAGER_PAGES["privacy"]).items() if v == OF)
 BEFORE = {"roles": [{"id": "va", "name": "va", "description": "", "scope": "self",
                      "permissions": {COLL: True, OF: True, "/of-manager/statistics": True,
                                      "/fansly-manager/creator": True}}]}

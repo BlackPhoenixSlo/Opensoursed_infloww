@@ -16,10 +16,8 @@ import os
 import subprocess
 import sys
 from collections import defaultdict
-from dataclasses import replace
-
-from comment_lang import (ROOT, PyContext, blobs, git, is_candidate, lang_of,
-                          _maybe_py, py_context_at, read_text, scan_files, source_langs, tracked)
+from comment_cache import ScanCache, count_paths_cached
+from comment_lang import ROOT, git, is_candidate, _maybe_py, tracked
 
 BUDGET = ROOT / "scripts" / "comment-budget.json"
 BUDGET_REL = "scripts/comment-budget.json"
@@ -63,19 +61,8 @@ def save_budget(b: dict) -> None:
     BUDGET.write_text(json.dumps(b, indent=1, ensure_ascii=False) + "\n")
 
 
-def counts(paths: list[str]):
-    texts = {p: read_text(p) for p in paths}
-    ctx = py_context_at(None, untracked=True) if any(
-        lang_of(p, t) == "py" for p, t in texts.items()) else PyContext()
-    return _counts(texts, ctx)
-
-
-def _counts(texts: dict[str, str], ctx: PyContext):
-    ctx = replace(ctx, all_docs=False)
-    langs, errors = source_langs(texts)
-    scans, scan_errors = scan_files({p: (lang, texts[p]) for p, lang in langs.items()}, ctx)
-    errors.update(scan_errors)
-    return {p: len(s.lines) for p, s in scans.items()}, scans, errors
+def counts(paths: list[str], cache: ScanCache | None = None):
+    return count_paths_cached(paths, cache or ScanCache())
 
 
 def in_scope(p: str, scopes: list[str]) -> bool:
@@ -124,17 +111,13 @@ def _touched(base_rev: str, head: dict, paths: list[str]) -> list[str] | None:
     return [p for p in paths if p in moved]
 
 
-def _base_counts(base_rev, candidates):
+def _base_counts(base_rev, candidates, cache: ScanCache):
     paths = sorted({p for p in candidates if p and is_candidate(p)})
-    texts = {p: t for p, t in blobs(base_rev, [p for p in paths if "\n" not in p]).items() if lang_of(p, t)}
-    ctx = py_context_at(base_rev) if any(
-        lang_of(p, t) == "py" for p, t in texts.items()) else PyContext()
-    actual, _, errors = _counts(texts, ctx)
-    errors.update((p, "newline in path") for p in paths if "\n" in p)
+    actual, _, errors = count_paths_cached(paths, cache, rev=base_rev)
     return actual, errors
 
 
-def growth(base_rev: str, head: dict, actual: dict[str, int]) -> int:
+def growth(base_rev: str, head: dict, actual: dict[str, int], cache: ScanCache) -> int:
     if subprocess.run(["git", "cat-file", "-e", f"{base_rev}:{BUDGET_REL}"], cwd=ROOT,
                       capture_output=True).returncode != 0:
         print(f"no {BUDGET_REL} in {base_rev}: growth check passes")
@@ -155,7 +138,7 @@ def growth(base_rev: str, head: dict, actual: dict[str, int]) -> int:
     raised = {p for p, n in head["files"].items() if n > old_budget(p)}
     candidates = {p for p in changed if actual.get(p, 0)
                   and not (new_reason(p) and actual[p] == head["files"].get(p))}
-    previous, errors = _base_counts(base_rev, (changed[p] for p in candidates))
+    previous, errors = _base_counts(base_rev, (changed[p] for p in candidates), cache)
     bad = []
     for p in sorted(raised | candidates):
         old, limit, n = old_path(p), head["files"].get(p, 0), actual.get(p)
@@ -209,12 +192,14 @@ def main() -> int:
     exists = BUDGET.exists()
     budget = load_budget()
 
+    cache = ScanCache()
+
     if a.allow:
         if not (a.reason or "").strip():
             ap.error("--allow needs a non-blank --reason")
         c, err = {}, {}
         if a.allow in tracked([a.allow], untracked=True):
-            c, _, err = counts([a.allow])
+            c, _, err = counts([a.allow], cache)
         if a.allow not in c:
             print(err.get(a.allow, f"{a.allow}: not a source file"), file=sys.stderr)
             return 1
@@ -225,7 +210,7 @@ def main() -> int:
         return 0
 
     if a.lower is not None:
-        c, _, _ = counts([p for p in tracked(untracked=True) if in_scope(p, a.lower)])
+        c, _, _ = counts([p for p in tracked(untracked=True) if in_scope(p, a.lower)], cache)
         for p in list(budget["files"]):
             if not in_scope(p, a.lower):
                 continue
@@ -248,14 +233,14 @@ def main() -> int:
 
     paths = tracked(untracked=True)
     touched = _touched(base_rev, budget, paths) if a.changed and base_rev else None
-    c, scans, errors = counts(paths if touched is None else touched)
+    c, lines_by_file, errors = counts(paths if touched is None else touched, cache)
 
     if a.check:
         fails = []
         for p, n in c.items():
             limit = budget["files"].get(p, 0)
             if n > limit:
-                lines = scans[p].lines
+                lines = lines_by_file[p]
                 loc = f"{p}:{lines[-1] if lines else '?'}" if limit == 0 else f"{p} ({limit}→{n})"
                 fails.append(TEACHER.format(loc=loc, file=p))
         fails += [f"unparsed: {p}: {e}" for p, e in sorted(errors.items())]
@@ -263,7 +248,7 @@ def main() -> int:
             print("\n".join(fails), file=sys.stderr)
             print(f"\ncomment budget: {len(fails)} problem(s)", file=sys.stderr)
             return 1
-        if base_rev and growth(base_rev, budget, c):
+        if base_rev and growth(base_rev, budget, c, cache):
             return 1
         if touched is not None:
             print(f"comment budget OK: {len(touched)} changed file(s) checked")

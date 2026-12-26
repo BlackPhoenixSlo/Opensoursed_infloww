@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from datetime import datetime, timedelta
 from typing import Literal, NamedTuple
 
@@ -17,7 +16,7 @@ from db.models import Blacklist, Fan, FanProfile
 from of_client import OFClient
 from ._common import coerce_ids
 from ._fan_notes import NOTE_FACT_COLS, ai_note, facts_from_fan, note_template
-from .names import strip_spend_tier
+from .gen_info_plan import clean_nickname as _clean_nickname
 
 log = logging.getLogger("of-relay.automation.apply_profiles")
 
@@ -29,23 +28,10 @@ _CHUNK = 500
 _WRITE_BATCH = 35
 _STOP_AFTER_FAILED = 3
 
-_OF_PUSH_SUPPORTED = True
-
 Outcome = Literal["ok", "refused", "failed"]
 _OK: Outcome = "ok"
 _REFUSED: Outcome = "refused"
 _FAILED: Outcome = "failed"
-
-_SLASH_RE = re.compile(r"/{2,}")
-_WS_RE = re.compile(r"\s+")
-
-
-def _clean_nickname(s: str | None) -> str:
-    if not s:
-        return ""
-    parts = [p.strip() for p in strip_spend_tier(s).split("/")]
-    parts = [p for p in parts if any(ch.isalnum() for ch in p)]
-    return _WS_RE.sub(" ", "/".join(parts)).strip()
 
 
 def _facts_note(prof: "_Prof", template: str | None) -> str:
@@ -331,7 +317,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     push_requested = bool(payload.get("push_to_of"))
     of_client_obj = None
-    if push_requested and _OF_PUSH_SUPPORTED:
+    if push_requested:
         try:
             if platforms.for_account(str(account_id)).backend is None:
                 of_client_obj = OFClient.from_account(account_id)

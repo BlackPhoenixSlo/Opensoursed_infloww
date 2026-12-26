@@ -68,7 +68,6 @@ describe("countryReducer", () => {
     ["saved: the picks are the saved list", [{ type: "toggle", code: "AQ" }, { type: "save" }, { type: "saved" }], { initial: ["US", "AQ"], saving: false }, false],
     ["failed: back to the saved list", [{ type: "toggle", code: "AQ" }, { type: "save" }, { type: "failed" }], { picked: ["US"], saving: false }, false],
     ["save with no change does nothing", [{ type: "save" }], { saving: false }, false],
-    ["reset drops picks and search", [{ type: "toggle", code: "AQ" }, { type: "search", text: "x" }, { type: "reset" }], { picked: ["US"], search: "" }, false],
     ["load replaces an unchanged state", [{ type: "load", countries: ["DE"], states: [] }], { initial: ["DE"], picked: ["DE"], states: [] }, false],
     ["load keeps the typed search", [{ type: "search", text: "ant" }, { type: "load", countries: [], states: [] }], { search: "ant", picked: [] }, false],
     ["load keeps the operator's picks", [{ type: "toggle", code: "AQ" }, { type: "load", countries: ["DE"], states: [] }], { initial: ["US"], picked: ["US", "AQ"] }, true],

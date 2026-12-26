@@ -89,7 +89,7 @@ def case_an_agency_that_stored_the_switch_is_untouched():
 
 def case_admin_logins_keep_every_page_held_roles_now_apply_and_owners_are_never_locked_out():
     assert fx.login_chatter("chatter_a").get(REVENUE).status_code == 403
-    r = fx.login_chatter("chatter_ab").get(REVENUE, headers={"X-Account-Id": IDS["creator_a"]})
+    r = fx.login_chatter("chatter_ab").get(REVENUE, params={"account_id": IDS["creator_a"]})
     assert r.status_code == 200, f"{r.status_code} {r.text}"
     for owner in ("agency_a_owner", "agency_b_owner", "agency_master"):
         assert fx.login_owner(owner).get(REVENUE).status_code == 200, owner

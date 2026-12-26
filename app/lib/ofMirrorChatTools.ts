@@ -2,16 +2,16 @@
 
 
 import { useEffect, type RefObject } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
-import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
+import type { OFChatItem, OFUserMini } from "@/lib/relay";
 import { mirrorQuery } from "@/lib/ofMirrorData";
 import { chatPath, usersListPath } from "@/lib/ofMirrorDataQueries";
 import { fanInfoHref } from "@/lib/ofMirrorChrome";
-import { setAvatar } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, setAvatar } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
-import { afterChatWrite } from "@/lib/ofMirrorKeys";
+import { AUTO_LISTS, chatToolWrites, type ChatToolWrites } from "@/lib/ofFanLists";
 import { frameNavigate, takeCarried, toast } from "@/lib/ofMirrorPost";
 import { setIconName } from "@/lib/ofMirrorThread";
 import { ELSEWHERE } from "@/lib/ofMirrorTooltip";
@@ -19,9 +19,11 @@ import { asHandoff, HANDOFF_TITLE, reportHandoffUrl } from "@/lib/ofMirrorHandof
 import { message, modalButton, note, NOT_YET, openModal, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import {
-  DISCOUNT_PERIODS, discountPercents, discountShown, discountSummary, MIN_DISCOUNT, months, offListDiscount, putFanDiscount, wasSubscriber,
+  DISCOUNT_PERIODS, discountPercents, discountShown, discountSummary, MIN_DISCOUNT, months, offListDiscount, wasSubscriber,
 } from "@/lib/fanDiscount";
 import { copyTextOrThrow } from "@/lib/clipboard";
+
+export { AUTO_LISTS, chatToolWrites, type ChatToolWrites };
 
 export interface ListState {
   id: string | number;
@@ -51,9 +53,6 @@ export interface FanState extends OFUserMini {
   subscribedOnData?: { discountPercent?: number | null; discountPeriod?: number | null } | null;
 }
 
-// OF's automatic lists are never "added" by the Creator, so they do not light the star.
-export const AUTO_LISTS = new Set(["fans", "following", "rebill_on", "rebill_off", "tagged", "recent", "purchased"]);
-
 export function addedLists(fan: FanState | undefined): ListState[] {
   const seen = new Set<string>();
   return (fan?.listsStates ?? []).filter((l) => {
@@ -70,15 +69,6 @@ export const canRename = (f: FanState) =>
 export interface ToolsMe {
   subscribePrice?: number | null;
   isPerformer?: boolean | null;
-}
-
-export interface ChatToolWrites {
-  rename(name: string): Promise<unknown>;
-  note(text: string): Promise<unknown>;
-  list(listId: string, on: boolean): Promise<unknown>;
-  discount(discount: number, period: number): Promise<unknown>;
-  restrict(on: boolean): Promise<unknown>;
-  block(on: boolean): Promise<unknown>;
 }
 
 export interface ChatToolsContext {
@@ -494,24 +484,6 @@ export function bindChatTools(doc: Document, page: string, ctx: ChatToolsContext
   return () => doc.removeEventListener("click", onClick, true);
 }
 
-export function chatToolWrites(accountId: string, fan: string, qc: QueryClient): ChatToolWrites {
-  const f = encodeURIComponent(fan);
-  const refresh = <T,>(r: T) => {
-    void afterChatWrite(qc, accountId);
-    return r;
-  };
-  const opts = { accountId };
-  return {
-    rename: (name) => relay.put(`/api/of/v2/subscriptions/${f}/custom-name`, { name }, opts).then(refresh),
-    note: (text) => relay.put(`/api/of/v2/subscriptions/${f}/note`, { note: text }, opts).then(refresh),
-    list: (id, on) => (on ? relay.post(`/api/of/v2/lists/${encodeURIComponent(id)}/users/${f}`, undefined, opts) : relay.delete(`/api/of/v2/lists/${encodeURIComponent(id)}/users/${f}`, opts)).then(refresh),
-    discount: (discount, period) => putFanDiscount(accountId, fan, discount, period).then(refresh),
-    // Without ack=false&hide=false the Relay's restrict sends the fan "." and hides the chat; OF's Restrict does neither.
-    restrict: (on) => (on ? relay.post(`/api/of/v2/users/${f}/restrict?ack=false&hide=false`, undefined, opts) : relay.delete(`/api/of/v2/users/${f}/restrict?unhide=false`, opts)).then(refresh),
-    block: (on) => (on ? relay.post(`/api/of/v2/users/${f}/block`, undefined, opts) : relay.delete(`/api/of/v2/users/${f}/block`, opts)).then(refresh),
-  };
-}
-
 const pageOf = (src: string) => /^\/of-mirror\/pages\/(messages\/chat(?:\/state-[a-z-]+)?)\.html$/.exec(src)?.[1] ?? "";
 
 export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
@@ -530,14 +502,10 @@ export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, sr
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !page) return;
-    let unbind: (() => void) | undefined;
     const writes = accountId && chat ? chatToolWrites(accountId, chat, qc) : null;
     const back = chat ? `/of-manager/messages/chat?chat=${encodeURIComponent(chat)}` : "/of-manager/messages/chat";
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return void (unbind = undefined);
-      unbind = bindChatTools(doc, page, {
+    return bindMirrorFrame(frame, (doc) =>
+      bindChatTools(doc, page, {
         chat,
         fan,
         info,
@@ -547,14 +515,8 @@ export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, sr
         navigate: frameNavigate(frameRef, (href) => router.push(href)),
         copy: (text) => copyTextOrThrow(text, doc),
         img: mirrorImg(accountId),
-      });
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      }),
+    );
   }, [frameRef, src, page, accountId, chat, fan, info, me, qc, router]);
 }
 

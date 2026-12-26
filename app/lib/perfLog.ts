@@ -423,21 +423,11 @@ export function perfIngestOff(): boolean {
   return ingestDisabled;
 }
 
-const captureListeners = new Set<() => void>();
 const unloadHooks = new Set<() => void>();
 
 export function perfBeforeUnload(fn: () => void): () => void {
   unloadHooks.add(fn);
   return () => { unloadHooks.delete(fn); };
-}
-
-export function perfCaptureOn(): boolean {
-  return !ingestDisabled && capturing;
-}
-
-export function perfCaptureSubscribe(fn: () => void): () => void {
-  captureListeners.add(fn);
-  return () => captureListeners.delete(fn);
 }
 
 function wireEvent(e: PerfEvent): string {
@@ -489,7 +479,6 @@ function capPending(): void {
 function setCapture(on: boolean): void {
   if (on === capturing) return;
   capturing = on;
-  captureListeners.forEach((fn) => fn());
   if (on) {
     v2?.captureOn();
     if (!observersOff) observers.start();

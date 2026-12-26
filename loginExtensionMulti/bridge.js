@@ -9,18 +9,10 @@
     const payload = data.payload;
     if (!payload.headers || !payload.headers["x-of-rev"] || !payload.headers["user-id"]) return;
 
-    try {
-      chrome.runtime.sendMessage({
-        type: "capture",
-        payload: payload,
-      });
-    } catch (_) {
-      // Service worker may be asleep: the storage write below is the real source of truth.
-    }
-
     chrome.storage.local.get(["lastCapture"]).then((cur) => {
       const prev = (cur && cur.lastCapture) || {};
-      const prevRules = prev.rules || {};
+      const sameRev = prev.headers && prev.headers["x-of-rev"] === payload.headers["x-of-rev"];
+      const prevRules = (sameRev && prev.rules) || {};
       const newRules = payload.rules || {};
       // Merge with the stored rules: a header-only publish must not wipe a captured static_param (rules trickle in across postMessages).
       const mergedRules = {

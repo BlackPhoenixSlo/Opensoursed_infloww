@@ -29,8 +29,9 @@ The facts come from `full_ai_owner_io.load`. No DB, OF client, lease or dm_rate 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 
+from isotime import parse_iso as of_time
 from of_shapes import queue_id   # pure: OF's mass-copy marker
 
 REASONS: tuple[str, ...] = ("off_global", "off_rule", "off_mode", "human_only", "awaiting_new_message",
@@ -69,9 +70,7 @@ def in_fans(fans_cfg: dict, in_include: bool | None, in_exclude: bool | None) ->
     cfg = fans_cfg or {}
     if cfg.get("include") and in_include is not True:
         return False
-    if cfg.get("exclude") and in_exclude is not False:
-        return False
-    return True
+    return not (cfg.get("exclude") and in_exclude is not False)
 
 
 def who_owns(f: OwnerFacts) -> Stop | None:
@@ -92,16 +91,6 @@ def who_owns(f: OwnerFacts) -> Stop | None:
     if f.top_spend_cents > 0 and f.spend_cents is not None and f.spend_cents >= f.top_spend_cents:
         return Stop("top_spend")
     return None
-
-
-def of_time(v) -> datetime | None:
-    if not isinstance(v, str) or not v:
-        return None
-    try:
-        t = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t
 
 
 def of_app_human(items: list[dict], *, fan_id: int, anchor_at: datetime, known_ids: set[int]) -> datetime | None:

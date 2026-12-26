@@ -50,9 +50,10 @@ def test_up_refuses_privacy_with_fansly(tmp_path, monkeypatch, capsys):
     (tmp_path / "pages/home/index.html").write_text("<p>x</p>")
     monkeypatch.setattr(drive, "PRIVACY_TREE", tmp_path / "pages")
     monkeypatch.setattr(drive, "RUNS", tmp_path / "runs")
-    code, res = run_main(monkeypatch, capsys, "up", "--privacy", "--fansly")
-    assert code != 0
-    assert "one per run" in res["error"]
+    monkeypatch.setattr(sys, "argv", ["drive.py", "up", "--privacy", "--fansly"])
+    with pytest.raises(SystemExit) as exit_:
+        drive.main()
+    assert exit_.value.code == 2 and "not allowed with" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 

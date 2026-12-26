@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
 import _harness
 
 _harness.bootstrap()
@@ -18,6 +15,7 @@ from db.engine import get_session  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 IDS = fx.seed_two_agencies()
+PAGE_OF = {key: settings_schema.page_of(settings_schema.MANAGER_PAGES[key]) for key in ("fansly", "privacy")}
 
 
 def _stored(rid: str, perms: dict) -> dict:
@@ -112,7 +110,7 @@ def case_creator_page_migration_keeps_explicit_admin_choices_and_revokes_only_st
 
 def case_built_in_roles_and_presets_hold_fansly_and_privacy_pages_matching_onlyfans():
     rows = [*settings_schema.BUILT_IN_ROLE_DEFAULTS.values(), *settings_api.ROLE_PRESETS]
-    combined = {**settings_schema.FANSLY_PAGE_OF, **settings_schema.PRIVACY_PAGE_OF}
+    combined = {**PAGE_OF["fansly"], **PAGE_OF["privacy"]}
     for row in rows:
         pages = set(row["pages"])
         want = {p for p, of in combined.items() if of in pages}
@@ -125,8 +123,8 @@ def case_built_in_roles_and_presets_hold_fansly_and_privacy_pages_matching_onlyf
 
 
 def case_every_fansly_and_privacy_page_is_read_only_and_covered_by_its_onlyfans_counterpart():
-    all_pages = {**permissions.FANSLY_PAGES, **permissions.PRIVACY_PAGES}
-    combined_of = {**settings_schema.FANSLY_PAGE_OF, **settings_schema.PRIVACY_PAGE_OF}
+    combined_of = {**PAGE_OF["fansly"], **PAGE_OF["privacy"]}
+    all_pages = {p: permissions.PAGE_MAP[p] for p in combined_of}
     assert set(all_pages) == set(combined_of)
     for page, (_, prefixes) in all_pages.items():
         assert prefixes and set(prefixes) == permissions.READ_ONLY_GRANTS[page], page
@@ -136,19 +134,6 @@ def case_every_fansly_and_privacy_page_is_read_only_and_covered_by_its_onlyfans_
             assert page in (permissions.route_pages(prefix, "GET") or ()), (page, prefix)
             writers = permissions.route_pages(prefix, "POST")
             assert writers and not set(writers) & set(all_pages), (prefix, writers)
-
-
-def case_nav_fansly_and_privacy_pages_match_page_map_and_counterparts():
-    nav_ts = (Path(__file__).resolve().parents[2] / "app/lib/navData.ts").read_text()
-    for const, page_map, of_map in (
-        ("FANSLY_PAGES", permissions.FANSLY_PAGES, settings_schema.FANSLY_PAGE_OF),
-        ("PRIVACY_PAGES", permissions.PRIVACY_PAGES, settings_schema.PRIVACY_PAGE_OF),
-    ):
-        block = nav_ts.split(f"export const {const} = [", 1)[1].split("] as const;", 1)[0]
-        rows = re.findall(r'\{ label: "([^"]+)", href: "([^"]+)", of: "([^"]+)" \}', block)
-        assert [h for _, h, _ in rows] == list(page_map), const
-        assert {h: label for label, h, _ in rows} == {h: page_map[h][0] for h in page_map}, const
-        assert {h: of for _, h, of in rows} == of_map, const
 
 
 _harness.run()

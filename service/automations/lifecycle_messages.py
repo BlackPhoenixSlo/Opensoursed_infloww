@@ -5,7 +5,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from random import Random
 
 from sqlalchemy import delete, func, or_, select, update
@@ -34,6 +34,7 @@ from automations._skiplist import (
 from automations.auto_follow import _NOTIFY_OUTCOMES, gated_follow, stamp_ping
 from automations.names import resolve_fan_name
 from db.engine import get_session
+from isotime import parse_iso as _parse_iso
 from db.models import (
     AutomationRule, Blacklist, Fan, LifecycleMessageClaim, SubscriberCrawl, SubscriberSnapshot,
 )
@@ -80,16 +81,6 @@ _STALE_H = 24
 _KNOWN_BEFORE = timedelta(days=1)
 _BUSY_RETRY = timedelta(minutes=10)
 _BUSY_TRIES = 3
-
-
-def _parse_iso(raw) -> datetime | None:
-    try:
-        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00")) if raw else None
-    except ValueError:
-        return None
-    if ts is not None and ts.tzinfo is not None:
-        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
-    return ts
 
 
 def clamp_hours(kind: str, raw) -> int | None:

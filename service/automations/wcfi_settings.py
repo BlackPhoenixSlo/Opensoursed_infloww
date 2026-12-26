@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal, get_args
 
 from . import _welcome_pace as wp
@@ -229,31 +229,11 @@ class Settings:
         return cls(**kw)
 
     def to_json(self) -> dict[str, Any]:
-        return {"max_turns": self.max_turns,
-                "questions": [{"key": q.key, "on": q.on, "wording": list(q.wording)} for q in self.questions],
-                "style_variants": list(self.style_variants), "breather_variants": list(self.breather_variants),
-                "reply_temperature": self.reply_temperature, "reply_max_chars": self.reply_max_chars,
-                "history_tail": self.history_tail, "pace_on": self.pace_on, "read_wpm": self.read_wpm,
-                "think_s": {k: list(v) for k, v in self.think.items()},
-                "gifs_on": self.gifs_on, "gif_pct": self.gif_pct,
-                "gif_ladder": list(self.gif_ladder), "gif_only_pct": self.gif_only_pct,
-                "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
-                "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
-                "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
-                "rate_unclear_line": self.rate_unclear_line, "rate_nopic_asks": self.rate_nopic_asks,
-                "rate_nopic_wait_min": self.rate_nopic_wait_min,
-                "bot_max_fan_messages": self.bot_max_fan_messages, "old_fan_warmup": self.old_fan_warmup,
-                "rate_nopic_caption": self.rate_nopic_caption,
-                "rate_reask_line": self.rate_reask_line, "rate_discount_headline": self.rate_discount_headline,
-                "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
-                "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line,
-                "early_close": self.early_close, "early_close_lead": self.early_close_lead,
-                "early_tease_turns": self.early_tease_turns, "haggle_tease_pct": self.haggle_tease_pct,
-                "haggle_nudge_on": self.haggle_nudge_on, "haggle_max_nudges": self.haggle_max_nudges,
-                "sell_on": self.sell_on, "sell_min": self.sell_min, "sell_max": self.sell_max,
-                "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on,
-                "personal_ask_on": self.personal_ask_on, "rich_rate_on": self.rich_rate_on,
-                "react_first_on": self.react_first_on, "second_discount_when": self.second_discount_when}
+        out = {f.name: list(v) if isinstance(v := getattr(self, f.name), tuple) else v
+               for f in fields(self) if f.init}
+        out["questions"] = [{"key": q.key, "on": q.on, "wording": list(q.wording)} for q in self.questions]
+        out["think_s"] = {k: list(v) for k, v in self.think.items()}
+        return out
 
 
 def canonical_steps(steps: dict) -> dict:

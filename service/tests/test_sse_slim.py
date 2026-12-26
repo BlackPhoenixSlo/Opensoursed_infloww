@@ -121,6 +121,31 @@ def case_slim_live_ws_toasts_keep_data_code_as_subtype_and_both_chat_link_shapes
     assert [ew._chat_tip_message_id({"text": f"<a href='https://onlyfans.com{u}'>tip</a>"}) for u in shapes] == [9001] * 4
 
 
+def case_frame_bytes_stay_at_the_measured_floor():
+    fix = lambda name: json.loads((FIX / name).read_text())  # noqa: E731
+    user = next(iter(fix("messages-users-list.json").values()))
+    sent = lambda event: len(ew.sse_frame(ew.slim_sse_event(event)))  # noqa: E731
+    messages = [{**m, "fromUser": user, "toUser": user} for m in fix("messages-thread.json")["list"]]
+    tip = {"id": "t", "type": "tip", "data": {"relatedUser": user, "replacements": {"{NAME}": "Fan"}},
+           "user": user, "fromUser": user}
+    for what, size, ceiling in (
+        ("chat messages", sum(sent({"api2_chat_message": m}) for m in messages), 23_864),
+        ("live toasts", sent({"toasts": fix("ws-toasts.json")["raw"]}), 3_320),
+        ("tip toast", sent({"toasts": [tip]}), 705),
+    ):
+        assert size <= ceiling, f"{what}: {size} B, was {ceiling}"
+
+
+def case_a_link_of_the_wrong_kind_never_hides_the_square_preview():
+    square = {"squarePreview": {"url": "sq"}}
+    for odd in (0, False, [], {}, ""):
+        media = {"files": {"thumb": {"url": odd}, "preview": {"url": odd}, "full": {"url": "f", "duration": ""}, **square}}
+        assert ew.slim_media(media) == {"files": {**square, "full": {"url": "f", "duration": ""}}}, odd
+    assert ew.slim_sse_event({"toasts": [None, {"id": 1, "x": 2}]}) == {"toasts": [None, {"id": 1}]}
+    message = {"api2_chat_message": {"id": 1, "media": [None, {"id": 2, "x": 1}]}}
+    assert ew.slim_sse_event(message) == {"api2_chat_message": {"id": 1, "media": [None, {"id": 2}]}}
+
+
 async def case_badge_only_change_still_emits_fresh_dict_for_client_dispatch():
     import shared_refresher
     import unread_total

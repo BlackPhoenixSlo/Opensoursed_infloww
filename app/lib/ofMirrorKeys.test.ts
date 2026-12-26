@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { afterChatWrite, afterProfileWrite, MIRROR, mirrorKey, mirrorUnder } from "./ofMirrorKeys";
+import { afterChatWrite, afterProfileWrite, MIRROR, mirrorKey } from "./ofMirrorKeys";
 import { mirrorQuery } from "./ofMirrorData";
 
 const KEYS: Record<string, unknown[]> = {
@@ -32,7 +32,6 @@ describe("ofMirrorKeys: which cached reads each refresh marks stale", () => {
     ["afterProfileWrite", (qc) => afterProfileWrite(qc, "A"), ["of-me A", "of-settings sub", "of-settings settings"]],
     ["mirrorKey(acc)", (qc) => qc.invalidateQueries({ queryKey: mirrorKey("A") }), ["mirror A path", "mirror A pages", "mirror A vault"]],
     ["mirrorKey(acc, path)", (qc) => qc.invalidateQueries({ queryKey: mirrorKey("A", "/api/of/v2/posts") }), ["mirror A pages"]],
-    ["mirrorUnder", (qc) => qc.invalidateQueries({ predicate: mirrorUnder("A", (p) => String(p).includes("/vault/")) }), ["mirror A vault"]],
   ])("%s", async (_, run, want) => {
     const qc = seeded();
     await run(qc);

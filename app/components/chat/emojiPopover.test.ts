@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { placeEmojiPopover } from "./emojiPopover";
+import { anchorPanel } from "@/lib/anchorPanel";
+import { EMOJI_PANEL_SIZE } from "./emojiPickerReducer";
 
 const btn = (x: number, y: number) => ({ left: x, top: y, right: x + 32, bottom: y + 32 });
 const VP = { width: 1200, height: 900 };
 
-describe("placeEmojiPopover", () => {
+describe("emoji popover placement", () => {
   it.each<[string, ReturnType<typeof btn>, { width: number; height: number }, "left" | "right", object]>([
     ["room below opens down", btn(1000, 100), VP, "right", { top: 140, maxHeight: 400, right: 168 }],
     ["room only above opens up", btn(1000, 800), VP, "right", { bottom: 108, maxHeight: 400, right: 168 }],
@@ -17,6 +18,6 @@ describe("placeEmojiPopover", () => {
     ["tiny viewport clamps to the margin", btn(200, 100), { width: 320, height: 200 }, "right", { bottom: 108, maxHeight: 92, right: 8 }],
     ["tiny viewport, left align", btn(200, 100), { width: 320, height: 200 }, "left", { bottom: 108, maxHeight: 92, left: 8 }],
   ])("%s", (_, rect, vp, align, want) => {
-    expect(placeEmojiPopover(rect, vp, align)).toEqual(want);
+    expect(anchorPanel(rect, EMOJI_PANEL_SIZE, vp, align)).toEqual(want);
   });
 });

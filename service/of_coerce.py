@@ -39,3 +39,10 @@ def json_list(raw: str | None, coerce: Callable[[Any], Any] | None = None) -> li
     if not isinstance(v, list):
         return []
     return [coerce(x) for x in v] if coerce else v
+
+
+def int_or_none(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None

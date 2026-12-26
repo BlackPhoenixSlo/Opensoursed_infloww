@@ -32,10 +32,6 @@ function waiting(list: OFMessage[] | undefined, now: number): OFMessage[] {
   return (list ?? []).filter((m) => m.media?.length && inMediaWait(m, now) && m.media.some(mediaProcessing));
 }
 
-export function processingKey(list: OFMessage[] | undefined, now: number): string {
-  return waiting(list, now).map((m) => String(m.id)).join(",");
-}
-
 export function nextRetryDelay(newestAt: number, now: number): number | null {
   const at = RETRY_AT_MS.find((off) => newestAt + off > now);
   return at == null ? null : newestAt + at - now;

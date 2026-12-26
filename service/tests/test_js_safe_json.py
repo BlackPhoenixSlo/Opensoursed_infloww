@@ -3,15 +3,36 @@ import _harness  # noqa: F401
 
 _harness.bootstrap()
 
+import datetime  # noqa: E402
+import decimal  # noqa: E402
+import enum  # noqa: E402
 import json  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import etag_wire  # noqa: E402
 import events_wire  # noqa: E402
 import js_safe_json  # noqa: E402
 import server  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 
 client = _harness.make_client()
+
+
+BIG = 900539700124344321
+
+
+class Color(str, enum.Enum):
+    RED = "red"
+
+
+class Fan(int, enum.Enum):
+    WHALE = BIG
+
+
+class Sale(BaseModel):
+    fan_id: int
 
 
 def case_js_safe_ints_unit():
@@ -103,6 +124,23 @@ def case_http_response_and_etag_match():
     }, r.text
     want_etag, _ = etag_wire.json_etag_sized(payload)
     assert r.headers.get("etag") == want_etag, (r.headers.get("etag"), want_etag)
+
+
+def case_a_tag_walks_plain_json_once_and_still_encodes_rich_values():
+    rich = {"at": datetime.datetime(2026, 12, 26), "ids": {7}, "price": decimal.Decimal("4.5"), 3: Color.RED, "t": (1, None)}
+    plain = {"answers": [{"body": {"id": 900539700124344321, "text": "é"}}] * 50}
+    want = {id(v): etag_wire.weak_etag(js_safe_json.JsSafeJSONResponse(jsonable_encoder(v)).body) for v in (rich, plain)}
+    with patch.object(etag_wire, "jsonable_encoder", wraps=jsonable_encoder) as walk:
+        assert etag_wire.json_etag(plain) == want[id(plain)] and walk.call_count == 0, walk.call_count
+        assert etag_wire.json_etag(rich) == want[id(rich)]
+
+
+def case_big_ints_inside_rich_values_hash_as_the_body_sent():
+    for name, rich in {"set": {BIG}, "model": Sale(fan_id=BIG), "int enum": Fan.WHALE, "decimal": decimal.Decimal(BIG)}.items():
+        value = {"id": BIG, "rich": rich}
+        body = js_safe_json.JsSafeJSONResponse(jsonable_encoder(value)).body
+        assert body.count(b'"900539700124344321"') == 2, (name, body)
+        assert etag_wire.json_etag(value) == etag_wire.weak_etag(body), name
 
 
 def case_events_wire_encodes_big_ints_as_strings():

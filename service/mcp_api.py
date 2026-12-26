@@ -119,13 +119,9 @@ def _origin(env: str) -> str:
     return (os.environ.get(env) or "").strip().rstrip("/").lower()
 
 
-def _signup_base() -> str:
-    return _origin("MCP_SIGNUP_URL")
-
-
 def connect_links(creds: toolbox.Creds) -> dict[str, str]:
     here = creds.public_base() or ""
-    signup = _signup_base() or here
+    signup = _origin("MCP_SIGNUP_URL") or here
     nxt = quote(NEXT, safe="")
     return {"register_url": f"{signup}/login?mode=register&next={nxt}", "login_url": f"{here}/login?next={nxt}",
             "logins_url": f"{here}{LOGINS_PAGE}"}
@@ -133,7 +129,7 @@ def connect_links(creds: toolbox.Creds) -> dict[str, str]:
 
 def _registration_closed() -> bool:
     # Server config only, never a request header (X-Forwarded-Host is forgeable); Caddy's 403 on /auth/register can't see an in-process call.
-    signup = _signup_base()
+    signup = _origin("MCP_SIGNUP_URL")
     return bool(signup) and _origin("OI_ORIGIN") != signup
 
 

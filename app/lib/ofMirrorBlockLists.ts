@@ -51,7 +51,6 @@ export type CountryAction =
   | { type: "load"; countries: string[]; states: number[] }
   | { type: "toggle"; code: string }
   | { type: "search"; text: string }
-  | { type: "reset" }
   | { type: "save" }
   | { type: "saved" }
   | { type: "failed" };
@@ -78,8 +77,6 @@ export function countryReducer(s: CountryState, a: CountryAction): CountryState 
       return { ...s, picked: s.picked.includes(a.code) ? s.picked.filter((c) => c !== a.code) : [...s.picked, a.code] };
     case "search":
       return s.loaded ? { ...s, search: a.text } : s;
-    case "reset":
-      return s.saving ? s : { ...s, picked: [...s.initial], search: "" };
     case "save":
       return canSubmitCountries(s) ? { ...s, saving: true } : s;
     case "saved":

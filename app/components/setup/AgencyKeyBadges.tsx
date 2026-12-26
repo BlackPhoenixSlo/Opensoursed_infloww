@@ -11,6 +11,12 @@ export interface AgencyKeyFacts {
   missing_providers?: string[];
 }
 
+export interface AgencyKeyStatus extends AgencyKeyFacts {
+  user_id: string;
+  username: string;
+  is_admin?: boolean;
+}
+
 // Keyed on MISSING providers: keys resolve per provider, so an agency with only a DeepInfra key still fails chat replies closed.
 export function needsKey(a: AgencyKeyFacts): boolean {
   if (a.live_accounts <= 0) return false;

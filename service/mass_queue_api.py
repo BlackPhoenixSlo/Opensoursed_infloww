@@ -118,7 +118,6 @@ async def _close_mass_run(
     price: float,
     result: Any,
     recipient_ids: list[int] | None = None,
-    scheduled: bool = False,
 ) -> None:
     if mass_run_id is None:
         return
@@ -179,10 +178,8 @@ async def _close_mass_run(
                 mr.completed_at = datetime.utcnow()
                 if queue_id is not None:
                     mr.queue_id = int(queue_id)
-                if not scheduled:
-                    # Scheduled send leaves both NULL: not sent yet, a future sent_at would put a line on the thread.
-                    mr.body = text or ""
-                    mr.sent_at = created_at
+                mr.body = text or ""
+                mr.sent_at = created_at
     except Exception:
         log.exception("mass run close failed (account=%s run=%s)", account_id, mass_run_id)
 
@@ -600,7 +597,6 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
             price=body.price,
             result=result,
             recipient_ids=body.user_ids,
-            scheduled=False,
         )
         queue_id = result.get("id") if isinstance(result, dict) else None
         if body.unsend_after_hours and queue_id:

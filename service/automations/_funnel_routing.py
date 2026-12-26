@@ -3,15 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_TAG_RE = re.compile(r"<[^>]+>")
-
-
-def strip_html(s: str | None) -> str:
-    if not s:
-        return ""
-    if "<" not in s:
-        return s.strip()
-    return _TAG_RE.sub("", s).strip()
+from of_coerce import strip_tags as strip_html
 
 
 def step_number_index(steps: list[dict]) -> dict[int, int]:

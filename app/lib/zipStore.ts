@@ -17,15 +17,6 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-export function crc32(input: Uint8Array | string): number {
-  const bytes = typeof input === "string" ? UTF8.encode(input) : input;
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
-    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 export async function crc32Async(bytes: Uint8Array, chunkBytes = 256 * 1024): Promise<number> {
   let crc = 0xffffffff;
   for (let off = 0; off < bytes.length; off += chunkBytes) {
@@ -49,98 +40,6 @@ function dosTimeDate(d: Date): { time: number; date: number } {
 
 const MAX_UINT16 = 0xffff;
 const MAX_UINT32 = 0xffffffff;
-
-export function buildZip(entries: readonly ZipEntry[], date = new Date()): Uint8Array<ArrayBuffer> {
-  if (entries.length > MAX_UINT16) {
-    throw new RangeError(`ZIP32 supports at most ${MAX_UINT16} entries`);
-  }
-
-  const { time, date: dosDate } = dosTimeDate(date);
-  const prepared: { nameBytes: Uint8Array; dataBytes: Uint8Array; crc: number; offset: number }[] = [];
-
-  let localSize = 0;
-  let cdSize = 0;
-  for (const entry of entries) {
-    const nameBytes = UTF8.encode(entry.name);
-    if (nameBytes.byteLength > MAX_UINT16) {
-      throw new RangeError(`ZIP32 filename exceeds ${MAX_UINT16} bytes`);
-    }
-    const dataBytes = typeof entry.data === "string" ? UTF8.encode(entry.data) : entry.data;
-    if (dataBytes.byteLength > MAX_UINT32) {
-      throw new RangeError(`ZIP32 entry exceeds ${MAX_UINT32} bytes`);
-    }
-    const nextLocalSize = localSize + 30 + nameBytes.byteLength + dataBytes.byteLength;
-    const nextCdSize = cdSize + 46 + nameBytes.byteLength;
-    if (localSize > MAX_UINT32 || nextLocalSize > MAX_UINT32) {
-      throw new RangeError(`ZIP32 offset exceeds ${MAX_UINT32} bytes`);
-    }
-    if (nextCdSize > MAX_UINT32) {
-      throw new RangeError(`ZIP32 central directory exceeds ${MAX_UINT32} bytes`);
-    }
-    prepared.push({ nameBytes, dataBytes, crc: crc32(dataBytes), offset: localSize });
-    localSize = nextLocalSize;
-    cdSize = nextCdSize;
-  }
-
-  const buf = new ArrayBuffer(localSize + cdSize + 22);
-  const out = new Uint8Array(buf);
-  const view = new DataView(buf);
-
-  let pos = 0;
-  for (const item of prepared) {
-    view.setUint32(pos, 0x04034b50, true);
-    view.setUint16(pos + 4, 20, true);
-    view.setUint16(pos + 6, 0x0800, true);
-    view.setUint16(pos + 8, 0, true);
-    view.setUint16(pos + 10, time, true);
-    view.setUint16(pos + 12, dosDate, true);
-    view.setUint32(pos + 14, item.crc, true);
-    view.setUint32(pos + 18, item.dataBytes.byteLength, true);
-    view.setUint32(pos + 22, item.dataBytes.byteLength, true);
-    view.setUint16(pos + 26, item.nameBytes.byteLength, true);
-    view.setUint16(pos + 28, 0, true);
-    pos += 30;
-    out.set(item.nameBytes, pos);
-    pos += item.nameBytes.byteLength;
-    out.set(item.dataBytes, pos);
-    pos += item.dataBytes.byteLength;
-  }
-
-  const cdOffset = pos;
-  for (const item of prepared) {
-    view.setUint32(pos, 0x02014b50, true);
-    view.setUint16(pos + 4, 20, true);
-    view.setUint16(pos + 6, 20, true);
-    view.setUint16(pos + 8, 0x0800, true);
-    view.setUint16(pos + 10, 0, true);
-    view.setUint16(pos + 12, time, true);
-    view.setUint16(pos + 14, dosDate, true);
-    view.setUint32(pos + 16, item.crc, true);
-    view.setUint32(pos + 20, item.dataBytes.byteLength, true);
-    view.setUint32(pos + 24, item.dataBytes.byteLength, true);
-    view.setUint16(pos + 28, item.nameBytes.byteLength, true);
-    view.setUint16(pos + 30, 0, true);
-    view.setUint16(pos + 32, 0, true);
-    view.setUint16(pos + 34, 0, true);
-    view.setUint16(pos + 36, 0, true);
-    view.setUint32(pos + 38, 0, true);
-    view.setUint32(pos + 42, item.offset, true);
-    pos += 46;
-    out.set(item.nameBytes, pos);
-    pos += item.nameBytes.byteLength;
-  }
-
-  view.setUint32(pos, 0x06054b50, true);
-  view.setUint16(pos + 4, 0, true);
-  view.setUint16(pos + 6, 0, true);
-  view.setUint16(pos + 8, prepared.length, true);
-  view.setUint16(pos + 10, prepared.length, true);
-  view.setUint32(pos + 12, cdSize, true);
-  view.setUint32(pos + 16, cdOffset, true);
-  view.setUint16(pos + 20, 0, true);
-
-  return out;
-}
 
 export async function buildZipBlob(entries: readonly ZipEntry[], date = new Date()): Promise<Blob> {
   if (entries.length > MAX_UINT16) {

@@ -29,7 +29,7 @@ from permissions import (
     is_retired_fenced_chatter, is_retired_role_assignment, narrowest_scope, opt_in_granted,
 )
 from settings_schema import (
-    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANSLY_PAGE_OF, FANVUE_PAGE_OF, FLAGS, PRIVACY_PAGE_OF,
+    CHATTING_PAGES, DEFAULT_ON_FLAGS, FLAGS, PLATFORM_PAGE_OF,
     RETIRED_ROLE_IDS, TABS, all_tabs_cached, version_rows, versions, applied_blob,
     blob_at, parse_blob, read_blob, with_fanvue,
 )
@@ -184,16 +184,20 @@ async def migrate_bookmarks_page_once() -> int:
     return await _widen_roles_once(_BOOKMARKS_PAGE_MIGRATION, {_BOOKMARKS: _COLLECTIONS})
 
 
+def _page_of(*prefixes: str) -> dict[str, str]:
+    return {page: of for page, of in PLATFORM_PAGE_OF.items() if page.startswith(prefixes)}
+
+
 async def migrate_fanvue_pages_once() -> int:
-    return await _widen_roles_once(_FANVUE_PAGES_MIGRATION, FANVUE_PAGE_OF)
+    return await _widen_roles_once(_FANVUE_PAGES_MIGRATION, _page_of("/fanvue-manager/"))
 
 
 async def migrate_fansly_privacy_pages_once() -> int:
-    return await _widen_roles_once(_FANSLY_PRIVACY_PAGES_MIGRATION, {**FANSLY_PAGE_OF, **PRIVACY_PAGE_OF})
+    return await _widen_roles_once(_FANSLY_PRIVACY_PAGES_MIGRATION, _page_of("/fansly-manager/", "/privacy-manager/"))
 
 
 async def migrate_fansly_creator_page_once() -> int:
-    page, src = "/fansly-manager/creator", FANSLY_PAGE_OF["/fansly-manager/creator"]
+    page, src = "/fansly-manager/creator", PLATFORM_PAGE_OF["/fansly-manager/creator"]
 
     def follow(perms: dict) -> bool:
         if page not in perms and perms.get(src) is True:

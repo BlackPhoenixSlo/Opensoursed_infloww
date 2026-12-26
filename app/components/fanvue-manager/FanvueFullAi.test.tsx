@@ -32,7 +32,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
-vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => ({ fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false }) }));
+vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => withFlags({ fansly_manager: true, fanvue_manager: true }) }));
 
 const A: AccountMeta = { id: "fv-a", nickname: "Creator A", platform: "fanvue", has_session: true, is_active: true, proxy_down: false };
 let roster: AccountMeta[] = [A];
@@ -55,6 +55,7 @@ vi.mock("@/lib/fanvueControls", async (orig) => {
 import Layout from "@/app/fanvue-manager/layout";
 import Page from "@/app/fanvue-manager/[section]/[[...path]]/page";
 import { useAutomationCreator } from "@/components/automations/automationPage";
+import { withFlags } from "@/test-support/flags";
 
 const PAGES = AUTOMATION_PAGES;
 const MODE_URL = "/admin/full-ai/mode?account_id=fv-a";

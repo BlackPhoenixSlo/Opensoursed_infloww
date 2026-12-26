@@ -435,9 +435,7 @@ def ask_list(config: dict, fan_info: dict, asked: dict, history: list[tuple[str,
     breather_p = 0.55 if len(keys) <= 2 else 0.33
     ask = bool(lines)
     if ask:
-        if ask_streak >= 3:
-            ask = False
-        elif fan_just_asked:
+        if ask_streak >= 3 or fan_just_asked:
             ask = False
         elif last_breather:
             ask = True

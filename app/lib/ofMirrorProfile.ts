@@ -12,7 +12,7 @@ import { liveSession } from "@/lib/sessionConnectivity";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { stillUrl } from "@/lib/ofMedia";
 import type { PostLabel } from "@/lib/ofMirrorDataLists";
-import { fill, make, setAttr, setText, track, valid } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, fill, make, setAttr, setText, track, valid } from "@/lib/ofMirrorDom";
 import type { MirrorPost } from "@/lib/ofMirrorFeedsShared";
 import { useOfProfileTarget } from "@/lib/ofMe";
 import { fitBio, foldBio, formatCount, ofMeQuery } from "@/lib/ofMirrorIdentity";
@@ -445,17 +445,6 @@ export function useOfProfile(frameRef: RefObject<HTMLIFrameElement | null>, src:
       read: accountId && !viewingOther ? (path) => relay.get(path, { accountId }) : null,
       img: mirrorImg(accountId),
     };
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindProfile(doc, h) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindProfile(doc, h));
   }, [frameRef, src, mine, accountId, username, visible, viewingOther, qc]);
 }

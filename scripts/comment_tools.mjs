@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -6,13 +7,29 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+function mainCheckoutRoot() {
+  try {
+    const common = execFileSync("git", ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (common) return dirname(common);
+  } catch {}
+  return null;
+}
+
 function loadTs() {
   if (process.env.COMMENT_TOOLS_TS) return require(process.env.COMMENT_TOOLS_TS);
   try {
     return require(join(root, "app/node_modules/typescript"));
-  } catch {
-    return require("typescript");
+  } catch {}
+  const mainRoot = mainCheckoutRoot();
+  if (mainRoot && mainRoot !== root) {
+    try {
+      return require(join(mainRoot, "app/node_modules/typescript"));
+    } catch {}
   }
+  return require("typescript");
 }
 const ts = loadTs();
 

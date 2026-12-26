@@ -10,9 +10,9 @@ import { gifSearch, gifTrending, relay, type OFChatItem, type TaggedFriendUser, 
 import { mirrorQuery, rowsOf } from "@/lib/ofMirrorData";
 import { chatPath, usersListPath, withChatUsers, USER_LISTS } from "@/lib/ofMirrorDataQueries";
 import type { UserList } from "@/lib/ofMirrorDataLists";
-import { handleOf, nameOf, stamp } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, handleOf, nameOf, stamp } from "@/lib/ofMirrorDom";
 import { afterChatWrite } from "@/lib/ofMirrorKeys";
-import { collectSchedule, renderCalendar, tagsRoute, tagViewOf, type TagView, uploadFailed } from "@/lib/ofMirrorPost";
+import { collectSchedule, renderCalendar, shownMonth, tagsRoute, tagViewOf, type TagView, uploadFailed } from "@/lib/ofMirrorPost";
 import { type bindComposer, GIF_ALONE } from "@/lib/ofMirrorComposer";
 import { hasFormatting, ofHtml, setOfHtml } from "@/lib/ofMirrorFormat";
 import { hasOfFormatting } from "@/lib/ofRichText";
@@ -44,11 +44,6 @@ import {
 import { bindMass, FORMAT_PARAM, MASS_FANS, MASS_TAG, massViewOf, tickMassList, USERS_LIST_MAX } from "@/lib/ofMirrorMass";
 import { MASS_SEND } from "@/lib/ofMirrorPick";
 
-export {
-  loadVaultPick,
-  vaultPickKey,
-} from "@/lib/ofMirrorChatShared";
-
 export const DRAFT_EVENT = "oi-chat-draft";
 
 export interface ChatMessageBody {
@@ -76,10 +71,8 @@ const MESSAGES = "/of-manager/messages";
 const MUTE_BTN = "button[at-attr='mute_chat']";
 const MENU_ITEM = ".of-state-menu .v-list-item";
 const DAY = "vdatetime-calendar__month__day";
-const SHOWN = ".vdatetime-calendar__current--month";
 const TIME_TAB = ".vdatetime-popup__tab.time";
 const NEXT = ".vdatetime-popup__actions__button--confirm button";
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const ISO = /^\d{4}-\d{2}-\d{2}T/;
 
 export const chatDraftKey = (accountId: string, chat: string) => `oi:chat:${accountId}:${chat}`;
@@ -154,11 +147,6 @@ export function collectMessage(text: string, draft: ChatDraft, now: Date = new D
 export const sendPath = (chat: string, body: ChatMessageBody) =>
   `/api/of/v2/chats/${encodeURIComponent(chat)}/messages${body.scheduled_date ? "/scheduled" : ""}`;
 
-const shownMonth = (doc: Document): Date | null => {
-  const [name, year] = (doc.querySelector(SHOWN)?.textContent ?? "").trim().split(/\s+/);
-  const m = MONTHS.indexOf(name);
-  return m >= 0 && /^\d{4}$/.test(year ?? "") ? new Date(+year, m, 1) : null;
-};
 const clock12 = (d: Date) => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
 export function bindChat(doc: Document, page: string, ctx: ChatContext): () => void {
@@ -462,7 +450,6 @@ export function useOfChat(frameRef: RefObject<HTMLIFrameElement | null>, src: st
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !page) return;
-    let unbind: (() => void) | undefined;
     const refresh = () => Promise.all([afterChatWrite(qc, accountId), qc.invalidateQueries({ queryKey: ["messages", accountId] })]);
     const enc = chat ? encodeURIComponent(chat) : "";
     const handlers: ChatHandlers | null = accountId
@@ -491,10 +478,7 @@ export function useOfChat(frameRef: RefObject<HTMLIFrameElement | null>, src: st
           navigate: (href) => router.push(href),
         }
       : null;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      if (!doc?.body) return void (unbind = undefined);
+    return bindMirrorFrame(frame, (doc) => {
       const ctx: ChatContext = {
         handlers,
         storage: window.sessionStorage,
@@ -511,13 +495,7 @@ export function useOfChat(frameRef: RefObject<HTMLIFrameElement | null>, src: st
         vaultView: viewOf({ get: (k) => ({ type: vaultType, list: vaultList, slist: vaultSlist, field: vaultField, sort: vaultSort })[k] ?? null }),
         zone,
       };
-      unbind = mass ? bindMass(doc, ctx, page) : bindChat(doc, page, ctx);
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+      return mass ? bindMass(doc, ctx, page) : bindChat(doc, page, ctx);
+    });
   }, [frameRef, src, page, mass, accountId, chat, fanName, muted, tipsEnabled, listRows, rowsError, massView, massFormat, fans, vaultType, vaultList, vaultSlist, vaultField, vaultSort, qc, router, zone, tagItems, tagKey]);
 }

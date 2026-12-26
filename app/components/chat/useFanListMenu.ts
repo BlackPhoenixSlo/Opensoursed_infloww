@@ -80,11 +80,6 @@ export function useMenuStyle<T extends HTMLElement>(ref: RefObject<T | null>, op
   return style;
 }
 
-export function useMenuMaxHeight<T extends HTMLElement>(ref: RefObject<T | null>, open: boolean): string | undefined {
-  const s = useMenuStyle(ref, open);
-  return typeof s?.maxHeight === "string" ? s.maxHeight : undefined;
-}
-
 export function useFanListMenu<T extends HTMLElement>(
   onEscape?: () => void,
   opts?: Pick<PopupDismissOptions, "extraRefs">,

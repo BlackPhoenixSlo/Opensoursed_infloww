@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { relay, type OFMedia, type OFMessage, type OFUserMini } from "@/lib/relay";
 import { THREAD_BOX } from "@/lib/ofMirrorDataChats";
-import type { MirrorImg } from "@/lib/ofMirrorAvatar";
+import { iconOf, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { duration, fill, make, nameOf, setAttr, setAvatar, setText, track } from "@/lib/ofMirrorDom";
 import { message, note } from "@/lib/ofMirrorWrites";
 import { fanIdFromParam } from "@/lib/fanId";
@@ -37,17 +37,7 @@ export const countdown = (s: number) => `${Math.floor(s / 60)}:${String(Math.flo
 
 export const dollars = (n: number | null | undefined) => `$${Number.isInteger(n ?? 0) ? n ?? 0 : (n ?? 0).toFixed(2)}`;
 
-export function icon(doc: Document, name: string, cls = "g-icon"): SVGSVGElement {
-  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", cls);
-  svg.setAttribute("data-icon-name", name);
-  svg.setAttribute("aria-hidden", "true");
-  const use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `#${name}`);
-  use.setAttribute("xlink:href", `#${name}`);
-  svg.appendChild(use);
-  return svg;
-}
+export const icon = iconOf;
 
 export function setIconName(svg: Element | null | undefined, name: string) {
   if (!svg) return;

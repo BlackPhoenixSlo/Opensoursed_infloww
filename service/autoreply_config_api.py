@@ -38,8 +38,6 @@ _EVERY_S = 30
 
 
 def _validate(cfg: dict) -> dict:
-    if not isinstance(cfg, dict):
-        raise HTTPException(422, "config must be an object")
     out: dict[str, Any] = {}
     for b in ("enabled", "info_not_required", "folders_enabled", "new_fans_enabled",
               "describe_photos", "skip_photo_only"):

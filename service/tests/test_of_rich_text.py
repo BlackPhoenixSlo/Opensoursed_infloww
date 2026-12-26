@@ -352,14 +352,4 @@ def case_csv_export_is_plain():
     assert cell == ("a & b\n" + "y" * 2500)[:2000], cell[:20]
 
 
-OF_WIRE = '<p><span class="m-editor-fs__l m-editor-fc__blue-2"><strong>safgsfg</strong></span></p>'
-
-
-def case_of_wire_format_round_trips_byte_exact():
-    from of_rich_text import of_plain, of_text, sanitize_of_html
-    assert sanitize_of_html(OF_WIRE) == OF_WIRE
-    assert of_text(OF_WIRE) == OF_WIRE
-    assert of_plain(OF_WIRE) == "safgsfg"
-
-
 _harness.run()

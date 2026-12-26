@@ -9,6 +9,7 @@ import { sendKey, sessionStore, withStoredOp } from "@/lib/opId";
 import { sendFailureMessage } from "@/lib/sendFailure";
 import { mirrorImg, type MirrorImg } from "@/lib/ofMirrorAvatar";
 import { rowsOf } from "@/lib/ofMirrorData";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { openViewer, viewerItem, type StoryAuthor, type ViewerItem } from "@/lib/ofMirrorVault";
 import { message, note, READ_ONLY, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { storyItems, type StoryEntry } from "@/lib/ofMirrorFeedsStrip";
@@ -167,18 +168,7 @@ export function useOfStory(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindStory(doc, accountId ? { addStory, userStories, highlightStories } : null) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindStory(doc, accountId ? { addStory, userStories, highlightStories } : null));
   }, [frameRef, src, accountId, addStory, userStories, highlightStories]);
 }
 

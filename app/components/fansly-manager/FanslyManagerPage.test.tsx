@@ -79,9 +79,9 @@ afterEach(() => {
 const header = (call: unknown[], name: string) => new Headers((call[1] as RequestInit | undefined)?.headers).get(name);
 
 function pageGrants(href: string): string[] {
-  const src = readFileSync(path.join(process.cwd(), "../service/permissions.py"), "utf8");
+  const src = readFileSync(path.join(process.cwd(), "../service/fansly_pages.py"), "utf8");
   const me = src.match(/^_ME = "([^"]+)"$/m)![1];
-  const tuple = src.match(new RegExp(`^ {4}"${href}": \\("[^"]+", \\(([^)]*)\\)\\),$`, "m"))![1];
+  const tuple = src.match(new RegExp(`^ {4}"${href}": \\("[^"]+", \\(([^)]*)\\)`, "m"))![1];
   return tuple.split(",").map((t) => t.trim()).filter(Boolean).map((t) => (t === "_ME" ? me : JSON.parse(t)));
 }
 

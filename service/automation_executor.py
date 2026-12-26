@@ -28,6 +28,7 @@ from db.models import (
 )
 
 from of_client import OUTBOUND_TEXT_GUARD, OFClient, proxy_refused
+from relay_shim import media_vault_id
 import client_pool
 import of_call_counter
 import accounts as account_registry  # noqa: F401
@@ -326,14 +327,7 @@ from isotime import parse_iso as _parse_iso  # noqa: E402 — OF ISO 8601 → na
 def _media_ids(media: list | None) -> list[int]:
     if not isinstance(media, list):
         return []
-    out: list[int] = []
-    for m in media:
-        mid = m.get("vaultMediaId") or m.get("id") if isinstance(m, dict) else None
-        if isinstance(mid, int):
-            out.append(mid)
-        elif isinstance(mid, str) and mid.isdigit():
-            out.append(int(mid))
-    return out
+    return [mid for m in media if (mid := media_vault_id(m))]
 
 
 

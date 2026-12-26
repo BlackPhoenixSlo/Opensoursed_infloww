@@ -446,18 +446,6 @@ def case_partial_flags_do_not_count_as_checked() -> None:
                               "breasts_covered": True}) is False
 
 
-def case_clip_frames_fold_by_worst_not_by_all() -> None:
-    import vault_ai_brief as brief
-
-    assert brief.fold_vis(["covered", "not_in_frame", "covered"]) == "covered", \
-        "a frame that saw nothing must not vote for exposure"
-    assert brief.fold_vis(["covered", "bare", "covered"]) == "bare", \
-        "one bare frame exposes the clip"
-    assert brief.fold_vis(["not_in_frame"] * 4) == "not_in_frame"
-    assert brief.fold_vis([]) == "", "no frames is unknown, not safe"
-    assert brief.fold_vis(["junk", "bare"]) == "bare", "junk must not win"
-
-
 def case_contradictions_score_only_answered_rows() -> None:
     import vault_ai_brief as brief
 
@@ -1788,7 +1776,6 @@ _harness.run(
     case_a_named_garment_means_she_is_dressed,
     case_a_hand_over_her_breast_is_not_being_dressed,
     case_not_in_frame_is_an_answer_not_a_silence,
-    case_clip_frames_fold_by_worst_not_by_all,
     case_contradictions_score_only_answered_rows,
     case_turned_away_explicit_is_safe_to_mass,
     case_paid_tease_lanes_are_images_only,

@@ -37,7 +37,7 @@ import { useContext } from "react";
 import { AllPlatformsContext } from "@/lib/platform";
 import { settled } from "@/test-utils";
 
-beforeAll(async () => { await fullAppShell.preload(); });
+beforeAll(async () => { await fullAppShell.preload(); await mobileDrawerMod.preload(); });
 
 beforeEach(() => {
   pathname = "/";

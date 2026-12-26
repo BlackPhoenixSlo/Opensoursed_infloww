@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runIdentityResets } from "./identityReset";
-import { IMG_BLOBS_MAX, IMG_BLOBS_MAX_BYTES, cachedImg, imgBlobCount, imgIdentity, preloadImg, rememberImg, resetImgBlobs } from "./imgBlobs";
+import { IMG_BLOBS_MAX, IMG_BLOBS_MAX_BYTES, cachedImg, imgBlobCount, imgIdentity, preloadImg, rememberImgResult, resetImgBlobs } from "./imgBlobs";
+
+const rememberImg = (key: string, load: Promise<Blob | null>) =>
+  rememberImgResult(key, load.then((blob) => (blob ? { blob, cacheable: true } : null)));
 
 afterEach(() => {
   resetImgBlobs();

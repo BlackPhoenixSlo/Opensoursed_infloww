@@ -125,6 +125,7 @@ from messages import (  # noqa: E402
     stamp_rest_media_dims,
 )
 import vault_cache  # noqa: E402  # shared TTL cache for /api/of/v2/vault/* responses
+import vault_stills  # noqa: E402
 from events_decide import BADGE_SCOPES, is_plain_chat_view  # noqa: E402
 import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
@@ -616,7 +617,7 @@ def _fan_path_values(request: Request, named: set[str]) -> set[str]:
 
 async def _account_isolation_middleware(request: Request, call_next):
     path = request.url.path
-    if not (path.startswith("/admin/") or path.startswith("/api/of/")):
+    if not (path == "/img" or path.startswith(("/admin/", "/api/of/", "/img/"))):
         return await call_next(request)
 
     # No /admin/ twin of these: /admin/:path* is rewritten from the public host, so an ungated one would be a public door.
@@ -4305,18 +4306,42 @@ def _refuse_send(account_id: str, body: _DmIds, fan_id: int) -> platforms.Platfo
     return platform
 
 
+_LIVE_KINDS_BUDGET_S = 5.0
+_LIVE_KINDS_IN_FLIGHT = 4
+
+
+async def _live_media_kinds(account_id: str, media_ids: list[int]) -> dict[int, str]:
+    gate = asyncio.Semaphore(_LIVE_KINDS_IN_FLIGHT)
+
+    async def read(client, m: int) -> vault_stills.Fresh:
+        async with gate:
+            return await vault_stills.resolve_fresh(account_id, m, client, mark_gone=False)
+
+    async def read_all() -> list[vault_stills.Fresh]:
+        client = await asyncio.to_thread(_load_client, account_id)
+        return await asyncio.gather(*(read(client, m) for m in media_ids))
+
+    try:
+        found = await asyncio.wait_for(read_all(), _LIVE_KINDS_BUDGET_S)
+    except Exception:
+        log.exception("live media kind read failed account=%s ids=%s", account_id, media_ids[:10])
+        return {}
+    return {m: f.media["type"] for m, f in zip(media_ids, found) if f.media and f.media.get("type")}
+
+
 async def _reject_if_resale(account_id: str, fan_id: int, body: SendMessageBody) -> None:
     if body.price <= 0:
         return
-    if _routes_dms(platforms.for_account(account_id)):
+    platform = platforms.for_account(account_id)
+    if _routes_dms(platform):
         vault_ids = [i for m in body.media_files if (i := relay_shim.vault_id(m))]
     else:
         vault_ids = [m for m in body.media_files if isinstance(m, int) and m > 0]
     if not vault_ids:
         return
+    live = functools.partial(_live_media_kinds, account_id) if platform.backend is not None else None
     try:
-        verdict = await ownership.resale_verdict(
-            account_id, fan_id, vault_ids, body.previews)
+        verdict = await ownership.resale_verdict(account_id, fan_id, vault_ids, body.previews, live_kinds=live)
     except Exception:
         # A broken guard read must not take the chat offline: log, allow.
         log.exception("re-sale guard lookup failed (fan=%s) — allowing send", fan_id)

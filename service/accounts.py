@@ -171,10 +171,25 @@ def _initialise_account_from_sessions(account_id: str) -> None:
 
 
 
+_RACY_NS = 2_000_000_000
+_meta_cache: dict[str, tuple[tuple[int, ...], dict[str, Any]]] = {}
+
+
 def load_meta(account_id: str, *, strict: bool = False) -> dict[str, Any] | None:
     p = _account_path(account_id, "meta.json")
-    if p is None or not p.exists():
+    if p is None:
         return None
+    key = str(p)
+    try:
+        st = os.stat(key)
+    except (FileNotFoundError, NotADirectoryError):
+        _meta_cache.pop(key, None)
+        return None
+    now = time.time_ns()
+    stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    cached = _meta_cache.get(key)
+    if cached is not None and cached[0] == stamp:
+        return dict(cached[1])
     try:
         meta = json.loads(p.read_text())
     except Exception:
@@ -183,7 +198,11 @@ def load_meta(account_id: str, *, strict: bool = False) -> dict[str, Any] | None
         return None
     if strict and not isinstance(meta, dict):
         raise ValueError(f"meta.json of {account_id} is not an object")
-    return meta if isinstance(meta, dict) else None
+    if not isinstance(meta, dict):
+        return None
+    if now - st.st_mtime_ns >= _RACY_NS:
+        _meta_cache[key] = (stamp, meta)
+    return dict(meta)
 
 
 def save_meta(account_id: str, meta: dict[str, Any]) -> None:
@@ -259,7 +278,6 @@ def is_account(account_id: str) -> bool:
 
 
 _IDS_CACHE: tuple[tuple[int, int, int, int], frozenset[str]] | None = None
-_RACY_NS = 2_000_000_000
 
 
 def account_ids() -> frozenset[str]:

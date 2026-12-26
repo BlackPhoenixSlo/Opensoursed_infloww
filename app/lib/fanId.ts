@@ -44,6 +44,8 @@ export function exactIds(raw: readonly unknown[]): FanId[] {
   return raw.flatMap((v) => (isValidFanId(v) ? fanIdFromParam(String(v)) ?? [] : []));
 }
 
+export const mediaVaultId = (m: { id: FanId; vaultMediaId?: FanId }): FanId => m.vaultMediaId ?? m.id;
+
 // The relay's owe-reply badge (owed_chats.owed_filter) folds this same last-sender rule: change both.
 export function lastMessageFromFan(
   chat: { lastMessage?: { fromUser?: { id?: FanId } } | null } | null | undefined,

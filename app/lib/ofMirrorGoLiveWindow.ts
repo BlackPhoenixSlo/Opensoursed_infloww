@@ -5,6 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useScope } from "@/contexts/ScopeContext";
 import { BRAND_NAME } from "@/lib/brand";
 import { inNativeShell } from "@/lib/nativeShell";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { useRelaySwitch } from "@/lib/ofMirrorNewWrites";
 
@@ -86,17 +87,6 @@ export function useOfGoLiveWindow(frameRef: RefObject<HTMLIFrameElement | null>,
       open: desktopShell?.openGoLive,
       download: () => window.open("/download", "_blank", "noopener"),
     };
-    let unbind = () => {};
-    const apply = () => {
-      unbind();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindGoLiveWindow(doc, env) : () => {};
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => {
-      frame.removeEventListener("load", apply);
-      unbind();
-    };
+    return bindMirrorFrame(frame, (doc) => bindGoLiveWindow(doc, env));
   }, [frameRef, on, enabled, accountId]);
 }

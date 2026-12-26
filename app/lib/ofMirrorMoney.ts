@@ -5,7 +5,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay } from "@/lib/relay";
-import { make } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, make } from "@/lib/ofMirrorDom";
 import { undoList } from "@/lib/ofMirrorUndo";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { clearChart, drawLines, type LinesSpec } from "@/lib/ofMirrorChart";
@@ -844,12 +844,6 @@ export function useOfMoney(frameRef: RefObject<HTMLIFrameElement | null>, src: s
           },
         }
       : {};
-    const apply = () => {
-      const doc = frame.contentDocument;
-      if (doc?.body) applyMoney(doc, page, data);
-    };
-    if (frame.contentDocument?.readyState === "complete") apply();
-    frame.addEventListener("load", apply);
-    return () => frame.removeEventListener("load", apply);
+    return bindMirrorFrame(frame, (doc) => { applyMoney(doc, page, data); });
   }, [frameRef, src, page, accountId, qc, balances, stats, referral, me, meId, receive, periodSaving, tz, startBody, pick, rangeBody]);
 }

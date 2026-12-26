@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { spliceCellHeads, useChatList } from "./useChatList";
-import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts, setCellQuietMsForTests } from "@/lib/cellMap";
+import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus, setCellQuietMsForTests } from "@/lib/cellMap";
 import { useRecentChatsLocal } from "./useRecentChatsLocal";
 import { RelayError, relay } from "@/lib/relay";
 import { markUnknown, resetUnknownAccounts, seenNow, unknownIds } from "@/lib/unknownAccounts";
@@ -180,7 +180,10 @@ it("paints healthy cold seed rows and clears their fallback warning after inbox 
       if (ctx?.cellId === "a") return { list: [row] } as never;
       return new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
     });
-    const hook = renderHook(() => ({ seed: useRecentChatsLocal(), grey: useGreyAccounts(), loading: useLoadingAccounts() }),
+    const hook = renderHook(() => {
+      const { grey, loading } = useInboxCellStatus(undefined);
+      return { seed: useRecentChatsLocal(), grey, loading };
+    },
       { wrapper });
     for (let i = 0; i < 4; i++) await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(1_500));
@@ -302,7 +305,7 @@ it("one Creator's view never greys on other Creators' trouble", async () => {
     if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
     throw new Error(path);
   });
-  const hook = renderHook(() => ({ list: useChatList(), all: useGreyAccounts() }), { wrapper });
+  const hook = renderHook(() => ({ list: useChatList(), all: useInboxCellStatus(undefined).grey }), { wrapper });
   await waitFor(() => expect(hook.result.current.list.data.length).toBe(1));
   act(() => setStreamGrey(new Set(["20", "30"])));
   expect([...hook.result.current.all].sort()).toEqual(["20", "30"]);
@@ -319,7 +322,7 @@ it("a single Creator view with nothing to read never shows other Creators' waits
     if (path === "/auth/cells") return cellsMap as never;
     throw new Error(path);
   });
-  const hook = renderHook(() => ({ list: useChatList(), all: useGreyAccounts() }), { wrapper });
+  const hook = renderHook(() => ({ list: useChatList(), all: useInboxCellStatus(undefined).grey }), { wrapper });
   await waitFor(() => expect(hook.result.current.list.readFrom).toEqual([]));
   act(() => setStreamGrey(new Set(["20", "30"])));
   expect([...hook.result.current.all].sort()).toEqual(["20", "30"]);

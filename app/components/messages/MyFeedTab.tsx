@@ -12,17 +12,11 @@ import EditPostModal from "@/components/messages/EditPostModal";
 import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
 import ModelSelect, { usePickedModel } from "@/components/messages/ModelSelect";
 import { PostComposer } from "@/components/compose/PostComposer";
-import { useMyFeed, type FeedMediaType, type OFPost } from "@/hooks/usePosts";
+import { useMyFeed, type FeedMediaType, type FeedPage, type OFPost } from "@/hooks/usePosts";
 import { useCapability } from "@/hooks/useCan";
 import { refusalOf } from "@/lib/capabilityPresentation";
 import { relay } from "@/lib/relay";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-
-interface FeedPage {
-  posts: OFPost[];
-  hasMore: boolean;
-  nextCursor: string | null;
-}
 
 const TYPES: { key: FeedMediaType; label: string }[] = [
   { key: "all", label: "All" },

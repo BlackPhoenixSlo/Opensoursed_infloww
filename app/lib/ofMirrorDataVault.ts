@@ -3,7 +3,7 @@
 
 import type { VaultList, VaultMedia } from "@/lib/relay";
 import { LIST_SORTS } from "@/lib/ofMirrorVault";
-import { dayOf, dropClass, duration, fill, fillGrid, make, markOpen, photoGrid, ROW_MARKS, sameId, setAttr, setIcon, setText, stamp, toggleTile, track, valid } from "@/lib/ofMirrorDom";
+import { applyEmptyStatus, dayOf, dropClass, duration, fill, fillGrid, make, markOpen, photoGrid, ROW_MARKS, sameId, setAttr, setIcon, setText, stamp, toggleTile, track, valid } from "@/lib/ofMirrorDom";
 import type { MirrorImg } from "@/lib/ofMirrorAvatar";
 import type { MirrorData } from "@/lib/ofMirrorDataOf";
 
@@ -159,14 +159,5 @@ export function applyVaultMedia(doc: Document, media: NonNullable<MirrorData["va
 }
 
 export function applyVaultStatus(doc: Document, error: string | null) {
-  const text = doc.querySelector<HTMLElement>(".b-photos [data-oi-empty] .empty-message > span");
-  if (!text) return;
-  const [was, style] = [text.textContent, text.getAttribute("style")];
-  track(doc, () => {
-    text.textContent = was;
-    if (style === null) text.removeAttribute("style");
-    else text.setAttribute("style", style);
-  });
-  text.textContent = error === null ? "Loading media…" : `Could not load media: ${error}`;
-  if (error !== null) text.style.color = "#ff4545";
+  applyEmptyStatus(doc, doc.querySelector<HTMLElement>(".b-photos [data-oi-empty] .empty-message > span"), error, "media");
 }

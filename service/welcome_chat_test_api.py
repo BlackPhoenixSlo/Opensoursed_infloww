@@ -82,7 +82,6 @@ class RateState(BaseModel):
     shown: bool = False
     pic_asks: int = Field(0, ge=0, le=int(wcfi_settings.LIMITS["rate_nopic_asks"][1]) + 1)
     nopic: bool = False
-    quoted_cents: int = Field(0, ge=0, le=1_000_000)
     opener_owed: bool | None = None
 
 

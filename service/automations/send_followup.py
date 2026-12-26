@@ -30,7 +30,14 @@ from ._style_flags import load_voice_blocks
 from ._wordfilter import load_banned_words
 from . import send_marker_decide as smd
 from . import send_marker_store as smst
-from .welcome_compose import _bot_folder_media_id
+from .welcome_compose import (
+    _bot_folder_media_id,
+    _load_ai_config as _load_welcome_ai_config,
+    _model_hour,
+    _slot_image_id,
+    _time_activity,
+)
+from ._daylog import slot_key as _slot_key
 from .send_followup_decide import (
     _COOLING, _STEP_THRESHOLDS_H, Complete, Cooldown, Effect, Entry, Resume, Save, Seen, Send, Sent, Tick,
     Wait, _resolve_step_thresholds, decide,
@@ -47,7 +54,6 @@ from .names import fan_address
 from db.engine import get_session
 from side_effect_gate import burst_refusal, burst_run_reason
 from db.models import (
-    AccountAiConfig,
     Blacklist,
     Fan,
     FanProfile,
@@ -59,7 +65,6 @@ from llm_client import LLMCapExceeded
 
 log = logging.getLogger("of-relay.automation.send_followup")
 
-_DEFAULT_MODEL = "deepseek-v4-flash"
 _PURPOSE = "followup"
 _TEMPERATURE = 0.9
 
@@ -86,14 +91,6 @@ _STEP_USER_INSTRUCTIONS = {
 
 
 
-def _model_hour(utc_offset: float | int | None) -> int:
-    try:
-        off = float(utc_offset)
-    except (TypeError, ValueError):
-        off = 0.0
-    return (datetime.utcnow() + timedelta(hours=off)).hour
-
-
 def _model_clock(utc_offset: float | int | None) -> str:
     try:
         off = float(utc_offset)
@@ -101,50 +98,6 @@ def _model_clock(utc_offset: float | int | None) -> str:
         off = 0.0
     local = datetime.utcnow() + timedelta(hours=off)
     return local.strftime("%A, %B %d — %I:%M %p")
-
-
-def _time_activity(hour: int, acts: dict) -> tuple[str, str]:
-    if 5 <= hour < 9:
-        return ("morning", acts.get("morning_1", ""))
-    if 9 <= hour < 12:
-        return ("morning", acts.get("morning_2", ""))
-    if 12 <= hour < 15:
-        return ("afternoon", acts.get("afternoon_1", ""))
-    if 15 <= hour < 18:
-        return ("afternoon", acts.get("afternoon_2", ""))
-    if 18 <= hour < 21:
-        return ("evening", acts.get("evening", ""))
-    return ("night", acts.get("night", ""))
-
-
-def _photo_index(hour: int) -> int:
-    if 5 <= hour < 9:
-        return 0
-    if 9 <= hour < 12:
-        return 1
-    if 12 <= hour < 15:
-        return 2
-    if 15 <= hour < 18:
-        return 3
-    if 18 <= hour < 21:
-        return 4
-    return 5
-
-
-_SLOT_KEYS = ("morning_1", "morning_2", "afternoon_1", "afternoon_2", "evening", "night")
-
-
-def _slot_key(hour: int) -> str:
-    return _SLOT_KEYS[_photo_index(hour)]
-
-
-def _slot_image_id(cfg: dict, hour: int) -> int | None:
-    imgs = cfg.get("time_images") or {}
-    val = imgs.get(_slot_key(hour))
-    try:
-        return int(val) if val is not None else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _compose_system(cfg: dict, tod: str, activity: str, clock: str,
@@ -194,33 +147,13 @@ def _compose_user(step: int, fan_name: str, silence_hours: float,
 
 
 async def _load_ai_config(account_id: str) -> dict:
-    from ._ai_config import load_ai_config_row
-    cfg = await load_ai_config_row(account_id)
-    if cfg is None:
+    base = await _load_welcome_ai_config(account_id)
+    if not base:
         return {}
-    acts: dict = {}
-    if cfg.time_activities_json:
-        try:
-            acts = json.loads(cfg.time_activities_json) or {}
-        except Exception:
-            acts = {}
-    imgs: dict = {}
-    if cfg.time_images_json:
-        try:
-            imgs = json.loads(cfg.time_images_json) or {}
-        except Exception:
-            imgs = {}
     return {
-        "persona": cfg.persona,
-        "tz_hours": rhythm.tz_hours_for(getattr(cfg, "timezone", None),
-                                        cfg.utc_offset),
-        "location": cfg.location,
-        "time_activities": acts,
-        "time_images": imgs,
-        "model": cfg.model,
-        "voice": getattr(cfg, "voice", None),
-        "default_fan_name": getattr(cfg, "default_fan_name", None),
-        "_voice": _voice.blocks(getattr(cfg, "voice", None)),
+        **base,
+        "tz_hours": rhythm.tz_hours_for(base.get("timezone"), base.get("utc_offset")),
+        "_voice": _voice.blocks(base.get("voice")),
     }
 
 
@@ -232,19 +165,6 @@ async def _load_excluded_fan_ids(account_id: str) -> set[int]:
             select(Blacklist.fan_id),
             select(SkipList.fan_id).where(SkipList.account_id == str(account_id)),
         ))).all()
-    return {int(r[0]) for r in rows}
-
-
-async def _load_blacklist() -> set[int]:
-    async with get_session() as s:
-        rows = (await s.execute(select(Blacklist.fan_id))).all()
-    return {int(r[0]) for r in rows}
-
-
-async def _load_skip_list(account_id: str) -> set[int]:
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(SkipList.fan_id).where(SkipList.account_id == str(account_id)))).all()
     return {int(r[0]) for r in rows}
 
 

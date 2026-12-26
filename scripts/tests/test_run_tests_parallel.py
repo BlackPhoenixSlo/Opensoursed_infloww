@@ -130,3 +130,117 @@ def test_prefork_isolation_atexit_failure_and_timeout(tmp_path):
     assert "✗ TIMEOUT  test_hang.py" in res.stdout
     assert marker.exists() and marker.read_text().endswith(":joined")
     assert thread_marker.exists() and thread_marker.read_text() == "joined"
+
+
+def test_accepts_explicit_file_list_and_does_not_poison_cache(tmp_path, monkeypatch):
+    tests = tmp_path / "t"
+    tests.mkdir()
+    (tests / "test_one.py").write_text("print('one ok')\n")
+    (tests / "test_two.py").write_text("print('two ok')\n")
+    (tests / "test_skip.py").write_text("raise SystemExit(1)\n")
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    cache = rtp.times_path(tests, pytest=False)
+    rtp.save_times(cache, {"test_one.py": 99.0})
+    env = {"XDG_CACHE_HOME": str(cache_home), "PATH": "/usr/bin:/bin"}
+
+    res = subprocess.run(
+        [sys.executable, str(RUNNER), str(tests / "test_one.py"), str(tests / "test_two.py"), "-j", "2"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "2 scripts:" in res.stdout and "2 files passed, 0 failed" in res.stdout
+    assert "test_skip.py" not in res.stdout
+    assert rtp.load_times(cache) == {"test_one.py": 99.0}
+
+    missing = subprocess.run(
+        [sys.executable, str(RUNNER), str(tests / "test_missing.py"), "-j", "1"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert missing.returncode == 1 and "path not found" in missing.stdout
+
+
+def test_pattern_matching_repo_root_name_stays_pattern(monkeypatch):
+    monkeypatch.chdir(rtp.REPO)
+    scripts, cache_dir, is_full_dir, pat = rtp.resolve_targets(["service/tests", "fansly"])
+    assert cache_dir == Path("service/tests") and not is_full_dir and pat == "fansly"
+    assert scripts and len(scripts) < 100
+    assert all("fansly" in s.name and s.parent == Path("service/tests") for s in scripts)
+
+    for name in ("fanvue", "privacy", "app", "scripts"):
+        s2, _, _, p2 = rtp.resolve_targets(["service/tests", name])
+        assert p2 == name and all(name in s.name for s in s2)
+
+
+def test_second_bare_dir_name_stays_a_pattern_and_fails_with_hint(tmp_path, monkeypatch, capsys):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_one.py").write_text("")
+    (tmp_path / "proxy-health").mkdir()
+    (tmp_path / "proxy-health" / "test_flags.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    scripts, _, _, pat = rtp.resolve_targets(["tests", "proxy-health"])
+    assert scripts == [] and pat == "proxy-health"
+    scripts, _, _, pat = rtp.resolve_targets(["tests", "proxy-health/"])
+    assert pat == "" and sorted(s.name for s in scripts) == ["test_flags.py", "test_one.py"]
+    monkeypatch.setattr(sys, "argv", ["run_tests_parallel.py", "tests", "proxy-health"])
+    assert rtp.main() == 1
+    assert "pass proxy-health/ to run that directory" in capsys.readouterr().out
+
+
+def test_empty_listed_folder_fails_and_is_not_silently_green(tmp_path):
+    tests = tmp_path / "t"
+    tests.mkdir()
+    (tests / "test_one.py").write_text("print('ok')\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin"}
+
+    r1 = subprocess.run(
+        [sys.executable, str(RUNNER), str(empty), "-j", "1"],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert r1.returncode == 1
+
+    r2 = subprocess.run(
+        [sys.executable, str(RUNNER), str(tests / "test_one.py"), str(empty), "-j", "1"],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert r2.returncode == 1 and "no " in r2.stdout
+
+
+def test_service_tests_conftest_guides_pytest_cli_and_allows_pytest_main_and_batch_add():
+    cli = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "service/tests/test_account_ttl_cache.py::test_x"],
+        cwd=rtp.REPO, capture_output=True, text=True, timeout=30,
+    )
+    assert cli.returncode == 4, cli.stdout + cli.stderr
+    assert "standalone scripts, not pytest" in cli.stderr
+    assert "venv/bin/python service/tests/test_account_ttl_cache.py" in cli.stderr
+    assert "no:cacheprovider" not in cli.stderr
+    assert "::" not in cli.stderr
+
+    direct_batch = subprocess.run(
+        [sys.executable, "service/tests/test_batch_add_users.py"],
+        cwd=rtp.REPO, capture_output=True, text=True, timeout=60,
+    )
+    assert direct_batch.returncode == 0 and "7 passed" in direct_batch.stdout, direct_batch.stdout + direct_batch.stderr
+
+    pytest_batch = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "service/tests/test_batch_add_users.py"],
+        cwd=rtp.REPO, capture_output=True, text=True, timeout=60,
+    )
+    assert pytest_batch.returncode == 0 and "7 passed" in pytest_batch.stdout, pytest_batch.stdout + pytest_batch.stderr
+
+    pytest_existing = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "service/tests/test_auto_mute_api.py"],
+        cwd=rtp.REPO, capture_output=True, text=True, timeout=60,
+    )
+    assert pytest_existing.returncode == 0, pytest_existing.stdout + pytest_existing.stderr
+
+    direct = subprocess.run(
+        [sys.executable, "service/tests/test_auto_mute_api.py"],
+        cwd=rtp.REPO, capture_output=True, text=True, timeout=60,
+    )
+    assert direct.returncode == 0, direct.stdout + direct.stderr
+

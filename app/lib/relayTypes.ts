@@ -140,6 +140,7 @@ export interface OFMediaFiles {
 export interface OFMedia {
   id: number | string;
   vaultMediaId?: string;
+  grantBought?: boolean;
   type?: string;
   url?: string | null;
   files?: OFMediaFiles | null;

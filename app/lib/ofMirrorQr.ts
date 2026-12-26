@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { downloadBlob, noticeOnFailure } from "@/lib/saveFile";
 import { mirrorImg } from "@/lib/ofMirrorAvatar";
+import { bindMirrorFrame } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { relay } from "@/lib/relay";
 import QRCode from "@/lib/vendor/qrcode-svg";
@@ -258,17 +259,6 @@ export function useOfQr(frameRef: RefObject<HTMLIFrameElement | null>, src: stri
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindQr(doc, username ? { username, avatar, scans } : null) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindQr(doc, username ? { username, avatar, scans } : null));
   }, [frameRef, src, on, username, avatar, scans]);
 }

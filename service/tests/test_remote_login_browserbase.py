@@ -1553,6 +1553,81 @@ def case_await_form_sees_a_shown_field_when_every_wait_slice_times_out():
         rl.await_form(_Page(), field, "OnlyFans", 5)
     finally:
         rl._CURRENT.reset(token)
+    assert not [e for e in log if e[0] == "wait"], log
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self):
+        return self.now
+
+
+def case_await_form_counts_the_visibility_round_trip_in_its_budget():
+    clock = _FakeClock()
+
+    class _SlowField(_Field):
+        def wait_for(self, state="visible", timeout=None):
+            clock.now += timeout / 1000
+            raise Exception(f"Timeout {timeout}ms exceeded")
+
+        def is_visible(self):
+            clock.now += 2.0
+            return False
+
+    field = _SlowField([], "email")
+    orig_time, rl.time = rl.time, clock
+    token = rl._CURRENT.set(_job(state=rl.STATE_TYPING))
+    try:
+        e = _raises(rl.LoginFormError, rl.await_form, _Page(), field, "OnlyFans", 5)
+    finally:
+        rl._CURRENT.reset(token)
+        rl.time = orig_time
+    assert "did not appear within 5s" in str(e), e
+    assert clock.now <= 5 + rl.POLL_S + 2.0, clock.now
+
+
+def case_await_form_never_passes_a_zero_ms_slice_which_playwright_reads_as_no_limit():
+    clock = _FakeClock()
+
+    class _TimedField(_Field):
+        def wait_for(self, state="visible", timeout=None):
+            self.log.append(("wait", self.name, timeout))
+            clock.now += timeout / 1000
+            raise Exception(f"Timeout {timeout}ms exceeded")
+
+    log = []
+    field = _TimedField(log, "email", visible=False)
+    orig_time, rl.time = rl.time, clock
+    token = rl._CURRENT.set(_job(state=rl.STATE_TYPING))
+    try:
+        _raises(rl.LoginFormError, rl.await_form, _Page(), field, "OnlyFans", rl.POLL_S + 0.0004)
+    finally:
+        rl._CURRENT.reset(token)
+        rl.time = orig_time
+    assert all(e[2] >= 1 for e in log if e[0] == "wait"), log
+
+
+def case_await_form_sees_a_field_shown_only_after_the_last_wait_slice():
+    class _LateField(_Field):
+        def wait_for(self, state="visible", timeout=None):
+            self.log.append(("wait", self.name, timeout))
+            if sum(1 for e in self.log if e[0] == "wait") >= 3:
+                self.visible = True
+            raise Exception(f"Timeout {timeout}ms exceeded")
+
+    log = []
+    field = _LateField(log, "email", visible=False)
+    token = rl._CURRENT.set(_job(state=rl.STATE_TYPING))
+    try:
+        rl.await_form(_Page(), field, "OnlyFans", 3 * rl.POLL_S)
+    finally:
+        rl._CURRENT.reset(token)
+    assert len([e for e in log if e[0] == "wait"]) == 3, log
 
 
 def case_retry_during_initial_await_form_reloads_instead_of_failing():

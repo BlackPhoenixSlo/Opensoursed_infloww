@@ -6,9 +6,10 @@ import { IfButton, IfModal } from "@/components/ui/infloww";
 import type { UnsendScope } from "./UnsendChoice";
 
 export function UnsendChoiceDialog({
-  dayLimit, onChoose, onCancel,
+  dayLimit, site, onChoose, onCancel,
 }: {
   dayLimit: boolean;
+  site: string;
   onChoose: (scope: UnsendScope) => void;
   onCancel: () => void;
 }) {
@@ -30,7 +31,7 @@ export function UnsendChoiceDialog({
           <IfButton variant="primary" className="bg-err hover:bg-err/90" onClick={() => onChoose(scope)}>Unsend</IfButton>
         </>
       }>
-      <p className="text-fg-dim">This message was part of a mass send.{dayLimit && " OF allows unsending within ~24h."}</p>
+      <p className="text-fg-dim">This message was part of a mass send.{dayLimit && ` ${site} allows unsending within ~24h.`}</p>
       <div className="mt-4 flex flex-col gap-3">
         {option("chat", "Unsend from this conversation")}
         {option("all", "Unsend for all recipients")}

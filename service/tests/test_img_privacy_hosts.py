@@ -15,6 +15,7 @@ from urllib.parse import quote  # noqa: E402
 
 _TMP = Path(tempfile.gettempdir()) / f"img_privacy_test_{uuid.uuid4().hex}"
 os.environ["IMG_CACHE_DIR"] = str(_TMP / "cache")
+os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 
 from fastapi.testclient import TestClient  # noqa: E402

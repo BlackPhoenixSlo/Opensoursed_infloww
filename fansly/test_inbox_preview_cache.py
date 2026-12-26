@@ -14,6 +14,7 @@ from stateful_fake import StatefulFansly
 
 class Inbox(StatefulFansly):
     fail: str | None = None
+    dead = False
     empty: str | None = None
     after_read = None
     carry_deleted = False
@@ -27,6 +28,10 @@ class Inbox(StatefulFansly):
         if (method, path) == ("GET", "/message"):
             if params["groupId"] == self.fail:
                 raise FanslyAPIError("GET /message -> 500")
+            if self.dead:
+                refused = FanslyAPIError("GET /message -> 401")
+                refused.session_refused = True
+                raise refused
             if params["groupId"] == self.empty:
                 response._payload["response"]["messages"] = []
             hook, self.after_read = self.after_read, None
@@ -155,6 +160,17 @@ def main() -> int:
             shim._PREVIEW_MAX = cap
     finally:
         shim.time = real
+
+    dead = Inbox()
+    dead.dead = True
+    client = dead.client()
+    try:
+        client.list_chats(limit=20)
+        fails.append("a confirmed session death on a preview read must raise, not answer the inbox")
+    except FanslyAPIError as e:
+        check(e.session_refused, f"session death: raised {e!r}")
+    check(sum(c[:2] == ("GET", "/message") for c in dead.calls) == 1,
+          f"session death: the backfill stops at the first refused read, got {dead.calls}")
 
     for f in fails:
         print(f"  FAIL {f}", file=sys.stderr)

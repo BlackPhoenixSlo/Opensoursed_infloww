@@ -1133,7 +1133,7 @@ def case_the_img_cache_is_per_account_so_naming_your_own_account_never_hits_anot
     assert theirs.headers.get("x-img-cache") != "HIT" and theirs.content != FAKE.cdn_files[IMG_URL], theirs.headers
 
 
-def case_without_a_valid_session_naming_an_account_never_hits_its_img_cache():
+def case_without_a_valid_session_naming_an_account_gets_401_and_never_its_image():
     import server
     for cookies in ({}, {server._AUTH_COOKIE_NAME: "forged"}, {server._CHATTER_COOKIE_NAME: "forged"}):
         http = _harness.make_client()
@@ -1141,8 +1141,8 @@ def case_without_a_valid_session_naming_an_account_never_hits_its_img_cache():
             http.cookies.set(name, value)
         n = len(FAKE.cdn_requests)
         r = http.get("/img", headers={"X-Account-Id": A}, params={"u": IMG_URL + "?Signature=resigned"})
-        assert r.headers.get("x-img-cache") != "HIT", (cookies, r.status_code, r.headers)
-        assert len(FAKE.cdn_requests) == n + 1, (cookies, r.status_code)
+        assert r.status_code == 401 and "x-img-cache" not in r.headers, (cookies, r.status_code, r.headers)
+        assert len(FAKE.cdn_requests) == n, (cookies, r.status_code)
 
 
 def case_the_grant_on_disk_is_an_encrypted_envelope_at_0600():

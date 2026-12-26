@@ -65,3 +65,17 @@ export function afterDelayThenIdle(ms: number, run: () => void): () => void {
     cancelIdle?.();
   };
 }
+
+export function whenVisible(fn: () => void): () => void {
+  if (typeof document === "undefined" || !document.hidden) {
+    fn();
+    return () => {};
+  }
+  const onChange = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", onChange);
+    fn();
+  };
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}

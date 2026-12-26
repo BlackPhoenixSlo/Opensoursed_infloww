@@ -6,7 +6,6 @@ import json
 import logging
 import re
 import time
-from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
@@ -190,7 +189,8 @@ async def _read(account_id: str, fn, *args):
                     account_id, type(exc).__name__, status)
         if isinstance(exc, privacy_backend.APIError):
             bare = privacy_backend.APIError(f"status={status}", status_code=status)
-            bare.of_client = exc.of_client
+            bare.of_client = getattr(exc, "of_client", None)
+            bare.token_replaced = exc.token_replaced
             raise bare from None
         raise privacy_backend.APIError(f"error={type(exc).__name__}") from None
 
@@ -246,8 +246,7 @@ def _log_seen(account_id: str, seen: dict[str, int]) -> None:
 
 async def _mark(account_id: str, full_at: datetime | None, uncounted: list[tuple[datetime | None, str]],
                 inserted: int = 0) -> None:
-    await mark_scanned(account_id, inserted=inserted, full_at=full_at,
-                       uncounted=Counter(reason for _, reason in uncounted))
+    await mark_scanned(account_id, inserted=inserted, full_at=full_at, uncounted=uncounted)
     _held[account_id] = uncounted
 
 

@@ -50,11 +50,28 @@ checks() {
   "$CPY" "$ROOT/scripts/cell_scope_check.py" || rc=1
 
   echo "──────── Scripts (scripts/tests) ────────"
-  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_index_gate.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_path_lanes.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || rc=1
+  local script_tests=(
+    "$ROOT/scripts/tests/test_alerting.py"
+    "$ROOT/scripts/tests/test_dm_peak_rates.py"
+    "$ROOT/scripts/tests/test_index_gate.py"
+    "$ROOT/scripts/tests/test_laptop_guards.py"
+    "$ROOT/scripts/tests/test_path_lanes.py"
+    "$ROOT/scripts/tests/test_run_tests_parallel.py"
+    "$ROOT/scripts/verify-app/test_verify_app_fanvue.py"
+  )
+  [ -f "$ROOT/scripts/tests/test_db_schema.py" ] && script_tests+=("$ROOT/scripts/tests/test_db_schema.py")
+  [ -f "$ROOT/scripts/tests/test_wt_setup.py" ] && script_tests+=("$ROOT/scripts/tests/test_wt_setup.py")
+  "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "${script_tests[@]}" || rc=1
+  if [ -f "$ROOT/scripts/tests/test_on_founder.py" ]; then
+    "$CPY" -m pytest -q "$ROOT/scripts/tests/test_on_founder.py" || rc=1
+  fi
 
   echo "──────── Deploy (deploy/tests, deploy/ae) ────────"
   local deploy=("$ROOT/deploy/tests"); [ -d "$ROOT/deploy/ae" ] && deploy+=("$ROOT/deploy/ae")
   "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "${deploy[@]}" || rc=1
+  if [ -f "$ROOT/.claude/skills/public-sync/test_leak_tree_cache.py" ]; then
+    "$CPY" -m pytest -q "$ROOT/.claude/skills/public-sync/test_leak_tree_cache.py" || rc=1
+  fi
 
   [ -n "$PATTERN" ] && return "$rc"
   if [ ! -x "$PY" ]; then

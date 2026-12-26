@@ -87,7 +87,7 @@ export default function CreateMessage({
           onNext={(mode, preset) => dispatch({ type: "next", mode, accountId, preset })}
         />
       )}
-      {view.type === "priority" && <PriorityMassComposer open initialAccountId={view.accountId} preset={view.preset} onClose={close} nav={nav} />}
+      {view.type === "priority" && <PriorityMassComposer initialAccountId={view.accountId} preset={view.preset} onClose={close} nav={nav} />}
       {view.type === "standard" && (
         <LazyMassMessageComposer
           preset={view.preset} labelExtras forcedAccountId={view.accountId ?? undefined} onClose={close} nav={nav}

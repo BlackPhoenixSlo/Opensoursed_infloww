@@ -425,25 +425,6 @@ def _presend_problems(is_ppv: bool, texts: list[str], media: list[int]) -> list[
     return problems
 
 
-async def _record_responder(
-    account_id: str, funnel_id: int, fan_id: int, mass_run_id: int, now: datetime,
-) -> None:
-    """Durable "answered this funnel" ledger write (R1/R2 dedup source). Called
-    for every confirmed opener-replier at discovery; idempotent per
-    (account, funnel, fan) so a later run of the same funnel never double-inserts
-    and a re-tick is a no-op."""
-    async with get_session() as s:
-        await s.execute(
-            sqlite_insert(FunnelResponder)
-            .values(
-                account_id=str(account_id), funnel_id=int(funnel_id),
-                fan_id=int(fan_id), mass_run_id=int(mass_run_id),
-                first_replied_at=now,
-            )
-            .on_conflict_do_nothing(
-                index_elements=["account_id", "funnel_id", "fan_id"])
-        )
-
 
 def _norm_body(s: str | None) -> str:
     """Normalize a message body for opener matching: drop HTML tags,
@@ -615,26 +596,6 @@ async def _due_states_batch(
 
 
 # ── State writes (own session each) ──────────────────────────────────
-
-async def _ensure_state(mass_run_id: int, fan_id: int, now: datetime) -> bool:
-    """Insert a fresh step-0 state for a newly-discovered replier. Idempotent
-    (ON CONFLICT DO NOTHING) so a race never double-tracks. Returns True iff it
-    inserted a new row."""
-    async with get_session() as s:
-        res = await s.execute(
-            sqlite_insert(FunnelState)
-            .values(
-                mass_run_id=int(mass_run_id),
-                fan_id=int(fan_id),
-                current_step=0,
-                next_check_at=now,
-                check_count=0,
-                status="pending",
-                updated_at=now,
-            )
-            .on_conflict_do_nothing(index_elements=["mass_run_id", "fan_id"])
-        )
-    return (res.rowcount or 0) > 0
 
 
 def _state_values(e: fd.Entry, now: datetime) -> dict:

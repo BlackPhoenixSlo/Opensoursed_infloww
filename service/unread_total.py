@@ -16,7 +16,6 @@ import of_call_counter
 import of_pacing
 import of_ws
 import platforms
-import relay_cache
 import shared_refresher
 import unread_total_decide as decide
 from env_knob import env_float

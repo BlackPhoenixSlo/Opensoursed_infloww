@@ -307,7 +307,7 @@ def answers(fields: Mapping[str, Any]) -> frozenset[str]:
     f = dict(fields or {})
     return frozenset(ask for ask, hit in (
         ("genitals", vault_scripts._shows_genitals(f)), ("nude", vault_scripts._is_nude(f)),
-        ("breasts", vault_scripts._shows_breasts_bare(f)), ("ass", _shows_ass(f)),
+        ("breasts", vault_ai_brief.is_bare(f, "breasts_vis")), ("ass", _shows_ass(f)),
         ("act", vault_scripts._has_payoff_act(f))) if hit)
 
 

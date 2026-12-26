@@ -52,7 +52,6 @@ export function VaultTour({
   placement,
   start = 0,
   overlayClose = false,
-  spotlightClicks = false,
   onClose,
 }: {
   steps: VaultTourStep[];
@@ -60,7 +59,6 @@ export function VaultTour({
   placement: "left" | "right" | "top";
   start?: number;
   overlayClose?: boolean;
-  spotlightClicks?: boolean;
   onClose: () => void;
 }) {
   const [i, setI] = useState(start);
@@ -115,10 +113,6 @@ export function VaultTour({
         ? { left: side as number, top: clamp(hole.top, vh - tipH - 8) }
         : { left: clamp(hole.left, vw - width - 8), top: clamp(below as number, vh - tipH - 8) };
   const lit = hole;
-  const clip =
-    spotlightClicks && lit
-      ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${lit.left}px ${lit.top}px, ${lit.left + lit.width}px ${lit.top}px, ${lit.left + lit.width}px ${lit.top + lit.height}px, ${lit.left}px ${lit.top + lit.height}px, ${lit.left}px ${lit.top}px)`
-      : undefined;
 
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -126,7 +120,6 @@ export function VaultTour({
       <div
         aria-hidden
         className={`fixed inset-0 z-[1001] ${lit ? "" : "bg-black/50"}`}
-        style={{ clipPath: clip }}
         onClick={overlayClose ? onClose : undefined}
       />
       {lit && (

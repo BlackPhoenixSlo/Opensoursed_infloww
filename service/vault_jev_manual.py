@@ -24,7 +24,6 @@ TOGGLES = ("penetration", "censor_edit", "watermark", "see_through", "topless", 
 assert all(vault_jev.Q[q]["type"] == "noul" for q in TOGGLES)
 KEYS = (*CHOICE_Q, *TOGGLES, "lane")
 LANE_PICKS = ("breasts", "crotch", "penetration")
-BODY_PICKS = (*REGIONS, "penetration", "lane")
 MANUAL = rules.MANUAL
 _VERDICT = rules.REGION_BODY
 _COERCE = {"$10": "breasts_bare", "$50": "crotch_bare", "$100": "penetration"}

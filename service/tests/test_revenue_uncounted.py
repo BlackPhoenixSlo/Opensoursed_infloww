@@ -155,13 +155,13 @@ async def case_fansly_sales_without_a_known_amount_are_reported_not_added():
     assert (await _per_model(aid))[aid]["total_revenue_cents"] == 300
 
 
-async def case_fansly_reasons_tell_unpriced_from_unreadable_and_skip_free_rows():
+async def case_fansly_reasons_tell_unpriced_from_unreadable_count_unknown_types_and_skip_free_rows():
     aid = await _creator("fansly")
     no_buyer = {**_row(11, 2007, {"accountMediaPrice": 3000}), "correlationGroupId": None}
     await _fansly_tick(aid, [no_buyer, _row(12, 2007), _row(13, 2007, {"accountMediaPrice": 0}), _row(14, 45012),
                              _row(15, 32007), _row(16, 2008), {"type": "junk"}])
     entry = await _entry(aid)
-    assert entry["reasons"] == {"unreadable": 1, "unknown_amount": 4} and entry["events"] == 5, entry
+    assert entry["reasons"] == {"unreadable": 2, "unknown_amount": 4} and entry["events"] == 6, entry
 
 
 async def case_a_free_trial_alone_is_a_read_with_zero_events():
@@ -286,7 +286,7 @@ async def case_a_mixed_report_carries_entries_only_where_the_platform_reports_th
     every = ",".join((fansly, privacy, of, fanvue))
     bare = await _revenue(every)
     bare_rows = await _per_model(every)
-    with patch.object(revenue_tick, "uncounted_sales", lambda _aid: None):
+    with patch.object(revenue_tick, "uncounted_sales", lambda *_a: None):
         old, old_rows = await _revenue(every), await _per_model(every)
     assert "uncounted" not in old and {**old, "uncounted": bare["uncounted"]} == bare, (old, bare)
     assert old_rows == {a: {k: v for k, v in r.items() if k != "uncounted"} for a, r in bare_rows.items()}
@@ -297,7 +297,24 @@ async def case_a_mixed_report_carries_entries_only_where_the_platform_reports_th
     assert {a: e["events"] for a, e in body["uncounted"].items()} == {fansly: 3, privacy: 2}, body
     assert {a: r["uncounted"]["events"] for a, r in rows.items() if "uncounted" in r} == {fansly: 3, privacy: 2}
     assert "uncounted" not in await _revenue(of)
-    assert "uncounted" not in await _revenue(None), "only a caller that names Creators gets the map"
+    agency = (await _revenue(None))["uncounted"]
+    assert {a: agency[a]["events"] for a in (fansly, privacy)} == {fansly: 3, privacy: 2}, agency
+    assert of not in agency and fanvue not in agency, agency
+
+
+async def case_counts_cover_only_the_asked_range():
+    fansly, privacy = await _creator("fansly"), await _creator("privacy")
+    await _fansly_tick(fansly, [{**_row(31, 7001), "createdAt": int(time.time()) - 10 * 86400}, _row(32, 7001)])
+    await _privacy_tick(privacy, [*_reais(1, days_ago=10), *_reais(2), *_reais(1, chargeDate=None)], ("BRL", "R$"))
+    every = f"{fansly},{privacy}"
+    old = {"from_": f"{NOW - timedelta(days=12):%Y-%m-%d}", "to": f"{NOW - timedelta(days=8):%Y-%m-%d}"}
+    for window, want in ((WINDOW, {fansly: 2, privacy: 4}), ({"from_": f"{NOW - timedelta(days=1):%Y-%m-%d}", "to": f"{NOW:%Y-%m-%d}"},
+                         {fansly: 1, privacy: 3}), (old, {fansly: 1, privacy: 1})):
+        body = await stats.revenue(account_id=every, group_by="day", include_net=False, by_kind=False,
+                                   status="tracked", **window)
+        rows = await stats_per_model.per_model(account_id=every, engagement=False, cards=False, refresh=False, **window)
+        assert {a: e["events"] for a, e in body["uncounted"].items()} == want, (window, body["uncounted"])
+        assert {r["account_id"]: r["uncounted"]["events"] for r in rows["per_model"]} == want, (window, rows)
 
 
 async def case_a_cached_answer_still_shows_the_newest_count():

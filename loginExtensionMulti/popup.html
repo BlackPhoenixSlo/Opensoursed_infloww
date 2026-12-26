@@ -68,9 +68,12 @@
     .meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
     .meta div { margin: 2px 0; }
     .toast {
-      margin-top: 10px;
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
       padding: 7px 10px;
-      background: rgba(46, 160, 67, 0.12);
+      background: #13231c;
       border: 1px solid rgba(46, 160, 67, 0.4);
       border-radius: 6px;
       font-size: 12px;
@@ -156,7 +159,8 @@
 <body>
   <div class="wrap">
     <h1>Inflowwww login capture</h1>
-    <div class="sub">Sign in to OnlyFans, then copy the curl into the relay's Setup tab.</div>
+    <div class="sub">This extension reads your login on the sites below: OnlyFans and Fansly whenever you use them, the others once you allow it. Logins are kept only in this browser, copied only when you press a Copy button, and never sent to us.</div>
+    <div class="sub">Sign in to OnlyFans, then copy the curl and paste it on the relay's Creators page.</div>
 
     <button id="login-btn">Log in to OnlyFans</button>
     <div class="row">
@@ -181,7 +185,7 @@
     </div>
 
     <div class="section-label">Fansly</div>
-    <div class="sub" style="margin-bottom:8px;">Log in to Fansly, then copy the session JSON into the relay's Setup tab (Fansly).</div>
+    <div class="sub" style="margin-bottom:8px;">Log in to Fansly, then copy the session JSON and paste it on the relay's Creators page (Fansly).</div>
     <button id="fansly-login-btn" class="secondary">Log in to Fansly</button>
     <div class="row">
       <button id="fansly-copy-btn" disabled>Copy Fansly session</button>
@@ -203,13 +207,20 @@
     </div>
 
     <div class="section-label">privacy.com.br</div>
-    <div class="sub" style="margin-bottom:8px;">Open a logged-in privacy.com.br tab, then copy the session JSON into Add Creator (privacy.com.br).</div>
-    <button id="privacy-copy-btn" disabled>Copy privacy.com.br session</button>
+    <div class="sub" style="margin-bottom:8px;">Log in to privacy.com.br, then copy the session JSON into Add Creator (privacy.com.br).</div>
+    <button id="privacy-login-btn" class="secondary">Log in to privacy.com.br</button>
+    <div class="row">
+      <button id="privacy-copy-btn" disabled>Copy privacy.com.br session</button>
+    </div>
     <div class="status" id="privacy-status" style="margin-top:8px;">
       <div class="label">privacy.com.br status</div>
       <div id="privacy-status-line">Waiting for a logged-in privacy.com.br tab…</div>
       <div class="meta" id="privacy-meta"></div>
     </div>
+
+    <div class="section-label">More platforms (beta)</div>
+    <div class="sub" style="margin-bottom:8px;">Copies the login of the tab you have open as JSON. The relay can't use these yet. The first time, Chrome asks for access: allow it, then click again.</div>
+    <div class="accounts" id="extra-list"></div>
 
     <div class="hint">
       How it works: this extension watches OnlyFans for the first signed
@@ -221,6 +232,7 @@
       the relay shows the creator as Disconnected.
     </div>
   </div>
+  <script src="platforms.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

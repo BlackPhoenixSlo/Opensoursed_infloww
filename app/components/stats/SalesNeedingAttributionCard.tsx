@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useMemo, useReducer, useState } from "react";
+import { useReducer, useState } from "react";
 
 import { PartialCells } from "@/components/ui/PartialCells";
 import { Button, Card } from "@/components/ui/primitives";
@@ -47,23 +47,11 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
 
   const accountsQ = useAccounts();
   // Fail closed until the viewer's scope is known.
-  const visibleIds = useMemo(
-    () => new Set((accountsQ.data?.accounts ?? []).map((a) => a.id)),
-    [accountsQ.data],
-  );
+  const visibleIds = new Set((accountsQ.data?.accounts ?? []).map((a) => a.id));
   const creatorNames = useCreatorNames();
-  const rows = useMemo(
-    () => (q.data?.rows ?? []).filter((r) => visibleIds.has(r.account_id)),
-    [q.data, visibleIds],
-  );
-  const openRows = useMemo(
-    () => rows.filter((r) => r.attributed_employee_id == null),
-    [rows],
-  );
-  const assignedRows = useMemo(
-    () => rows.filter((r) => r.attributed_employee_id != null),
-    [rows],
-  );
+  const rows = (q.data?.rows ?? []).filter((r) => visibleIds.has(r.account_id));
+  const openRows = rows.filter((r) => r.attributed_employee_id == null);
+  const assignedRows = rows.filter((r) => r.attributed_employee_id != null);
   const openTotal = usdTotal(openRows);
   const assignedTotal = usdTotal(assignedRows);
 

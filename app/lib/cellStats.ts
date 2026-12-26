@@ -57,12 +57,6 @@ export function acrossCellsPartial<T extends object>(path: string, merge: (parts
   });
 }
 
-export function oneOrAcrossCells<T>(
-  path: string, account: string | null | undefined, merge: (parts: T[]) => T, ctx?: RelayContext,
-): Promise<T> {
-  return account ? relay.get<T>(path, ctx) : acrossCells(path, merge, ctx);
-}
-
 export function oneOrAcrossCellsPartial<T extends object>(
   path: string, account: string | null | undefined, merge: (parts: T[]) => T, options?: CellOptions,
 ): Promise<T & CellPartial> {

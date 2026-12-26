@@ -9,7 +9,6 @@ import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
-import { money } from "@/lib/format";
 import { proxyImage, proxyScrubFrame, thumbWidth } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn, fmtRelTime } from "@/lib/utils";

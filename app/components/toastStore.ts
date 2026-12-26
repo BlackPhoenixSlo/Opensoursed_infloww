@@ -551,7 +551,6 @@ export interface PurchaseNotified {
   notif_id: string;
   fan_id: FanId;
   amount_cents?: number;
-  currency?: string | null;
   created_at?: string | null;
   name?: string | null;
   displayName?: string | null;
@@ -572,8 +571,8 @@ export function purchaseArrival(
     typeKey: "purchases",
     rawType: "purchases",
     user,
-    text: known ? `Unlocked your PPV — ${priceText(platform, cents, p)}` : "Unlocked your PPV",
-    ...(known && amountOf({ cents, currency: p.currency })),
+    text: known ? `Unlocked your PPV — ${priceText(platform, cents)}` : "Unlocked your PPV",
+    ...(known && amountOf({ cents })),
     createdMs: arrivedMs(p.created_at, now),
     href: notificationHref(aid, user, { refresh: true }),
   };

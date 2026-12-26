@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { Play } from "lucide-react";
 
 import {
@@ -84,10 +84,7 @@ export default function NudgeOnlineTab({
   }, [editedCfg, onTouched]);
 
   const rulesQ = useAutomationRules(accountId);
-  const rule = useMemo(
-    () => (rulesQ.data ?? []).find((r) => r.kind === "nudge_online") ?? null,
-    [rulesQ.data],
-  );
+  const rule = (rulesQ.data ?? []).find((r) => r.kind === "nudge_online") ?? null;
   const cfgQ = useNudgeConfig(accountId);
 
   const runM = useRunRuleNow(accountId);

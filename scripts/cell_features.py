@@ -156,8 +156,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Connect a Creator (sessions)", "partial",
      "OnlyFans, Fansly and Privacy require a bound proxy. Fanvue may use one. "
      "Fansly and Privacy use their bound proxies for session import and provider traffic in Cells. "
-     "A Relay crash between binding the proxy and saving the session loses the pending binding held in memory. "
-     "This can strand the proxy slot.",
+     "After a Relay crash between binding the proxy and saving the session, the next start keeps the proxy if the "
+     "session was saved and frees it if not.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
       "POST /fleet/reservations", "POST /api/cell/reservations/handoff", "POST /fleet/accounts/left"],
      ["pump-supervisor", "reservation-activation-retry", "account-purge-resume", "creator-leave-resend"], []),
@@ -168,14 +168,14 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "/admin/auto-mute"],
      ["automation:auto_mute_never_buyers", "auto-mute-cadence"], ["composer", "composer_shim", "restrict_ack",
                                                                   "native_schedule"]),
-    ("Mass messages", None,
-     "In Cells, Fansly mass messages (send, schedule, premade and the runners) work per Creator through the "
+    ("Mass messages", "partial",
+     "OnlyFans works everywhere. Fansly, Fanvue and Privacy mass works only in the new Cells; the old ones still "
+     "refuse it. In Cells, Fansly mass messages (send, schedule, premade and the runners) work per Creator through the "
      "send-ledger claim, like OnlyFans; a send needs an op id there, and a scheduled cancel takes no claim but "
      "checks the send permit. Fanvue sends only immediate broadcasts, each to a one-fan list whose fan has a "
      "Live-check grant; scheduling and cancel are a Fanvue platform limit and premade mass is not on its allowlist. "
      "Privacy sends through the same claim, five mass sends per Creator per UTC day counted in the Cell's own "
-     "database; a send refused by the quota can retry the next UTC day. The legacy front still refuses Fansly, "
-     "Fanvue and Privacy mass. The quota row moves with the Creator on carve or move.",
+     "database; a send refused by the quota can retry the next UTC day. The quota row moves with the Creator on carve or move.",
      ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-composer-settings", "/admin/mass-exclude", "/admin/do-not-mass",
       "/admin/messages/detect-mass", "/admin/paid-messages"],
      ["automation:send_mass_message", "automation:mass_premade", "automation:unsend_messages"],

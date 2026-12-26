@@ -144,3 +144,9 @@ def test_split_rejected_ids_separates_unlistable_from_other():
     }}})
     dead, other = of_paging.split_rejected_ids(err, 42, [1, 2, 3, 4])
     assert dead == {1, 2} and other == {3}
+
+
+if __name__ == "__main__":
+    import pytest
+
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

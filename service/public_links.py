@@ -243,12 +243,8 @@ def release_key(body: _Key, authorization: Annotated[str | None, Header()] = Non
     return {"released": True}
 
 
-def _owned_platforms() -> dict[str, str]:
-    return cell_mode._owned_platforms()
-
-
 def _platform(account_id: str) -> str:
-    platform = _owned_platforms().get(str(account_id))
+    platform = cell_mode._owned_platforms().get(str(account_id))
     if platform is None:
         raise cell_mode.refusal(409, "not_owner", account_id=str(account_id))
     return platform
@@ -346,7 +342,7 @@ async def resolve(request: Request, kind: str, key: str, load: Callable[[], Awai
         if expected is None:
             return await local()
         platform, sep, account_id = expected.partition(":")
-        if not sep or _owned_platforms().get(account_id) != platform:
+        if not sep or cell_mode._owned_platforms().get(account_id) != platform:
             raise _miss(kind)
         result = await local(account_id)
         reply = result if isinstance(result, Response) else response
@@ -396,7 +392,7 @@ async def held_here() -> list[dict[str, str]]:
 
     from db.engine import get_session
     from db.models import LinkShare, TrackingLink
-    plat = _owned_platforms()
+    plat = cell_mode._owned_platforms()
     async with get_session() as s:
         links = (await s.execute(select(TrackingLink.slug, TrackingLink.account_id))).all()
         shares = (await s.execute(select(LinkShare.secret, LinkShare.account_id).where(

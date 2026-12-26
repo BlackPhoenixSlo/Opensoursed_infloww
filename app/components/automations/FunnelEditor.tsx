@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
 
 import {
@@ -235,10 +235,7 @@ export function MassFunnelsTab({ accountId, frame = inlineFrame }: {
   const funnels = listQ.data ?? [];
 
   const rulesQ = useAutomationRules(accountId);
-  const walker = useMemo(
-    () => (rulesQ.data ?? []).find((r) => r.kind === WALKER_KIND) ?? null,
-    [rulesQ.data],
-  );
+  const walker = (rulesQ.data ?? []).find((r) => r.kind === WALKER_KIND) ?? null;
   const walkerOn = !!walker?.is_enabled;
   const createRuleM = useCreateRule(accountId);
   const updateRuleM = useUpdateRule(accountId);

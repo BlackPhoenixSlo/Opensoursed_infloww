@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  explicitFans, filtersOf, hasContent, intList, MASS_AUDIENCE_KEYS, massReaches, onlineWithoutList, ppvPrice,
+  explicitFans, filtersOf, intList, MASS_AUDIENCE_KEYS, massReaches, onlineWithoutList, ppvPrice,
   sendAdvice, sendGap, truthy, type Kind, type SendGap,
 } from "@/components/compose/payloadRules";
 
@@ -18,24 +18,6 @@ describe("readers", () => {
     ["ppvPrice: a numeric string charges", [12, "12", "0", "x", null, -1].map(ppvPrice), [12, 12, 0, 0, 0, 0]],
   ])("%s", (_name, got, want) => {
     expect(got).toEqual(want);
-  });
-});
-
-describe("hasContent", () => {
-  it.each<[string, Kind, Record<string, unknown>, boolean]>([
-    ["text", "mass_premade", { messages: [{ text: "a" }] }, true],
-    ["blank text", "mass_premade", { messages: [{ text: "  " }] }, false],
-    ["media only (backend: no_text)", "mass_premade", { messages: [{ media_files: [1] }] }, false],
-    ["a funnel", "mass_premade", { messages: [{ funnel_name: "x" }] }, true],
-    ["media only", "auto_posts", { posts: [{ media_files: [1] }] }, true],
-    ["a string media id", "auto_posts", { posts: [{ media_files: ["42"] }] }, true],
-    ["a garbage media id", "auto_posts", { posts: [{ media_files: ["x"] }] }, false],
-    ["folder only", "auto_posts", { posts: [{ media_folder_id: 0 }] }, true],
-    ["claims only (backend: empty_post)", "auto_posts", { posts: [{ media_claims: [{}] }] }, false],
-    ["[{}]", "auto_posts", { posts: [{}] }, false],
-    ["[null]", "auto_posts", { posts: [null] }, false],
-  ])("%s (%s) → %s", (_name, kind, payload, want) => {
-    expect(hasContent(payload, kind)).toBe(want);
   });
 });
 
@@ -96,6 +78,9 @@ describe("sendGap", () => {
     ["an unknown key does not make an audience", "mass_premade", { messages: [{ text: "a" }], note: 1 }, "audience"],
     ["fan_ids reach nobody", "mass_premade", { messages: [{ text: "a", fan_ids: [7] }] }, "audience"],
     ["no text", "mass_premade", { messages: [{ ...fans }] }, "content"],
+    ["blank text", "mass_premade", { messages: [{ text: "  ", ...fans }] }, "content"],
+    ["mass media only (backend: no_text)", "mass_premade", { messages: [{ media_files: [1], ...fans }] }, "content"],
+    ["mass funnel only", "mass_premade", { messages: [{ funnel_name: "x", ...fans }] }, null],
     ["one of two sends (a skipped item drains to the next)", "mass_premade",
       { messages: [{ text: "a" }, { text: "b", ...fans }] }, null],
     ["the item closest to sending says why", "mass_premade", { messages: [{}, { text: "b" }] }, "audience"],
@@ -108,6 +93,10 @@ describe("sendGap", () => {
     ["online + a list", "mass_premade", { messages: [{ text: "a", online_only: true, ...fans }] }, null],
     ["paid message, no media", "mass_premade", { messages: [{ text: "a", price: 5, ...fans }] }, null],
     ["post: media only", "auto_posts", { posts: [{ media_files: [1] }] }, null],
+    ["post: string media id", "auto_posts", { posts: [{ media_files: ["42"] }] }, null],
+    ["post: garbage media id", "auto_posts", { posts: [{ media_files: ["x"] }] }, "content"],
+    ["post: folder id 0", "auto_posts", { posts: [{ media_folder_id: 0 }] }, null],
+    ["post: claims only (backend: empty_post)", "auto_posts", { posts: [{ media_claims: [{}] }] }, "content"],
     ["post: nothing", "auto_posts", { posts: [{}] }, "content"],
     ["paid post, no media", "auto_posts", { posts: [{ text: "a", price: 5 }] }, "ppv"],
     ["paid post with a folder", "auto_posts", { posts: [{ text: "a", price: 5, media_folder_id: 3 }] }, null],

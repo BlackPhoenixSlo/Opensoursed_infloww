@@ -72,9 +72,9 @@ export default function PrivacyPasteSessionCard({ onLinked, initialNickname = ""
         <div>
           <h2 className="text-base font-semibold mb-1">Connect privacy.com.br</h2>
           <p className="text-sm text-fg-dim leading-relaxed mb-3">
-            Install the <strong>Chatterly Login Capture</strong> extension, open a logged-in{" "}
-            <strong>privacy.com.br</strong> tab, click <strong>Copy privacy.com.br session</strong>, and paste the
-            copied JSON here.
+            Install the <strong>Chatterly Login Capture</strong> extension, click{" "}
+            <strong>Log in to privacy.com.br</strong> in it, sign in, then click{" "}
+            <strong>Copy privacy.com.br session</strong>, and paste the copied JSON here.
           </p>
         </div>
 

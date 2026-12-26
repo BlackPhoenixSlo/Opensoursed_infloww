@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from functools import lru_cache
+from importlib import import_module
 from typing import Any, Callable
 from zoneinfo import available_timezones
 
@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from db.engine import get_session
 from db.models import VERSIONED_SETTINGS_TABS, SettingsVersion, UserSetting
+from jsonsafe import load_dict as _loads
 import permission_cache
 from platform_metadata import MANAGER_PLATFORMS
 from tx_rollup import CONVERTERS_WINDOW_MAX_S, CONVERTERS_WINDOW_MIN_S
@@ -19,45 +20,15 @@ Check = Callable[[Any], "str | None"]
 
 VERSION = 1
 MAX_ROLES = 100
-FANSLY_PAGE_OF: dict[str, str] = {
-    "/fansly-manager/home": "/of-manager/home",
-    "/fansly-manager/profile": "/of-manager/profile",
-    "/fansly-manager/subscriptions": "/of-manager/collections",
-    "/fansly-manager/vault": "/of-manager/vault",
-    "/fansly-manager/scheduled": "/of-manager/queue",
-    "/fansly-manager/lists": "/of-manager/collections",
-    "/fansly-manager/bookmarks": "/of-manager/collections/bookmarks/all",
-    "/fansly-manager/messages": "/of-manager/messages",
-    "/fansly-manager/notifications": "/of-manager/notifications",
-    "/fansly-manager/creator": "/analytics/creator-reports",
-    "/fansly-manager/earning-statistics": "/analytics/creator-reports",
-    "/fansly-manager/statistics": "/of-manager/statistics",
-    "/fansly-manager/tracking-links": "/of-manager/statistics",
-    "/fansly-manager/settings": "/of-manager/settings",
-}
-FANVUE_PAGE_OF: dict[str, str] = {
-    "/fanvue-manager/messages": "/of-manager/messages",
-    "/fanvue-manager/vault": "/of-manager/vault",
-    "/fanvue-manager/lists": "/of-manager/collections",
-    "/fanvue-manager/insights": "/of-manager/statistics",
-    "/fanvue-manager/queue": "/of-manager/queue",
-    "/fanvue-manager/notifications": "/of-manager/notifications",
-    "/fanvue-manager/tracking-links": "/growth/tracking-links",
-}
-PRIVACY_PAGE_OF: dict[str, str] = {
-    "/privacy-manager/home": "/of-manager/home",
-    "/privacy-manager/profile": "/of-manager/profile",
-    "/privacy-manager/chat": "/of-manager/messages",
-    "/privacy-manager/myprivacy": "/of-manager/statements",
-    "/privacy-manager/banco": "/of-manager/bank",
-    "/privacy-manager/vault": "/of-manager/vault",
-    "/privacy-manager/colecoes": "/of-manager/collections",
-    "/privacy-manager/agendado": "/of-manager/queue",
-    "/privacy-manager/creator-hub": "/of-manager/notifications",
-    "/privacy-manager/follow": "/of-manager/collections",
-    "/privacy-manager/settings": "/of-manager/settings",
-}
-PLATFORM_PAGE_OF: dict[str, str] = {**FANSLY_PAGE_OF, **FANVUE_PAGE_OF, **PRIVACY_PAGE_OF}
+ManagerPages = dict[str, tuple[str, tuple[str, ...], str]]
+MANAGER_PAGES: dict[str, ManagerPages] = {key: import_module(f"{key}_pages").PAGES for key in MANAGER_PLATFORMS}
+
+
+def page_of(pages: ManagerPages) -> dict[str, str]:
+    return {page: of for page, (_, _, of) in pages.items()}
+
+
+PLATFORM_PAGE_OF: dict[str, str] = {page: of for pages in MANAGER_PAGES.values() for page, of in page_of(pages).items()}
 
 
 def with_fanvue(pages: tuple[str, ...]) -> tuple[str, ...]:
@@ -305,7 +276,7 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
 
 
 MANAGER_FLAGS = tuple(f"{key}_manager" for key in MANAGER_PLATFORMS)
-FLAGS = (*MANAGER_FLAGS, "leak_tracker")
+FLAGS = tuple(sorted((*MANAGER_FLAGS, "leak_tracker")))
 DEFAULT_ON_FLAGS = frozenset(MANAGER_FLAGS)
 
 
@@ -356,14 +327,6 @@ def parse_blob(tab: str, raw: dict[str, Any]) -> tuple[dict[str, Any], list[Erro
     blob = TABS[tab](raw, errors)
     blob["version"] = VERSION
     return blob, errors
-
-
-def _loads(raw: str | None) -> dict[str, Any]:
-    try:
-        loaded = json.loads(raw) if raw else {}
-    except Exception:
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
 
 
 _SETTINGS_TABLES = frozenset({"user_settings", "settings_versions"})

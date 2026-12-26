@@ -6,8 +6,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, RelayError } from "@/lib/relay";
-import { parseSendFailure } from "@/lib/sendFailure";
-import { floatLabel } from "@/lib/ofMirrorDom";
+import { message, ofErrorMessage, SELECT_MODEL, unresolvedId } from "@/lib/ofWriteErrors";
+import { bindMirrorFrame, floatLabel } from "@/lib/ofMirrorDom";
 import { afterProfileWrite, MIRROR } from "@/lib/ofMirrorKeys";
 import { flushPersistedCache } from "@/lib/rqPersister";
 import { frameNavigate, LIST_ROW, STORY, takeCarried, toast } from "@/lib/ofMirrorPost";
@@ -21,6 +21,8 @@ import { bindAboutFormat, profileAbout } from "@/lib/ofMirrorProfileFormat";
 import { bindProfileImages, profileImagePatch, type ProfileImage, type ProfileImageKind, type ProfileImagePatch } from "@/lib/ofMirrorProfileImages";
 import { bindBrowserOnly } from "@/lib/ofMirrorBrowserOnly";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
+
+export { message, OLD_RELAY, ofErrorMessage, SELECT_MODEL, unresolvedId } from "@/lib/ofWriteErrors";
 
 export type ProfilePatch = Partial<Record<"name" | "about" | "location" | "website" | "wishlist", string>>;
 
@@ -122,7 +124,6 @@ export const READ_ONLY = `Read-only in ${BRAND_NAME} for now`;
 export const BANK_NOTE = `Bank details stay on onlyfans.com (${BRAND_NAME} does not read them).`;
 export const BANK_URL = "https://onlyfans.com/my/banking";
 export { NOT_YET };
-export const SELECT_MODEL = "Select a model to save changes";
 export const SAVED_TOAST = "Changes were saved";
 export const TOO_SOON = "Pick a time at least a minute from now";
 export const minuteAhead = (at: Date, now: Date) => at.getTime() >= now.getTime() + 60_000;
@@ -434,22 +435,6 @@ function modalCancel(doc: Document): string {
   return doc.querySelector(".modal-footer a[href]")?.getAttribute("href") ?? "";
 }
 
-const NO_ROUTE: Record<number, string> = { 404: "Not Found", 405: "Method Not Allowed" };
-// The Relay runs older code than the app, so the action never reached OF.
-export const OLD_RELAY = "the Relay runs older code that cannot do this yet (restart it on the app's branch)";
-
-export const message = (e: unknown) =>
-  e instanceof RelayError && NO_ROUTE[e.status] !== undefined && (e.body as { detail?: unknown } | null)?.detail === NO_ROUTE[e.status]
-    ? OLD_RELAY
-    : e instanceof Error
-      ? e.message
-      : String(e);
-export const ofErrorMessage = (e: unknown): string | null => (e instanceof RelayError ? (parseSendFailure(e.body).reason ?? null) : null);
-export function unresolvedId(body: unknown): number | null {
-  const d = (body as { detail?: { reason?: unknown; id?: unknown } } | null)?.detail;
-  return d?.reason === "create_unresolved" && typeof d.id === "number" ? d.id : null;
-}
-
 export function bindWrites(doc: Document, path: string, handlers: WriteHandlers | null, newWrites: boolean): () => void {
   takeCarried(doc);
   const unbindBank = path.startsWith("bank/") ? bankNote(doc) : () => {};
@@ -698,30 +683,20 @@ export function useOfWrites(frameRef: RefObject<HTMLIFrameElement | null>, src: 
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    let unbind: (() => void) | undefined;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
+    return bindMirrorFrame(frame, (doc) => {
       const navigate = frameNavigate(frameRef, (href) => router.push(href));
       const submit = (send: string, body: object) =>
         relay.post(send, body, { accountId }).then((r) => {
           for (const queryKey of entry?.invalidate ?? []) qc.invalidateQueries({ queryKey });
           return r;
         });
-      if (doc?.body && stream) prefillStream(doc, streamDate, streamTime);
-      if (!doc?.body) return void (unbind = undefined);
+      if (stream) prefillStream(doc, streamDate, streamTime);
       const unbindWrites = bindWrites(doc, path, accountId ? { saveProfile, uploadProfileImage: (kind, file) => uploadProfileImage({ kind, file }), setReplyOnSubscribe, submit, navigate } : null, newWrites);
       const unbindBrowserOnly = bindBrowserOnly(doc, path, navigate);
-      unbind = () => {
+      return () => {
         unbindWrites();
         unbindBrowserOnly();
       };
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    });
   }, [frameRef, src, path, entry, accountId, qc, saveProfile, uploadProfileImage, setReplyOnSubscribe, router, stream, streamDate, streamTime, newWrites]);
 }

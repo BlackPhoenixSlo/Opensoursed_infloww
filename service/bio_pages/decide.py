@@ -199,7 +199,6 @@ def as_script_json(value: Any) -> str:
     return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-BOOTSTRAP_BEFORE = '<script src="/script.js"></script>'
 BOOTSTRAP_OPEN = '<script type="application/json" id="profile-bootstrap">'
 NO_BOOTSTRAP = object()
 

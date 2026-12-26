@@ -36,13 +36,9 @@ function reachableModules(entryRel: string): Set<string> {
   return new Set([...seen].map((p) => path.relative(APP_ROOT, p).replaceAll("\\", "/")));
 }
 
-const MIRROR_WRITE_MODULES = [
-  "lib/ofMirrorOffers.ts",
-  "lib/ofMirrorWrites.ts",
-  "lib/ofMirrorChatShared.ts",
-];
+const MIRROR_LEAF_ALLOWLIST = new Set(["lib/ofMirrorKeys.ts", "lib/ofMirrorFormat.ts"]);
 
-describe("growth & smart-messages import graph excludes OF mirror writes", () => {
+describe("chat, growth & smart-messages import graph excludes OF mirror modules", () => {
   it.each([
     "hooks/useGrowth.ts",
     "components/growth/createPromotionForm.ts",
@@ -51,10 +47,15 @@ describe("growth & smart-messages import graph excludes OF mirror writes", () =>
     "app/growth/bio-pages/page.tsx",
     "app/growth/bio-pages/[profileId]/page.tsx",
     "app/growth/smart-messages/page.tsx",
-  ])("%s does not transitively import mirror-write modules", (entry) => {
-    const graph = reachableModules(entry);
-    for (const mod of MIRROR_WRITE_MODULES) {
-      expect(graph.has(mod), `${entry} unexpectedly pulls ${mod}`).toBe(false);
-    }
+    "app/growth/profile-promotion/page.tsx",
+    "app/messages-pro/page.tsx",
+    "app/messages-pro/[accountId]/[fanId]/page.tsx",
+    "components/chat/FanDrawer.tsx",
+    "components/chat/SaveToListsModal.tsx",
+  ])("%s does not transitively import OF mirror modules", (entry) => {
+    const pulled = [...reachableModules(entry)].filter(
+      (mod) => /^lib\/ofMirror[^/]*\.tsx?$/.test(mod) && !MIRROR_LEAF_ALLOWLIST.has(mod),
+    );
+    expect(pulled, `${entry} unexpectedly pulls OF mirror modules`).toEqual([]);
   });
 });

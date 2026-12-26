@@ -13,6 +13,7 @@ from types import SimpleNamespace  # noqa: E402
 
 _TMP = Path(tempfile.gettempdir()) / f"img_range_test_{uuid.uuid4().hex}"
 os.environ["IMG_CACHE_DIR"] = str(_TMP / "cache")
+os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 import admission  # noqa: E402
 import img_api  # noqa: E402

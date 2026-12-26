@@ -47,7 +47,6 @@ export function useSavedReplyEditor(accountId: string | null) {
     const attached = localMediaToVault(r);
     const attachedIds = new Set(attached.map((m) => m.id));
     setDraft({
-      kind: "reply",
       id: r.id,
       title: r.title ?? "",
       text: r.text,
@@ -71,7 +70,7 @@ export function useSavedReplyEditor(accountId: string | null) {
   }
 
   async function save() {
-    if (draft?.kind !== "reply") return;
+    if (!draft) return;
     const text = draft.text.trim();
     if (!text) return;
     const price = Number(draft.price) || 0;
@@ -90,7 +89,7 @@ export function useSavedReplyEditor(accountId: string | null) {
             ]
           : draft.attached;
       const body = {
-        title: draft.title.trim() || null,
+        title: draft.title.trim(),
         text,
         price,
         lockedText: price > 0 ? draft.lockedText : false,

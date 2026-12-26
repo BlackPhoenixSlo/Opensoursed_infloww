@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import json
 import logging
 import threading
-from datetime import datetime
 from typing import Any
 
-from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import sub_cohort
@@ -115,23 +112,6 @@ async def _claim_events_on(s, items: list) -> list:
         out.append(set(res.scalars()))
     return out
 
-
-async def mark_event_processed(
-    event_id: int, *, status: str = "ok", error: str | None = None,
-) -> None:
-    try:
-        async with get_session() as s:
-            await s.execute(
-                update(EventInbox)
-                .where(EventInbox.id == event_id)
-                .values(
-                    processed_at=datetime.utcnow(),
-                    processed_status=status,
-                    processed_error=error,
-                )
-            )
-    except Exception:
-        log.exception("mark_event_processed failed (id=%s)", event_id)
 
 
 

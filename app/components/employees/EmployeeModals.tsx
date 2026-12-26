@@ -144,10 +144,8 @@ function InviteLink({ invite, onDone }: { invite: InviteResp; onDone: () => void
       <div className="flex items-center gap-2">
         <IfInput id={linkId} readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1" />
         <IfButton onClick={async () => {
-          try {
-            const how = await shareOrCopy(url);
-            if (how) setDone(how);
-          } catch { }
+          const how = await shareOrCopy(url);
+          if (how) setDone(how);
         }}>{done === "shared" ? "Shared" : done ? "Copied" : "Copy"}</IfButton>
       </div>
       <EditorFooter><IfButton variant="primary" onClick={onDone}>Done</IfButton></EditorFooter>

@@ -8,7 +8,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 
 
-TOOLS = ["comment_lang.py", "comment_budget.py", "comment_equality.py", "comment_strip.py", "comment_tools.mjs"]
+TOOLS = ["comment_lang.py", "comment_cache.py", "comment_budget.py", "comment_equality.py", "comment_strip.py", "comment_tools.mjs"]
 
 
 PY = '''"""Mod doc."""
@@ -124,6 +124,17 @@ EOT
 '''
 
 
+def _node_modules() -> Path:
+    local = REPO / "app" / "node_modules"
+    if local.exists():
+        return local
+    common = subprocess.check_output(
+        ["git", "-C", str(REPO), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        text=True,
+    ).strip()
+    return Path(common).parent / "app" / "node_modules"
+
+
 @pytest.fixture()
 def repo(tmp_path, monkeypatch):
     monkeypatch.setenv("COMMENT_BASE", "origin/main")
@@ -131,7 +142,7 @@ def repo(tmp_path, monkeypatch):
     for t in TOOLS:
         shutil.copy(REPO / "scripts" / t, tmp_path / "scripts" / t)
     (tmp_path / "app").mkdir()
-    (tmp_path / "app" / "node_modules").symlink_to(REPO / "app" / "node_modules")
+    (tmp_path / "app" / "node_modules").symlink_to(_node_modules())
     (tmp_path / ".gitignore").write_text("__pycache__/\n")
     (tmp_path / "src").mkdir()
     for name, text in {"a.py": PY, "b.tsx": TSX, "c.sh": SH, "d.mjs": JS}.items():

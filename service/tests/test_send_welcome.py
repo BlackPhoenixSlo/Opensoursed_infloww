@@ -521,16 +521,6 @@ async def case_word_restriction_applied_to_sent_welcome():
     assert "meeet" in sent_text and "meet " not in sent_text, sent_text
 
 
-
-async def case_slot_hour_roundtrip():
-    for k in welcome_compose._SLOT_KEYS:
-        h = welcome_compose._slot_hour(k)
-        assert h is not None and welcome_compose._slot_key(h) == k, (k, h)
-    assert welcome_compose._slot_hour("bogus") is None
-    assert welcome_compose._slot_hour(None) is None
-
-
-
 async def _seed_pin(aid: str, pins: dict) -> None:
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, aid)
@@ -2893,7 +2883,6 @@ _harness.run(
     case_welcome_name_resolution_matrix,
     case_random_handle_no_name_greets_with_the_creator_address,
     case_word_restriction_applied_to_sent_welcome,
-    case_slot_hour_roundtrip,
     case_pinned_line_weekday_refresh,
     case_run_uses_pinned_line_no_llm,
     case_run_pin_ships_even_when_activity_blank,

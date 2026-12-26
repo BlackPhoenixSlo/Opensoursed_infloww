@@ -185,9 +185,7 @@ export default function BackupTab() {
         await ifAlert(`Exported available Creators (skipped unreachable: ${missing.join(", ")}).`);
       }
     } catch (e) {
-      if (typeof window !== "undefined") {
-        await ifAlert(`Couldn't download sales backup: ${(e as Error)?.message || "unknown error"}`);
-      }
+      await ifAlert(`Couldn't download sales backup: ${(e as Error)?.message || "unknown error"}`);
     } finally {
       setBusy(false);
     }

@@ -282,8 +282,6 @@ def _clothing_text(fields: dict[str, Any]) -> str:
 
 
 def outfit_colour(fields: dict[str, Any]) -> str:
-    if not isinstance(fields, dict):
-        return ""
     text = _clothing_text(fields)
     if not text.strip():
         return ""
@@ -297,8 +295,6 @@ def outfit_colour(fields: dict[str, Any]) -> str:
 
 
 def garment_class(fields: dict[str, Any]) -> str:
-    if not isinstance(fields, dict):
-        return ""
     text = _clothing_text(fields)
     for name, words in _GARMENT_CLASSES:
         if any(w in text for w in words):
@@ -729,10 +725,6 @@ def _focus(fields: dict) -> set[str]:
     return {_norm(x) for x in (fields.get("body_focus") or []) if _norm(x)}
 
 
-def _shows_breasts_bare(fields: dict) -> bool:
-    return vault_ai_brief.is_bare(fields, "breasts_vis")
-
-
 _PARTNER_FOLDERS = frozenset({"blowjob", "sex_with_partner"})
 
 
@@ -829,7 +821,7 @@ def _lane_tease_10(why: dict, fields: dict, kind: str) -> bool:
         return False
     if _lane_tease_50(why, fields, kind):
         return False
-    return _shows_breasts_bare(fields) and not _shows_genitals(fields)
+    return vault_ai_brief.is_bare(fields, "breasts_vis") and not _shows_genitals(fields)
 
 
 def _lane_tease_50(why: dict, fields: dict, kind: str) -> bool:

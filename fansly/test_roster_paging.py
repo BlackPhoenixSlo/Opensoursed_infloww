@@ -18,6 +18,7 @@ class Roster(StatefulFansly):
     refuses_paging = 0
     later_page: int | None = None
     spoil = None
+    dead = False
 
     def __init__(self, active: int, expired: int = 0, page: int = 2) -> None:
         super().__init__()
@@ -56,6 +57,10 @@ class Roster(StatefulFansly):
 
     def request(self, method, url, params=None, **kw):
         path = url.removeprefix(API_BASE)
+        if path == "/account" and self.dead:
+            refused = FanslyAPIError("GET /account -> 401")
+            refused.session_refused = True
+            raise refused
         later = path == "/subscribers" and "offset" in params
         self.subscribers_page = self.later_page if later and self.later_page else self.first_page
         if later and self.ignores_offset:
@@ -164,6 +169,20 @@ def main() -> int:
     rows, cut = read_all(fake)
     check(len(rows) == 1000 and not cut and len(fake.calls) == 42,
           f"1000 fans at 50 a page: one walk, 22 list and 20 profile reads, got {len(rows)} {cut} {len(fake.calls)}")
+    fake = Roster(1100, page=50)
+    rows, cut = read_all(fake)
+    check(cut and len(fake.reads()) == shim.FanslyShimClient._SUB_ROWS // 49 + 2,
+          f"1100 fans at 50 a page: page cap hit, incomplete, one capped walk, got {cut} {len(fake.reads())}")
+    fake = Roster(900, page=10)
+    rows, cut = read_all(fake)
+    check(len(rows) == 900 and not cut, f"900 fans at 10 a page: the cap counts rows, not pages, got {len(rows)} {cut}")
+    fake = Roster(5)
+    fake.dead = True
+    try:
+        fake.client().subscribers(type="active", limit=0)
+        fails.append("a confirmed session death on profile hydration must raise")
+    except FanslyAPIError as e:
+        check(e.session_refused, f"session death on hydration: raised {e!r}")
     fake = Roster(51, page=50)
     fake.between = [lambda: fake.leave(0)]
     rows, cut = read_all(fake)

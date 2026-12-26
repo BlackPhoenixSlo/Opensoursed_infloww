@@ -30,34 +30,24 @@ def _build_messages_query(
     sender_type: str = "any",
     kind: str = "all",
 ):
+    base_cols = (
+        Message.account_id,
+        Message.fan_id,
+        Message.message_id,
+        Message.body,
+        Message.media_count,
+        Message.price_cents,
+        Message.is_paid,
+        Message.direction,
+        Message.is_tip,
+        Message.created_at,
+        Message.purchased_at,
+        Message.sent_by_employee_id,
+        Message.automation_kind,
+        Message.mass_run_id,
+    )
     if for_csv:
-        q = (
-            select(
-                Message.account_id,
-                Message.fan_id,
-                Message.message_id,
-                Message.body,
-                Message.media_count,
-                Message.price_cents,
-                Message.is_paid,
-                Message.direction,
-                Message.is_tip,
-                Message.created_at,
-                Message.purchased_at,
-                Message.sent_by_employee_id,
-                Message.automation_kind,
-                Message.mass_run_id,
-                Fan.of_username,
-                Fan.of_display_name,
-                Employee.display_name.label("employee_name"),
-            )
-            .select_from(Message)
-            .outerjoin(
-                Fan,
-                and_(Fan.account_id == Message.account_id, Fan.fan_id == Message.fan_id),
-            )
-            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
-        )
+        cols = (*base_cols, Fan.of_username, Fan.of_display_name, Employee.display_name.label("employee_name"))
     else:
         prev = aliased(Message)
         prev_in_at = (
@@ -74,41 +64,23 @@ def _build_messages_query(
             .correlate(Message)
             .scalar_subquery()
         )
-        q = (
-            select(
-                Message.account_id,
-                Message.fan_id,
-                Message.message_id,
-                Message.body,
-                Message.media_count,
-                Message.price_cents,
-                Message.is_paid,
-                Message.direction,
-                Message.is_tip,
-                Message.created_at,
-                Message.purchased_at,
-                Message.sent_by_employee_id,
-                Message.automation_kind,
-                Message.mass_run_id,
-                Message.is_unsent,
-                Message.unsent_at,
-                Message.unsent_reason,
-                case(
-                    (and_(Message.direction == "out", Message.mass_run_id.is_(None)),
-                     prev_in_at),
-                ).label("reply_to_at"),
-                Fan.of_username,
-                Fan.of_display_name,
-                Fan.avatar_url,
-                Employee.display_name.label("employee_name"),
-            )
-            .select_from(Message)
-            .outerjoin(
-                Fan,
-                and_(Fan.account_id == Message.account_id, Fan.fan_id == Message.fan_id),
-            )
-            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+        cols = (
+            *base_cols,
+            Message.is_unsent,
+            Message.unsent_at,
+            Message.unsent_reason,
+            case((and_(Message.direction == "out", Message.mass_run_id.is_(None)), prev_in_at)).label("reply_to_at"),
+            Fan.of_username,
+            Fan.of_display_name,
+            Fan.avatar_url,
+            Employee.display_name.label("employee_name"),
         )
+    q = (
+        select(*cols)
+        .select_from(Message)
+        .outerjoin(Fan, and_(Fan.account_id == Message.account_id, Fan.fan_id == Message.fan_id))
+        .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+    )
 
     if direction == "out" and type_ == "paid":
         q = q.where(text("messages.direction = 'out' AND messages.price_cents > 0"))

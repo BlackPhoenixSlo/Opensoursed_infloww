@@ -158,7 +158,6 @@ def resolved_claims(raw, *, age_claimed: str | None = None,
 def persona_claims_block(raw, *, age_claimed: str | None = None,
                          location_claimed: str | None = None,
                          job_claimed: str | None = None) -> str:
-    rows = parse_persona_claims(raw)
     lines = [f"- {r['label']}: {r['value']}" for r in resolved_claims(
         raw, age_claimed=age_claimed, location_claimed=location_claimed,
         job_claimed=job_claimed)]

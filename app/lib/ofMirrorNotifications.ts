@@ -5,7 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
-import { plain } from "@/lib/ofMirrorDom";
+import { bindMirrorFrame, plain } from "@/lib/ofMirrorDom";
 import { NOTIFICATIONS, notificationsHref, relatedUserOf } from "@/lib/ofMirrorFeedsNotifications";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { bindFeedSearch, type FeedSearchHandlers, feedSearchHandlers, rowsIn } from "@/lib/ofMirrorPost";
@@ -150,18 +150,7 @@ export function useOfNotifications(frameRef: RefObject<HTMLIFrameElement | null>
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on) return;
-    let unbind: (() => void) | undefined;
     const handlers: NotificationsContext["handlers"] = accountId ? feedSearchHandlers(accountId) : null;
-    const bind = () => {
-      unbind?.();
-      const doc = frame.contentDocument;
-      unbind = doc?.body ? bindNotifications(doc, { page, relatedUser, handlers, meId, navigate: (href) => router.push(href) }) : undefined;
-    };
-    if (frame.contentDocument?.readyState === "complete") bind();
-    frame.addEventListener("load", bind);
-    return () => {
-      frame.removeEventListener("load", bind);
-      unbind?.();
-    };
+    return bindMirrorFrame(frame, (doc) => bindNotifications(doc, { page, relatedUser, handlers, meId, navigate: (href) => router.push(href) }));
   }, [frameRef, src, page, on, accountId, relatedUser, meId, router]);
 }

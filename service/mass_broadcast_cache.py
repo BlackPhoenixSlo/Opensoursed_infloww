@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from time import monotonic
 from typing import Any
 
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.engine import get_session
 from db.models import MassBroadcastCache
+from isotime import parse_iso as parse_of_date
 
 log = logging.getLogger("of-relay.mass_broadcast_cache")
 
@@ -41,19 +42,6 @@ async def walk_is_stale(account_id: str, days_back: int, limit: int) -> bool:
         return True
     async with get_session() as s:
         return await _mass_run_after(s, account_id, walk[1])
-
-
-def parse_of_date(s: str | None) -> datetime | None:
-    if not s:
-        return None
-    try:
-        dt = datetime.fromisoformat(s)
-        # UTC-naive: readers assume UTC; host-local astimezone() would skew sent_at on non-UTC boxes.
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-        return dt
-    except (ValueError, TypeError):
-        return None
 
 
 def _row_to_dict(row: MassBroadcastCache) -> dict[str, Any]:

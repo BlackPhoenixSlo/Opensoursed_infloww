@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, or_, select, true, update
 import automation_executor as ax
 from automation_registry import register
 from db.engine import get_session
+from isotime import parse_iso as _parse_item_date
 from db.models import Action, MassBroadcastCache, MassRun, Message, Post, ScheduledJob
 from messages import (
     _queue_body_and_stamp, mark_mass_runs_unsent, mark_queue_copies_unsent,
@@ -245,18 +246,6 @@ async def _sweep_mass_targets(account_id: str, plan: SweepPlan) -> list[dict]:
     return mass_targets(rows)
 
 
-def _parse_item_date(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        d = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    if d.tzinfo is not None:
-        d = (d - d.utcoffset()).replace(tzinfo=None)
-    return d
-
-
 @dataclass(frozen=True)
 class _PageCursor:
     end_cursor: datetime
@@ -393,18 +382,22 @@ async def _reapply_recent_unsends(account_id: str) -> int:
     return flipped
 
 
-async def _flip_cache_canceled(account_id: str, queue_id: int) -> int:
+async def _flip_cache(account_id: str, queue_id: int, guard, **values) -> int:
     async with get_session() as s:
         res = await s.execute(
             update(MassBroadcastCache)
             .where(
                 MassBroadcastCache.account_id == str(account_id),
                 MassBroadcastCache.queue_id == int(queue_id),
-                MassBroadcastCache.is_canceled.is_(False),
+                guard,
             )
-            .values(is_canceled=True, can_unsend=False, unsend_seconds=0)
+            .values(can_unsend=False, unsend_seconds=0, **values)
         )
     return res.rowcount or 0
+
+
+async def _flip_cache_canceled(account_id: str, queue_id: int) -> int:
+    return await _flip_cache(account_id, queue_id, MassBroadcastCache.is_canceled.is_(False), is_canceled=True)
 
 
 def _queue_gone(e: OFAPIError) -> bool:
@@ -414,17 +407,7 @@ def _queue_gone(e: OFAPIError) -> bool:
 
 
 async def _flip_cache_unsendable(account_id: str, queue_id: int) -> int:
-    async with get_session() as s:
-        res = await s.execute(
-            update(MassBroadcastCache)
-            .where(
-                MassBroadcastCache.account_id == str(account_id),
-                MassBroadcastCache.queue_id == int(queue_id),
-                MassBroadcastCache.can_unsend.is_(True),
-            )
-            .values(can_unsend=False, unsend_seconds=0)
-        )
-    return res.rowcount or 0
+    return await _flip_cache(account_id, queue_id, MassBroadcastCache.can_unsend.is_(True))
 
 
 async def _flip_post_deleted(

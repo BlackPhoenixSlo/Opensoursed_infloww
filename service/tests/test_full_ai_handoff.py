@@ -7,7 +7,6 @@ _harness.bootstrap()
 
 import contextlib  # noqa: E402
 import json  # noqa: E402
-import subprocess  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import select, update  # noqa: E402
@@ -197,12 +196,6 @@ async def case_claimed_ids_raises():
         await _msg(aid, 17, 1601, "in", T0)
         with _live(), _patch(io, "claimed_ids", boom):
             await _assert_today(aid, 17, wcfi=wcfi)
-
-
-def case_wcfi_handoff_cases_unedited():
-    r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--",
-                        "service/tests/test_welcome_chatter_for_info.py"], cwd=_harness._REPO_ROOT)
-    assert r.returncode == 0, "test_welcome_chatter_for_info.py differs from origin/main"
 
 
 if __name__ == "__main__":

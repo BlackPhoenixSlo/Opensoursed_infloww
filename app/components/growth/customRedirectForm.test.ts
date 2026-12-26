@@ -12,10 +12,9 @@ describe("redirectFormReducer", () => {
     const s = run([{ type: "fail", err: "x" }, { type: "edit", field: "target", value: "ofl.ink/a" }]);
     expect(s).toEqual({ ...INITIAL_FORM, target: "ofl.ink/a" });
   });
-  it("setBotCheck toggles; reset clears everything", () => {
+  it("setBotCheck toggles", () => {
     const s = run([{ type: "edit", field: "name", value: "N" }, { type: "setBotCheck", on: true }]);
     expect(s.botCheck).toBe(true);
-    expect(redirectFormReducer(s, { type: "reset" })).toBe(INITIAL_FORM);
   });
 });
 

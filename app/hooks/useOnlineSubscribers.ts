@@ -2,7 +2,7 @@
 
 
 import { useCallback, useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
-import { queryOptions, skipToken, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { useFallbackPlatform } from "@/lib/platform";
 import { useAccountRows } from "@/hooks/useAccountRow";
@@ -74,10 +74,10 @@ function releaseSlot() {
   else inFlight--;
 }
 
-function onlineSubscribersQuery(accountId: string | null, refetchInterval?: number) {
+function onlineSubscribersQuery(accountId: string) {
   return queryOptions({
     queryKey: onlineSubscribersKey(accountId),
-    queryFn: accountId ? async ({ signal }): Promise<OnlineQueryData> => {
+    queryFn: async ({ signal }): Promise<OnlineQueryData> => {
       await takeSlot(signal);
       let resp: OnlineIdsResp | undefined;
       try {
@@ -99,24 +99,13 @@ function onlineSubscribersQuery(accountId: string | null, refetchInterval?: numb
         ids: new Set(ids), fans, hasMore: !!resp?.capped, retryMs,
         partial: !!resp?.partial, refreshing: !!resp?.refreshing, writtenAt,
       };
-    } : skipToken,
+    },
     staleTime: ONLINE_REFETCH_MS - 10_000,
     gcTime: ONLINE_ROSTER_MAX_AGE_MS,
-    // eslint-disable-next-line local/no-fixed-polling -- caller's rate; OF online status has no relay event
-    refetchInterval: (q) => q.state.data?.retryMs ?? refetchInterval,
+    // eslint-disable-next-line local/no-fixed-polling -- OF online status has no relay event
+    refetchInterval: (q) => q.state.data?.retryMs ?? ONLINE_REFETCH_MS,
     retry: false,
   });
-}
-
-function useSupportedOnlineQuery(accountId: string | null, refetchInterval?: number) {
-  const supported = useCanOrFallback(accountId, "online_subscribers");
-  return onlineSubscribersQuery(supported ? accountId : null, refetchInterval);
-}
-
-export function useOnlineSubscribers(accountId: string | null, refetchInterval?: number) {
-  const query = useQuery(useSupportedOnlineQuery(accountId, refetchInterval));
-  const roster = pickRoster(query);
-  return { roster, ids: roster?.ids, isError: query.isError };
 }
 
 export function useOnlineFanMembership(accountId: string | null, fanId: string | null): boolean {
@@ -269,7 +258,7 @@ export function useOnlineRosters(accountIds: readonly string[], now = Date.now()
     return { accountId, roster: pickRoster(results[i]), isError, isFetching, refetch };
   }), [supported]);
   const results = useQueries({
-    queries: supported.map((aid) => onlineSubscribersQuery(aid, ONLINE_REFETCH_MS)),
+    queries: supported.map((aid) => onlineSubscribersQuery(aid)),
     combine,
   });
   useEffect(() => () => {
@@ -292,10 +281,6 @@ export function useOnlineRosters(accountIds: readonly string[], now = Date.now()
 
 function pickRoster({ data, isError }: { data?: OnlineQueryData; isError: boolean }): OnlineSubscribers | undefined {
   return !isError && data?.ids ? data : undefined;
-}
-
-export function onlineCountLabel(d: OnlineSubscribers): string {
-  return `${d.ids.size}${d.hasMore || d.partial ? "+" : ""}`;
 }
 
 export function onlineRostersLabel(rosters: readonly OnlineRoster[], now: number): string | null {
