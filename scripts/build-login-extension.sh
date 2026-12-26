@@ -18,6 +18,12 @@ if [[ -n "$untracked" ]]; then
   exit 2
 fi
 
+dirty=$(git -C "$SRC" diff --name-only HEAD -- . ':(exclude)README.md')
+if [[ -n "$dirty" ]]; then
+  printf 'uncommitted change, commit it first: %s\n' $dirty >&2
+  exit 2
+fi
+
 FILES=()
 while IFS= read -r f; do
   [[ "$f" == README.md ]] || FILES+=("$f")

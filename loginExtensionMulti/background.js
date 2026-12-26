@@ -138,6 +138,7 @@ async function readFanslyLogin() {
 
 const PLATFORMS = {
   onlyfans: {
+    siteName: "OnlyFans",
     store: "accounts",
     captureKey: "lastCapture",
     baseUrl: OF_BASE_URL,
@@ -149,6 +150,7 @@ const PLATFORMS = {
     writeSession: (material) => restoreOfCookies(material.cookies),
   },
   fansly: {
+    siteName: "Fansly",
     store: "fanslyAccounts",
     captureKey: "lastFanslyCapture",
     baseUrl: FANSLY_BASE_URL,
@@ -165,20 +167,24 @@ async function readSession(p, id) {
   return live && live.id === String(id) ? live.session : null;
 }
 
-async function ofCookiesFor(id) {
-  const live = await readOfLogin();
-  if (!live) throw new Error("Not signed in to OnlyFans. Sign in, then copy");
-  if (live.id !== String(id)) throw new Error("This tab's login changed. Reload OnlyFans, then copy");
-  return live.session.cookies;
+async function liveSessionFor(p, id) {
+  const live = await p.readLogin();
+  if (!live) throw new Error(`Not signed in to ${p.siteName}. Sign in, then copy`);
+  if (live.id !== String(id)) throw new Error(`This tab's login changed. Reload ${p.siteName}, then copy`);
+  return live.session;
+}
+
+function serialQueue() {
+  let tail = Promise.resolve();
+  return (job) => {
+    const run = tail.then(job);
+    tail = run.catch(() => {});
+    return run;
+  };
 }
 
 // One at a time: each job reads a whole map, changes it and writes it back. A queued job must not enqueue and wait.
-let accountQueue = Promise.resolve();
-function enqueue(job) {
-  const run = accountQueue.then(job);
-  accountQueue = run.catch(() => {});
-  return run;
-}
+const enqueue = serialQueue();
 
 
 function labelFrom(capture) {
@@ -235,7 +241,7 @@ async function dropCapture(p, accountId) {
 
 
 async function snapshotAccount(p, { explicit = false } = {}) {
-  const state = await chrome.storage.local.get([p.captureKey, p.store, "forgotten"]);
+  const state = await chrome.storage.local.get([p.captureKey, p.store]);
   const capture = state[p.captureKey];
   const accounts = state[p.store] || {};
   const accountId = p.idOf(capture);
@@ -244,8 +250,7 @@ async function snapshotAccount(p, { explicit = false } = {}) {
   // An older build filed rows under the literal "undefined"; never create or resurrect one.
   if (id === "undefined" || id === "null") return null;
 
-  const forgotten = state.forgotten || {};
-  const isForgotten = id in (forgotten[p.store] || {});
+  const isForgotten = id in (await getTombstones(p));
   if (isForgotten && !explicit) return null;
 
   const prev = accounts[id] || {};
@@ -259,8 +264,8 @@ async function snapshotAccount(p, { explicit = false } = {}) {
     session: material,
     savedAt: new Date().toISOString(),
   };
-  if (isForgotten) delete forgotten[p.store][id];
-  await chrome.storage.local.set({ [p.store]: accounts, ...(isForgotten ? { forgotten } : {}) });
+  await chrome.storage.local.set({ [p.store]: accounts });
+  if (isForgotten) await clearTombstone(p, id);
   return id;
 }
 
@@ -378,9 +383,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !sender.url?.startsWith("chrome-extension://")) return;
 
   if (msg.type === "getCookies") {
-    ofCookiesFor(msg.userId)
-      .then((cookies) => sendResponse({ cookies }))
+    liveSessionFor(PLATFORMS.onlyfans, msg.userId)
+      .then(({ cookies }) => sendResponse({ cookies }))
       .catch((err) => sendResponse({ cookies: [], error: String(err?.message || err) }));
+    return true;
+  }
+
+  if (msg.type === "checkFanslyLogin") {
+    liveSessionFor(PLATFORMS.fansly, msg.accountId)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
 
@@ -436,10 +448,7 @@ for (const p of Object.values(PLATFORMS)) {
       const { [p.captureKey]: capture, [p.store]: accounts = {} } = await chrome.storage.local.get([p.captureKey, p.store]);
       const accountId = p.idOf(capture);
       if (!accountId) return;
-      const id = String(accountId);
-      // Forgotten while still signed in: the tab keeps publishing; skip until the user saves it again.
-      if ((await getTombstones(p))[id]) return;
-      const prev = accounts[id];
+      const prev = accounts[String(accountId)];
       const gainsLabel = prev && !prev.label && !!labelFrom(capture);
       // Re-snapshot at most every 30 s per row, except a bare-id row that just gained its handle.
       const stale = !prev || Date.now() - new Date(prev.savedAt).getTime() > 30_000;
@@ -478,11 +487,7 @@ async function dropPrivacy() {
   await chrome.storage.local.remove(["lastPrivacyCapture"]);
 }
 
-let privacyQueue = Promise.resolve();
-function onPrivacyQueue(job) {
-  privacyQueue = privacyQueue.catch(() => {}).then(job);
-  return privacyQueue;
-}
+const onPrivacyQueue = serialQueue();
 const enablePrivacy = () => onPrivacyQueue(registerPrivacy);
 const disablePrivacy = () => onPrivacyQueue(dropPrivacy);
 

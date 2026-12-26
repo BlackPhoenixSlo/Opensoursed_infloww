@@ -18,6 +18,7 @@ folder.
 2. The content script lifts the session out of `localStorage`
    (`session_active_session` + `device_device_id`) — no signing needed.
 3. **Copy Fansly session** → gives you the exact JSON the relay stores.
+   Copy refuses when the Fansly tab is signed out or signed in to another account than the capture.
 4. On the relay's Creators page, open **Connect Fansly**, paste the copied
    JSON into the box, and click **Connect Fansly account**. (That card POSTs to
    `/admin/session/fansly` for you.)
@@ -44,7 +45,7 @@ Every blob has `platform`, `accountId` (string or `null`), `user_agent`, `accept
 | --- | --- | --- |
 | `mym` | `cognito` (Amplify tokens), `cookies` | tokens present, id from `api.mym.fans/creators/me` |
 | `justforfans` | `cookies` | cookie `jffUserID` is not `0` |
-| `loyalfans` | `token` (cookie `NEXOSESSION`), `cookies` | cookie present |
+| `loyalfans` | `token` (cookie `NEXOSESSION`), `cookies` | cookie present; a guest may have one too, so the popup warns |
 | `manyvids` | `cookies` | id from `api.manyvids.com/auth/viewer/v1` |
 | `passes` | `access_token`, `refresh_token`, `device` | token present, id = JWT `sub` |
 | `subs` | `cookies` (next-auth) | `subs.com/api/auth/session` has a user |

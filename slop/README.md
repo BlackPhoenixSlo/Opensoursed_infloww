@@ -1512,7 +1512,8 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   median overlapped vs quiet within 10 % with none queued, no cold-paint regression vs `--set baseline=a.json,b.json`
   (2 main runs; none = `capture_only`). Numbers in `bench.json`.
 - `2026-12-26-chat-open-bench` (`OF_WIRE`, UI, prod build behind `lib/wan.py`'s edge, desktop + phone, `--net si`
-  default, a measurement without checks): cold inbox, warm reload, chat click, chat of another Creator,
+  default; 5 checks over every rep: each rep ran, no 5xx, inbox rows painted, live OF message on click/direct (and switch on
+  desktop), peek-only background reads): cold inbox, warm reload, chat click, chat of another Creator,
   `/messages-pro/{acct}/{fan}` deep link: first paint, first named row, first saved message, first message only OF
   has, unread warms, requests, OF calls, plus the loopback time of each relay read. `--set reps=3`; medians per
   viewport and flow in `bench.json`.

@@ -107,6 +107,7 @@ const EXTRA_PLATFORMS = [
     url: "https://www.loyalfans.com/login",
     origins: ["*://www.loyalfans.com/*", "*://loyalfans.com/*"],
     cookieDomain: "loyalfans.com",
+    unchecked: true,
     read(cookies) {
       const token = cookieValue(cookies, "NEXOSESSION");
       if (!token) throw notSignedIn(this);
@@ -261,7 +262,7 @@ function initExtras() {
     row.className = "acct-row";
     row.innerHTML =
       `<div class="id"><span class="handle">${escapeHtml(p.label)}</span>` +
-      (p.unchecked ? `<span class="sub-id" style="white-space:normal">Copies everything this site stored in Chrome: all its cookies and page data</span>` : "") +
+      (p.unchecked && p.storage ? `<span class="sub-id" style="white-space:normal">Copies everything this site stored in Chrome: all its cookies and page data</span>` : "") +
       `</div>` +
       `<button data-key="${p.key}">Copy session</button>`;
     list.appendChild(row);

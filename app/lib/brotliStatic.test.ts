@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const { compress, install } = createRequire(import.meta.url)("./brotliStatic.js") as {
   compress: (dist: string) => Promise<void>;
-  install: (dist: string) => void;
+  install: (dist: string) => () => void;
 };
 
 const JS = "export const hello = 1;\n".repeat(200);
@@ -20,6 +20,7 @@ const BIG = "/_next/static/chunks/big.js";
 const NEXT = "served by next";
 let dist: string;
 let server: http.Server;
+let uninstall: () => void;
 
 function get(url: string, headers: http.OutgoingHttpHeaders = {}, method = "GET") {
   return new Promise<{ status?: number; headers: http.IncomingHttpHeaders; body: Buffer }>((ok, no) => {
@@ -44,10 +45,13 @@ beforeAll(async () => {
   writeFileSync(path.join(dist, "static/chunks/big.js.br"), Buffer.alloc(32 * 1024 * 1024));
   server = http.createServer((_, res) => res.end(NEXT)).listen(0, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
+  writeFileSync(path.join(dist, "secret.js"), JS);
+  writeFileSync(path.join(dist, "secret.js.br"), zlib.brotliCompressSync(JS));
   install(dist);
-  install(dist);
+  uninstall = install(dist);
 });
 afterAll(() => {
+  uninstall();
   server.close();
   rmSync(dist, { recursive: true, force: true });
 });
@@ -104,7 +108,9 @@ describe("brotli static files", () => {
     ["a font", "/_next/static/media/font.woff2", { "accept-encoding": "br" }, "GET"],
     ["a page", "/messages-pro", { "accept-encoding": "br" }, "GET"],
     ["a broken escape", "/_next/static/%E0%A4%A", { "accept-encoding": "br" }, "GET"],
-    ["a climb out of static", "/_next/static/../BUILD_ID", { "accept-encoding": "br" }, "GET"],
+    ["a climb out of static", "/_next/static/../secret.js", { "accept-encoding": "br" }, "GET"],
+    ["an escaped climb out of static", "/_next/static/%2e%2e/secret.js", { "accept-encoding": "br" }, "GET"],
+    ["an escaped slash out of static", "/_next/static/..%2fsecret.js", { "accept-encoding": "br" }, "GET"],
     ["a POST", CHUNK, { "accept-encoding": "br" }, "POST"],
   ])("leaves %s to Next", async (_, url, headers, method) => {
     const res = await get(url, headers, method);

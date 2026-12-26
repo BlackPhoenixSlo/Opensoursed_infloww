@@ -501,9 +501,15 @@ async function initFansly() {
   });
 
   $("fansly-copy-btn").addEventListener("click", async () => {
-    if (!fanslyCapture) return;
+    const capture = fanslyCapture;
+    if (!capture) return;
+    const resp = await send({ type: "checkFanslyLogin", accountId: capture.accountId });
+    if (untrusted(resp)) {
+      showToast(reasonOf(resp), "err");
+      return;
+    }
     await copyToClipboard(
-      fanslySessionJson(fanslyCapture),
+      fanslySessionJson(capture),
       "Fansly session copied — paste it on the relay's Creators page (Fansly)"
     );
   });

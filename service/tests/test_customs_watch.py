@@ -594,4 +594,25 @@ async def case_a_blast_in_html_variants_is_still_a_blast():
         "overwritten onto the normalised key instead of summed"
 
 
+async def case_a_thread_without_order_talk_never_counts_the_whole_account():
+    import customs_api
+    from sqlalchemy import event
+    from db.engine import engine
+    aid = "cw_order_none"
+    await _say(aid, 1, datetime(2026, 9, 1, 10, 0), "in", "<p>good morning, how did you sleep</p>", mid=1)
+    await _say(aid, 1, datetime(2026, 9, 2, 10, 0), "out", "<p>like a baby, thinking of you</p>", mid=2)
+    seen: list[str] = []
+
+    def grab(_c, _cur, sql, *_):
+        seen.append(sql)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", grab)
+    try:
+        res = await customs_api.customs_order(account_id=aid, fan_id=1)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", grab)
+    assert res["count"] == 0 and res["reason"], res
+    assert not [q for q in seen if "GROUP BY" in q], seen
+
+
 _harness.run()

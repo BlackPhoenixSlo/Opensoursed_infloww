@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import base64
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,7 +24,7 @@ const out = jobs.map(({ key, cookies, page }) => {
     return { probe: p.probe?.(cookies) || null, blob: buildSession(p, cookies, { local: {}, session: {}, languages: ["fr-FR", "en"], userAgent: "UA", ...page }) };
   } catch (e) { return { error: e.message }; }
 });
-console.log(JSON.stringify({ table: EXTRA_PLATFORMS.map((p) => [p.key, p.origins]), out }));
+console.log(JSON.stringify({ table: EXTRA_PLATFORMS.map((p) => [p.key, p.origins, p.cookieDomain || null]), out }));
 """
 
 
@@ -66,10 +67,25 @@ def case_permissions_are_exactly_the_ones_the_code_uses():
     assert MANIFEST["permissions"] == ["storage", "cookies", "scripting", "clipboardWrite"]
 
 
+def _shipped_list(file: str, const: str) -> list:
+    return json.loads(re.search(rf"const {const} = (\[[^\]]*\]);", (EXT / file).read_text()).group(1))
+
+
 def case_optional_hosts_are_exactly_what_the_popup_asks_for():
-    asked = {o for _, origins in _run()["table"] for o in origins}
-    privacy = {"https://privacy.com.br/*", "https://*.privacy.com.br/*"}
-    assert set(MANIFEST["optional_host_permissions"]) == asked | privacy
+    asked = {o for _, origins, _ in _run()["table"] for o in origins}
+    privacy = _shipped_list("background.js", "PRIVACY_HOSTS")
+    assert _shipped_list("popup.js", "origins") == privacy
+    assert set(MANIFEST["optional_host_permissions"]) == asked | set(privacy)
+
+
+def case_every_cookie_domain_is_inside_an_origin_of_its_row():
+    def covers(origin: str, domain: str) -> bool:
+        host = origin.split("://", 1)[1].split("/", 1)[0]
+        return host == domain or (host.startswith("*.") and ("." + domain).endswith("." + host[2:]))
+    rows = [(k, d, o) for k, o, d in _run()["table"] if d]
+    assert rows, "no row reads cookies"
+    bad = [(k, d) for k, d, origins in rows if not any(covers(o, d) for o in origins)]
+    assert bad == [], f"cookieDomain outside the row's origins: {bad}"
 
 
 def case_each_platform_copies_its_own_session():

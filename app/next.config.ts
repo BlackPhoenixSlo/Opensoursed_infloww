@@ -124,13 +124,19 @@ function listDir(dir: string): string[] {
 
 interface BrotliStatic {
   compress: (dist: string) => Promise<void>;
-  install: (dist: string) => void;
+  install: (dist: string) => () => void;
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const brotliStatic = () => require("./lib/brotliStatic.js") as BrotliStatic;
 
 export default function config(phase: string): NextConfig {
-  if (phase === PHASE_PRODUCTION_SERVER) brotliStatic().install(path.join(__dirname, nextConfig.distDir!));
+  if (phase === PHASE_PRODUCTION_SERVER) {
+    try {
+      brotliStatic().install(path.join(__dirname, nextConfig.distDir!));
+    } catch (err) {
+      console.error(`brotli-static: off: ${err}`);
+    }
+  }
   // Dev/build only: `next start` (Docker runner has no lib/pluginBarrel.js) loads this file too.
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports

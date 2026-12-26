@@ -221,6 +221,23 @@ def case_signed_out_onlyfans_copies_nothing():
     """)
 
 
+def case_fansly_copy_needs_the_live_login_of_the_capture():
+    _js(r"""
+    const w = world({ store: { lastFanslyCapture: fanslyCap("A") }, tabs: [FANSLY_TAB()] });
+    const ui = await w.popup();
+    for (const [live, want] of [[null, /^Not signed in to Fansly/], [blob("B"), /^This tab's login changed. Reload Fansly/]]) {
+      if (live) w.page[KEY] = live;
+      await ui.$("fansly-copy-btn").click();
+      assert.deepEqual(ui.clip, []);
+      assert.match(ui.toast(), want);
+    }
+    w.page[KEY] = blob("A");
+    await ui.$("fansly-copy-btn").click();
+    assert.equal(JSON.parse(ui.clip[0]).token, "tok-A");
+    assert.equal(w.page[KEY], blob("A"));
+    """)
+
+
 def case_fansly_save_needs_the_live_login_and_clears_nothing_without_it():
     _js(r"""
     for (const live of [null, blob("B"), "{broken tok-B"]) {
@@ -542,7 +559,8 @@ def case_a_reload_that_fails_is_reported():
 
 def case_a_failed_copy_says_so():
     _js(r"""
-    const w = world({ store: { lastFanslyCapture: fanslyCap("A") } });
+    const w = world({ store: { lastFanslyCapture: fanslyCap("A") }, tabs: [FANSLY_TAB()] });
+    w.page[KEY] = blob("A");
     const ui = await w.popup();
     ui.clipboardWorks = false;
     for (const [works, want] of [[false, /Couldn't copy/], ["throws", /Couldn't copy/], [true, /copied/]]) {
@@ -556,7 +574,8 @@ def case_a_failed_copy_says_so():
 
 def case_an_automatic_toast_does_not_hide_an_error():
     _js(r"""
-    const w = world({ store: { lastFanslyCapture: fanslyCap("A") } });
+    const w = world({ store: { lastFanslyCapture: fanslyCap("A") }, tabs: [FANSLY_TAB()] });
+    w.page[KEY] = blob("A");
     const ui = await w.popup();
     ui.clipboardWorks = ui.execWorks = false;
     await ui.$("fansly-copy-btn").click();
@@ -634,8 +653,8 @@ def case_the_worker_does_not_answer_a_page():
 
 def case_extra_platforms_read_page_storage_only_where_the_copy_uses_it():
     _js(r"""
-    const run = async (key, url, probe) => {
-      const w = world({ tabs: [{ id: 9, url, windowId: 1 }] });
+    const run = async (key, url, probe, jar = []) => {
+      const w = world({ tabs: [{ id: 9, url, windowId: 1 }], jar });
       Object.assign(w.page, { "access-token": "tok", deviceToken: "d", other: "o" });
       w.probe = probe || "{}";
       const seen = [];
@@ -658,6 +677,10 @@ def case_extra_platforms_read_page_storage_only_where_the_copy_uses_it():
     assert.deepEqual(JSON.parse(fanfix.ui.clip[0]).session_storage, { sess_key: "sv" });
     assert.equal(JSON.parse(fanfix.ui.clip[0]).local_storage.other, "o");
     assert.match(fanfix.row, /Copies everything/);
+    const loyal = await run("loyalfans", "https://www.loyalfans.com/", null, [cookie("NEXOSESSION", "n")]);
+    assert.equal(JSON.parse(loyal.ui.clip[0]).token, "n");
+    assert.match(loyal.ui.toast(), /Only works if that tab was signed in/);
+    assert.doesNotMatch(loyal.row, /everything/);
     """)
 
 

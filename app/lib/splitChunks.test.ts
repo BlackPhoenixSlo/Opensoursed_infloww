@@ -16,6 +16,7 @@ type Compile = (cfg: object, cb: (err: Error | null, stats: { compilation: Compi
 type Hook = (cfg: object, ctx: { dev: boolean; isServer: boolean }) => { optimization: { splitChunks: unknown } };
 
 const PAGES = Array.from({ length: 9 }, (_, i) => `p${i}`);
+const buildId = process.env.NEXT_PUBLIC_BUILD_ID;
 const hook = () => config(PHASE_PRODUCTION_BUILD).webpack as unknown as Hook;
 let dir: string;
 const chunksOf: Record<string, string[]> = {};
@@ -45,7 +46,11 @@ beforeAll(async () => {
     chunksOf[path.basename(m.resource ?? "", ".js")] = chunkGraph.getModuleChunks(m).map((c) => c.name ?? "unnamed");
   }
 });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+  if (buildId === undefined) delete process.env.NEXT_PUBLIC_BUILD_ID;
+  else process.env.NEXT_PUBLIC_BUILD_ID = buildId;
+});
 
 it("ships a layout module and a small widely shared module once, in the shell chunk", () => {
   expect(chunksOf.layoutDep).toEqual(["shell"]);
@@ -67,12 +72,14 @@ it("production uses webpack: Turbopack copies shared modules into many chunks an
   expect((require("../package.json") as { scripts: { build: string } }).scripts.build).toMatch(/--webpack$/);
 });
 
-it("no app module is imported only for its side effects, so package.json may let webpack drop unused ones", () => {
+it("package.json marks only CSS as side-effectful, and no app source imports anything else just for its side effects", () => {
   expect((require("../package.json") as { sideEffects: string[] }).sideEffects).toEqual(["*.css"]);
   const root = path.resolve(__dirname, "..");
-  const bare = ["app", "components", "contexts", "hooks", "lib", "plugins"].flatMap((d) =>
-    readdirSync(path.join(root, d), { recursive: true, encoding: "utf8" })
-      .filter((f) => /\.(tsx?|js)$/.test(f) && !/\.test\./.test(f))
-      .flatMap((f) => [...readFileSync(path.join(root, d, f), "utf8").matchAll(/^import\s+["']([^"']+)["']/gm)].map((m) => m[1])));
+  const skip = new Set(["node_modules", ".next", "out", "dist", "public"]);
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? (skip.has(e.name) ? [] : walk(path.join(dir, e.name))) : [path.join(dir, e.name)]);
+  const bare = walk(root)
+    .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/\.test\.|^vitest\.|\.d\.[cm]?ts$/.test(path.basename(f)))
+    .flatMap((f) => [...readFileSync(f, "utf8").matchAll(/^\s*import\s*(?:\{\s*\}\s*from\s*)?["']([^"']+)["']/gm)].map((m) => m[1]));
   expect(bare.filter((s) => !s.endsWith(".css"))).toEqual([]);
 });

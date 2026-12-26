@@ -76,16 +76,22 @@ function serve(files, req, res) {
 }
 
 let files = null;
+let uninstall = () => {};
 
 // `next start` only gzips on the fly, has no hook for static files, and creates its server before it loads the config.
 function install(dist) {
   const first = files === null;
   files = index(dist);
-  if (!first) return;
+  if (!first) return uninstall;
   const emit = http.Server.prototype.emit;
   http.Server.prototype.emit = function (event, req, res) {
     return (event === "request" && serve(files, req, res)) || emit.apply(this, arguments);
   };
+  uninstall = () => {
+    http.Server.prototype.emit = emit;
+    files = null;
+  };
+  return uninstall;
 }
 
 module.exports = { compress, install };

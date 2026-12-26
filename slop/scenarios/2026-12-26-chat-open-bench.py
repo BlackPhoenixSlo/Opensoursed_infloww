@@ -653,6 +653,7 @@ async def run(ctx) -> None:
     base_url = edge.url if edge else ctx.app
     extra_args = list(edge.chrome_args) if edge else []
     browser_results: dict[str, dict] = {}
+    runs: list[tuple[str, dict]] = []
     pumps_info: dict[str, dict] = {}
     samples: list[dict] = []
     creator_ids = {c["id"] for c in cs}
@@ -688,6 +689,7 @@ async def run(ctx) -> None:
                             ctx, browser, base_url, vp, net_prof, opened, fake,
                         )
                         browser_results[vp] = vp_res
+                        runs.append((vp, vp_res))
                         samples.append({"rep": rep, "vp": vp, "load": round(os.getloadavg()[0], 1), **{fn: _scalars(fv) for fn, fv in vp_res.items()}})
             finally:
                 await browser.close()
@@ -728,28 +730,33 @@ async def run(ctx) -> None:
 
     bad_5xx = [
         (vp, fn, q["status"], q["path"])
-        for vp, flows in browser_results.items()
+        for vp, flows in runs
         for fn, fv in flows.items()
         for q in fv["reqs"]
         if (q["status"] or 0) >= 500
     ]
+    ctx.check("every rep measured on desktop and phone", reps > 0 and len(runs) == 2 * reps, runs=len(runs), reps=reps)
     ctx.check("no 5xx on any browser request", not bad_5xx, bad=bad_5xx[:10])
     ctx.check(
         "inbox painted rows on desktop and phone",
-        all(browser_results[vp]["inbox_cold"]["chat_rows"] > 0 for vp in ("desktop", "phone")),
+        all(flows["inbox_cold"]["chat_rows"] > 0 for _, flows in runs),
     )
     ctx.check(
         "chat open painted live OF message on click, switch, and direct (desktop + phone)",
         all(
-            browser_results[vp][fn]["has_live_of"]
-            for vp in ("desktop", "phone")
+            flows[fn]["has_live_of"]
+            for _, flows in runs
             for fn in ("chat_click", "chat_direct")
-        ) and browser_results["desktop"].get("chat_switch", {}).get("has_live_of", False),
+        ) and all(
+            flows.get("chat_switch", {}).get("has_live_of", False)
+            for vp, flows in runs
+            if vp == "desktop"
+        ),
     )
     non_peek_inbox = [
         (vp, c)
-        for vp in ("desktop", "phone")
-        for c in browser_results[vp]["inbox_cold"]["of_calls"]
+        for vp, flows in runs
+        for c in flows["inbox_cold"]["of_calls"]
         if c["route"] == "GET /api2/v2/chats/{id}/messages" and "filter=pinned" not in c["query"] and not c["is_peek"]
     ]
     ctx.check(

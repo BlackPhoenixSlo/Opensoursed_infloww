@@ -8,7 +8,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from automation_executor import _strip_html  # noqa: E402
 from customs_decide import (  # noqa: E402
     _Msg, _whole_messages, blast_counts, brief_msgs, brief_skip_reason,
-    order_span,
+    needs_blast_counts, order_span,
 )
 
 T0 = datetime(2026, 9, 1, 10, 0)
@@ -92,6 +92,21 @@ def case_blast_variants():
     msgs = [_m(1, "in", "can you do a custom for me"), _m(2, "out", key)]
     assert _texts(order_span(msgs, blast)) == ["can you do a custom for me"]
     assert key in _texts(order_span(msgs, {key: 1}))
+
+
+def case_blast_counts_are_read_only_when_a_line_depends_on_them():
+    ask = _m(2, "in", "can you do a custom for me")
+    ours = "twelve chars and more"
+    for want, msgs in (
+        (False, []),
+        (False, [_m(1, "in", "hi babe, how are you"), _m(2, "out", ours)]),
+        (False, [_m(1, "out", ours), ask, _m(3, "in", "five minutes please")]),
+        (False, [ask, _m(3, "out", "elevenchars"), _m(4, "out", "", tip=True)]),
+        (True, [ask, _m(3, "out", ours)]),
+    ):
+        assert needs_blast_counts(msgs) is want, msgs
+        if not want:
+            assert order_span(msgs, {}) == order_span(msgs, {ours: 9}), msgs
 
 
 def case_long_thread_reaches_brief_whole():

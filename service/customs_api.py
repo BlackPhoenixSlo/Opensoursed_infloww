@@ -17,7 +17,7 @@ from stats_window import report_scope_ids
 from automations import _customs
 from customs_decide import (
     _Msg, _whole_messages, blast_counts, brief_msgs, brief_skip_reason, is_his_line,
-    order_span,
+    needs_blast_counts, order_span,
 )
 from db.engine import get_session
 from db.models import Account, AutomationRule, Fan, Message, Transaction
@@ -471,19 +471,19 @@ async def customs_order(
             .order_by(Message.created_at.desc())
             .limit(_ORDER_SEARCH_MAX)
         )).all()
-        rows = list(reversed(rows))
+        msgs = [_Msg(int(mid), direction, _strip_html(body or "").strip(),
+                     created, bool(is_tip))
+                for mid, direction, body, created, is_tip in reversed(rows)]
 
-        blast = blast_counts((await s.execute(
+        blast: dict[str, int] = {}
+        if needs_blast_counts(msgs):
+            blast = blast_counts((await s.execute(
                 select(Message.body, func.count(func.distinct(Message.fan_id)))
                 .where(Message.account_id == str(account_id),
                        Message.direction == "out",
                        Message.is_unsent.is_(False))
                 .group_by(Message.body)
-        )).all(), _strip_html)
-
-    msgs = [_Msg(int(mid), direction, _strip_html(body or "").strip(),
-                 created, bool(is_tip))
-            for mid, direction, body, created, is_tip in rows]
+            )).all(), _strip_html)
 
     return order_span(msgs, blast)
 
