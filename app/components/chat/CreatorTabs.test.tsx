@@ -230,6 +230,28 @@ describe("CreatorTabs", () => {
     expect(list.className).not.toContain("mask-image");
   });
 
+  it("switching to an off-screen tab scrolls only the strip so the tab is in view", async () => {
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const max = strip().getByRole("tab", { name: "Max Creator" });
+    const list = screen.getByRole("tablist", { name: "Creator tabs" });
+    const rect = (el: HTMLElement, left: number, right: number) =>
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue({ left, right } as DOMRect);
+    rect(list, 100, 300);
+    rect(max, 340, 412);
+    rect(zed, 20, 92);
+    await userEvent.click(max);
+    expect(scopeText()).toBe(`model:${MAX}`);
+    expect(list.scrollLeft).toBe(112);
+    await userEvent.click(zed);
+    expect(scopeText()).toBe(`model:${ZED}`);
+    expect(list.scrollLeft).toBe(32);
+    list.scrollLeft = 200;
+    await userEvent.click(screen.getByRole("button", { name: "Close Max Creator" }));
+    expect(strip().queryByRole("tab", { name: "Max Creator" })).toBeNull();
+    expect(list.scrollLeft).toBe(200);
+  });
+
   it("shows one tab per session-bearing Creator, with its name and unread badge, in the relay's order", async () => {
     renderStrip();
     // The badge reads once the roster counts land.

@@ -25,6 +25,7 @@ import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { useFan } from "@/hooks/useFan";
+import { boughtTargets, useIdleFanBought } from "@/hooks/useIdleFanBought";
 import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { fromThisPage, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
@@ -41,6 +42,7 @@ import { ScopeOverride, useScope } from "@/contexts/ScopeContext";
 import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
 import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
+import { accountPlatform } from "@/lib/platformTable";
 import { cn } from "@/lib/utils";
 import { afterDelayThenIdle } from "@/lib/idle";
 import { nextUnread } from "@/lib/chatUnread";
@@ -146,7 +148,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     }, start);
   }, [selected, scope, setScope, handleSelect, qc]);
 
-  const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
+  const { tabs: fanTabs, open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
+  useIdleFanBought(boughtTargets(selected, fanTabs, (id) => {
+    const row = accountRows(id);
+    return !!row && accountPlatform(row) === "onlyfans" && rowCan(row, "media_files") === true;
+  }));
   const handleOpenNotificationFan = useCallback((tab: FanTab) => {
     if (!isMember(tab.accountId)) setScope({ kind: "model", accountId: tab.accountId });
     const result = fanTabsEmployeeKey === null ? null : openFanTab(tab);

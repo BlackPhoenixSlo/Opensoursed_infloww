@@ -18,6 +18,8 @@ import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { patchChatListAfterSend } from "@/hooks/useSendMessage";
 import { MARK_MAX_AGE_MS, useMarkChatRead } from "./useMarkChatRead";
 import { createPressHold } from "./pressHold";
+import { accountInlineUrl, threadHeadPath } from "@/lib/bootPaths";
+import { inlineKey, resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean };
 const KEY = ["chats", "model", "acct-a", null, null, null, 25];
@@ -549,6 +551,34 @@ describe("useMarkChatRead", () => {
     renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await act(async () => {});
     expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+  });
+
+  it.each([["served from the server's peek read", 1, true], ["read by the browser", 0, false]])("a read row whose fresh head was %s: OF mark-as-read fires %s time(s) over two opens", async (_how, fired, inlined) => {
+    resetInline();
+    const headKey = accountInlineUrl(threadHeadPath(7, true), "acct-a");
+    if (inlined) {
+      seedInline({ [inlineKey(headKey)]: Promise.resolve({ status: 200, body: "{\"list\":[]}" }) });
+      await takeInline(headKey);
+    }
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const read = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "seen", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [read], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [{ id: 500, text: "seen", fromUser: { id: 7 } }]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: false });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const ofMarks = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper }).unmount();
+    await act(async () => {});
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await act(async () => {});
+    expect(post.mock.calls.filter(([p]) => String(p).endsWith("/mark-read"))).toHaveLength(2);
+    expect(ofMarks()).toHaveLength(fired);
+    resetInline();
   });
 
   it("still posts platform mark-as-read when the cached thread is older than 15 s", async () => {

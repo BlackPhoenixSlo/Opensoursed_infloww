@@ -19,7 +19,7 @@ export const PREFETCH_QUIET_MS = 2_500;
 export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
 const TRIED_CAP = 500;
 const FIRST_TIER_LEADING = 2;
-const INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
+export const IDLE_INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
 
 type Warm = { aid: string; fid: FanId; lastId: number | undefined; key: string };
 
@@ -157,7 +157,7 @@ export function useUnreadMessagesPrefetch(
       arm();
     };
 
-    const unlisten = onUserInput(interrupt, INTERRUPTS);
+    const unlisten = onUserInput(interrupt, IDLE_INTERRUPTS);
     document.addEventListener("visibilitychange", interrupt);
     rearm.current = arm;
     arm();

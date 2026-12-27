@@ -379,12 +379,12 @@ describe('Composer toolbar: "Scripts"', () => {
     expect(textbox().value).toBe("");
   });
 
-  function serveQuickScript() {
+  function serveQuickScript(extra: object = {}) {
     routeRelay("/admin/saved-replies", () => ({
       list: [{
         id: 8801, account_id: "acct-1", title: "Quick script", text: "Synthetic quick script",
         price: 15, locked_text: false, media: [{ id: 9201, type: "photo" }],
-        script_id: "synthetic-script", script_step: 1,
+        script_id: "synthetic-script", script_step: 1, ...extra,
       }],
     }));
   }
@@ -405,9 +405,7 @@ describe('Composer toolbar: "Scripts"', () => {
   });
 
   it.each(["fan", "Creator", "same recipient"])("binds paid script confirmation to the %s", async (change) => {
-    serveQuickScript();
-    const vaultRead = vi.fn(() => ({ by_media: { 9201: { was_purchased: true } } }));
-    routeRelay("/admin/vault/fan-history?", vaultRead);
+    serveQuickScript({ removed_media_ids: [9201] });
     const user = userEvent.setup();
     const onSend = vi.fn();
     const { rerender } = await renderComposer({ fanId: 501, onSend });
@@ -418,7 +416,6 @@ describe('Composer toolbar: "Scripts"', () => {
       </>
     );
     rerender(withConfirm("acct-1", 501));
-    await waitFor(() => expect(vaultRead).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
     const dialog = await screen.findByRole("dialog", { name: "Confirm" });
@@ -460,6 +457,52 @@ describe('Composer toolbar: "Scripts"', () => {
     expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       price: 15, attached: [expect.objectContaining({ id: 9201 })],
     }));
+    expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync").length).toBeGreaterThan(0);
+  });
+
+  it("a slash pick of a vault-media script starts fan-history/sync in the background and inserts at once", async () => {
+    serveQuickScript();
+    relayPost.mockImplementation((path: string) =>
+      path === "/admin/vault/fan-history/sync" ? new Promise(() => {}) : Promise.resolve({}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 501 });
+    await user.type(textbox(), "/quick");
+    await screen.findByRole("button", { name: /Synthetic quick script/ });
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(textbox().value).toBe("Synthetic quick script"));
+    expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync")).toHaveLength(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  const payloads: unknown[] = [];
+  it.each([
+    ["partly bought", () => ({ by_media: { 9201: { was_purchased: true } } })],
+    ["all bought", () => ({ by_media: { 9201: { was_purchased: true }, 9202: { was_purchased: true } } })],
+    ["still loading", () => new Promise(() => {})],
+    ["failed", () => Promise.reject(new Error("offline"))],
+  ])("double-click sends the same way when the bought history is %s", async (_name, history) => {
+    routeRelay("/admin/saved-replies", () => ({
+      list: [{
+        id: 8801, account_id: "acct-1", title: "Bundle", text: "Synthetic bundle",
+        price: 15, locked_text: false, media: [{ id: 9201, type: "photo" }, { id: 9202, type: "photo" }],
+        script_id: "synthetic-script", script_step: 1,
+      }],
+    }));
+    const vaultRead = vi.fn(history as () => unknown);
+    routeRelay("/admin/vault/fan-history?", vaultRead);
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { rerender } = await renderComposer({ fanId: 501, onSend });
+    rerender(<><Composer accountId="acct-1" fanId={501} onSend={onSend} /><IfConfirmHost /></>);
+    await waitFor(() => expect(vaultRead).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic bundle/ }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "Confirm" })).not.toBeInTheDocument();
+    const { clickedAt: _clickedAt, ...payload } = onSend.mock.calls[0][0];
+    payloads.push(payload);
+    expect(payload).toEqual(payloads[0]);
   });
 
   it("starts fan-history/sync on pointer-down of the Vault button", async () => {

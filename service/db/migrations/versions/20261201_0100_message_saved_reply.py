@@ -27,7 +27,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     insp = sa.inspect(op.get_bind())
-    if _INDEX in {i["name"] for i in insp.get_indexes(_TABLE)}:
-        op.drop_index(_INDEX, table_name=_TABLE)
+    live = {i["name"] for i in insp.get_indexes(_TABLE)}
+    for name in (_INDEX, "ix_messages_script_sales"):
+        if name in live:
+            op.drop_index(name, table_name=_TABLE)
     if _COL in {c["name"] for c in insp.get_columns(_TABLE)}:
         op.drop_column(_TABLE, _COL)

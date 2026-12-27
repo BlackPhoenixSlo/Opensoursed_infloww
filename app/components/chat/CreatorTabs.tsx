@@ -107,6 +107,16 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
     focusNext.current = null;
     (target === "add" ? addRef.current : tabRefs.current.get(target.tab))?.focus();
   });
+  const activeShown = open.some((a) => a.id === activeId);
+  useLayoutEffect(() => {
+    const el = strip.ref.current;
+    const tab = activeId ? tabRefs.current.get(activeId) : undefined;
+    if (!el || !tab) return;
+    const s = el.getBoundingClientRect();
+    const t = tab.getBoundingClientRect();
+    if (t.left < s.left) el.scrollLeft -= s.left - t.left;
+    else if (t.right > s.right) el.scrollLeft += t.right - s.right;
+  }, [activeId, activeShown, rows, strip.ref]);
 
   const pick = (accountId: string) => {
     clearHover();

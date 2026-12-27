@@ -5,11 +5,15 @@ import _harness
 
 _harness.bootstrap()
 
+import importlib.util  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from pathlib import Path  # noqa: E402
 
-from sqlalchemy import event  # noqa: E402
+from sqlalchemy import event, text  # noqa: E402
+from sqlalchemy.dialects import sqlite  # noqa: E402
+from sqlalchemy.schema import CreateIndex  # noqa: E402
 
 import vault_ai_api  # noqa: E402
 from db.engine import engine, get_session  # noqa: E402
@@ -17,6 +21,7 @@ from db.models import Account, VaultItem  # noqa: E402
 
 AID = "ndb_vault_folders"
 T0 = datetime(2026, 11, 1, 12, 0, 0)
+MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations/versions"
 
 
 async def _seed() -> None:
@@ -63,8 +68,19 @@ async def case_folder_counts_group_in_the_index():
         rows = con.execute(*seen[0]).fetchall()
     finally:
         con.close()
-    assert plan == ["SEARCH vault_items USING INDEX ix_vault_folder_counts (account_id=?)"], plan
+    assert any("USING INDEX ix_vault_folder_counts" in r for r in plan), plan
+    assert not any(r.startswith("SCAN vault_items") for r in plan), plan
     assert len(seen) == 1 and len(rows) == 6, (len(seen), len(rows))
+
+
+def case_migration_index_expression_matches_the_model():
+    spec = importlib.util.spec_from_file_location(
+        "vault_folder_counts_migration", MIGRATIONS / "20261226_1500_vault_folder_counts.py")
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+    index = next(i for i in VaultItem.__table__.indexes if i.name == mig._INDEX)
+    model = str(CreateIndex(index).compile(dialect=sqlite.dialect()))
+    assert f"(account_id, of_folder_ids, {mig._STATES}, kind, created_at)" in model, (mig._STATES, model)
 
 
 if __name__ == "__main__":

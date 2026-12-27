@@ -31,6 +31,7 @@ from db.models import (  # noqa: E402
 )
 
 GAP = 0.15
+WAIT = 30
 vc.GAP_S = GAP
 vc.THUMB_GAP_S = 0.0
 vc._lane = lambda aid: contextlib.nullcontext()
@@ -46,7 +47,7 @@ _THUMB_GATE = threading.Event()
 def _fake_fetch(client, url):
     _thumb_fetches.append(url)
     if len(_thumb_fetches) == _THUMB_HOLD_AT[0]:
-        _THUMB_GATE.wait(60)
+        _THUMB_GATE.wait(2 * WAIT)
     time.sleep(_THUMB_DELAY[0])
     return _JPEG
 
@@ -315,7 +316,7 @@ async def case_bursty_person_cannot_starve_past_max_skip():
             walk = asyncio.create_task(vc.tick())
             await _until(lambda: len(FakeOF.calls) > n or walk.done())
             _ACTIVE["accBurst"] = time.monotonic()
-            await asyncio.wait_for(walk, 30)
+            await asyncio.wait_for(walk, WAIT)
             (run,) = await _runs("accBurst")
             if run.status == "done":
                 break
@@ -406,7 +407,7 @@ async def case_weekly_full_rewalk():
 
 async def case_manual_collect_preempts_the_collector():
     await _reset("accM", n=350)
-    vc.GAP_S, vc._last_call_end = 60, 0.0
+    vc.GAP_S, vc._last_call_end = 2 * WAIT, 0.0
     try:
         walk = asyncio.create_task(vc.tick())
         while not FakeOF.calls:
@@ -424,7 +425,7 @@ async def case_manual_collect_preempts_the_collector():
         try:
             r = await vault_ai_api.start_collect(account_id="accM")
             assert r["status"] == "running", r
-            await asyncio.wait_for(walk, 30)
+            await asyncio.wait_for(walk, WAIT)
             while not overlap:
                 await asyncio.sleep(0.01)
         finally:
@@ -478,7 +479,7 @@ async def case_error_is_plain_and_retried_at_cursor():
     assert (r.status, r.error) == ("error", "session dead (fake 401)"), (r.status, r.error)
 
 
-async def _until(pred, timeout: float = 30.0) -> None:
+async def _until(pred, timeout: float = WAIT) -> None:
     t = time.monotonic() + timeout
     while not pred():
         assert time.monotonic() < t, "timed out"
@@ -490,7 +491,7 @@ async def case_person_mid_walk_pauses_at_cursor():
     walk = asyncio.create_task(vc.tick())
     await _until(lambda: any(c[3].get("limit") == 100 for c in FakeOF.calls))
     _ACTIVE["accY"] = time.monotonic()
-    await asyncio.wait_for(walk, 30)
+    await asyncio.wait_for(walk, WAIT)
     (run,) = await _runs("accY")
     assert run.status == "running" and run.error is None and run.phase.startswith("auto:all:"), (
         run.status, run.phase, run.error)
@@ -521,7 +522,7 @@ async def case_proxy_switch_stops_the_walk():
         walk = asyncio.create_task(vc.tick())
         await _until(lambda: any(c[3].get("limit") == 100 for c in FakeOF.calls))
         server._on_proxy_switched(["accX"])
-        await asyncio.wait_for(walk, 30)
+        await asyncio.wait_for(walk, WAIT)
         n = len(FakeOF.calls)
         (run,) = await _runs("accX")
         assert run.status == "running" and run.error is None and run.phase.startswith("auto:all:"), (
@@ -582,7 +583,7 @@ async def case_proxy_switch_mid_full_walk_rewarms_then_resumes_cursor():
     walk = asyncio.create_task(vc.tick())
     await _until(lambda: any(c[3].get("limit") == 100 for c in FakeOF.calls))
     await _switched("accRwW")
-    await asyncio.wait_for(walk, 30)
+    await asyncio.wait_for(walk, WAIT)
     (run,) = await _runs("accRwW")
     assert run.status == "running" and run.phase.startswith("auto:all:"), (run.status, run.phase)
     cursor = int(run.phase.rsplit(":", 1)[1])
@@ -620,7 +621,7 @@ async def case_proxy_rewarm_interrupted_hot_retries_before_saved_phase():
         walk = asyncio.create_task(vc.tick())
         await _until(lambda: len(FakeOF.calls) >= 2)
         _ACTIVE[aid] = time.monotonic()
-        await asyncio.wait_for(walk, 30)
+        await asyncio.wait_for(walk, WAIT)
         (paused,) = await _runs(aid)
         assert (paused.status, paused.phase, paused.pages_done) == ("running", phase, 1)
         assert _kinds(FakeOF.calls) == _HOT_KINDS[:2]
@@ -649,7 +650,7 @@ async def case_proxy_rewarm_finished_hot_is_not_repeated_after_later_pause():
     walk = asyncio.create_task(vc.tick())
     await _until(lambda: any(c[3].get("limit") == 100 for c in FakeOF.calls))
     _ACTIVE[aid] = time.monotonic()
-    await asyncio.wait_for(walk, 30)
+    await asyncio.wait_for(walk, WAIT)
     assert _kinds(FakeOF.calls) == _HOT_KINDS + [("media", 100, 100, None)]
     FakeOF.calls.clear()
     _ACTIVE.clear()
@@ -786,7 +787,7 @@ async def case_error_or_preempt_clears_the_skip_streak():
     walk = asyncio.create_task(vc.tick())
     await _until(lambda: any(c[3].get("limit") == 100 for c in FakeOF.calls))
     server._on_proxy_switched(["accSt2"])
-    await asyncio.wait_for(walk, 30)
+    await asyncio.wait_for(walk, WAIT)
     (run,) = await _runs("accSt2")
     assert run.status == "running", (run.status, run.phase)
     assert "accSt2" not in vc._skipped_since, "a proxy-switch preempt kept a stale streak"
@@ -799,7 +800,7 @@ async def case_capped_walk_paused_in_thumbs_stays_capped():
         walk = asyncio.create_task(vc.tick())
         await _until(lambda: len(_thumb_fetches) >= 1)
         _ACTIVE["accCap2"] = time.monotonic()
-        await asyncio.wait_for(walk, 30)
+        await asyncio.wait_for(walk, WAIT)
         (run,) = await _runs("accCap2")
         assert (run.status, run.phase) == ("running", "auto:thumbs:capped"), (run.status, run.phase)
         _ACTIVE.clear()
@@ -841,7 +842,7 @@ async def case_thumb_workers_stop_together():
         walk = asyncio.create_task(vc.tick())
         await _until(lambda: len(_thumb_fetches) >= 4)
         vc._abort["accTh"].set()
-        await asyncio.wait_for(walk, 30)
+        await asyncio.wait_for(walk, WAIT)
         n = len(_thumb_fetches)
         _THUMB_GATE.set()
         await asyncio.sleep(0.3)

@@ -74,14 +74,21 @@ function MediaSummary({ media }: { media: PickedTemplate["media"] }) {
   return <>{count(photos, "photo", ImageIcon)}{count(videos, "video", Video)}</>;
 }
 
-function CardChips({ t, sent }: { t: PickedTemplate; sent: SentBadge | null }) {
-  if (!sent && !t.isWelcome && !t.gifId && t.previews.length === 0 && t.taggedUsers.length === 0) return null;
+function CardChips({ t, sent, bought }: { t: PickedTemplate; sent: SentBadge | null; bought: number }) {
+  const boughtText = bought > 0 && !(sent?.tone === "ok" && bought === t.media.length) ? `Bought ${bought}/${t.media.length}` : null;
+  if (!sent && !boughtText && !t.isWelcome && !t.gifId && t.previews.length === 0 && t.taggedUsers.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-dim">
       {sent && (
         <span data-fan-sent={sent.tone} title={sent.title}
           className={cn("px-1.5 py-0.5 rounded", sent.tone === "ok" ? "bg-ok/15 text-ok" : "bg-bg-elev-1 text-fg-dim")}>
           {sent.text}
+        </span>
+      )}
+      {boughtText && (
+        <span data-fan-bought title={`This fan already bought ${bought} of the ${t.media.length} media in this script`}
+          className="px-1.5 py-0.5 rounded bg-ok/15 text-ok">
+          {boughtText}
         </span>
       )}
       {t.isWelcome && (
@@ -99,7 +106,7 @@ function CardChips({ t, sent }: { t: PickedTemplate; sent: SentBadge | null }) {
 }
 
 const ScriptCardRow = memo(function ScriptCardRow({
-  row, prevSequence, nextSequence, accountId, expanded, fanSent, now, onItemClick, onItemDoubleClick, onHoverStart, onHoverEnd, onOpenMedia,
+  row, prevSequence, nextSequence, accountId, expanded, fanSent, bought, now, onItemClick, onItemDoubleClick, onHoverStart, onHoverEnd, onOpenMedia,
 }: {
   row: PaneRow;
   prevSequence: string | null | undefined;
@@ -107,6 +114,7 @@ const ScriptCardRow = memo(function ScriptCardRow({
   accountId: string | null;
   expanded: boolean;
   fanSent: FanSentScript | undefined;
+  bought: number;
   now: number;
   onItemClick?: (t: PickedTemplate) => void;
   onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
@@ -152,7 +160,7 @@ const ScriptCardRow = memo(function ScriptCardRow({
       clampText
       showMedia={expanded}
       mediaSummary={<MediaSummary media={t.media} />}
-      chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now, platform) : null} />}
+      chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now, platform) : null} bought={bought} />}
     />
   );
   return (
@@ -213,6 +221,7 @@ const Cards = memo(function Cards({
           accountId={accountId}
           expanded={expanded}
           fanSent={row.reply ? sent.byId.get(row.reply.id) : undefined}
+          bought={row.pick.media.filter((m) => sent.boughtMedia.has(String(m.id))).length}
           now={now}
           onItemClick={onItemClick}
           onItemDoubleClick={onItemDoubleClick}

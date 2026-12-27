@@ -41,6 +41,7 @@ function renderPopover(opts?: {
   rows?: PaneRow[];
   phone?: boolean;
   sentRows?: FanSentScript[];
+  byMedia?: Parameters<typeof fanSentView>[1];
   onItemClick?: (t: PickedTemplate) => void;
   onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
   onPick?: (t: PickedTemplate) => void;
@@ -63,7 +64,7 @@ function renderPopover(opts?: {
       canSend
       loading={false}
       error={null}
-      sent={fanSentView(opts?.sentRows)}
+      sent={fanSentView(opts?.sentRows, opts?.byMedia)}
       onItemClick={onItemClick}
       onItemDoubleClick={onItemDoubleClick}
       onPick={onPick}
@@ -173,5 +174,21 @@ describe("ScriptsPopover hover preview and media lightbox", () => {
     const search = screen.getByRole("textbox", { name: "Search script names and text" });
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onPick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Scripts popover, what this fan already bought", () => {
+  const entry = (was_purchased: boolean) => ({
+    send_count: 1, last_sent_at: null, last_price_cents: 900, was_purchased, last_purchase_at: null, total_paid_cents: 0,
+  });
+
+  it("shows how many of the script's media are bought", () => {
+    renderPopover({ byMedia: { 101: entry(true), 102: entry(false), 999: entry(true) } });
+    expect(screen.getByText("Bought 1/2")).toBeInTheDocument();
+  });
+
+  it.each([["unknown", undefined], ["nothing bought", { 101: entry(false) }]])("shows no badge when %s", (_n, byMedia) => {
+    renderPopover({ byMedia });
+    expect(screen.queryByText(/^Bought/)).toBeNull();
   });
 });

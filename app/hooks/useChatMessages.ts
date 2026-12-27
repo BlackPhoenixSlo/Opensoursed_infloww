@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { extendQueryResult } from "@/lib/extendQueryResult";
 
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
-import { accountInlineUrl, THREAD_PAGE_SIZE, threadHeadPath } from "@/lib/bootPaths";
+import { isThreadHeadPath, THREAD_PAGE_SIZE, threadHeadInlineKey, threadHeadPath } from "@/lib/bootPaths";
 import { claimInlined } from "@/lib/inlineBoot";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
@@ -90,12 +90,11 @@ function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined)
 
 export function isHeadMessagesUrl(fanId: FanId, peek: boolean): (name: string) => boolean {
   const path = `/api/of/v2/chats/${fanId}/messages`;
-  const limit = String(PAGE_SIZE);
   return (name) => {
     try {
       const u = new URL(name, "http://x");
-      return u.pathname === path && u.searchParams.get("limit") === limit && u.searchParams.get("order") === "desc"
-        && !u.searchParams.has("before_id") && (peek ? u.searchParams.get("peek") === "1" : !u.searchParams.has("peek"));
+      return u.pathname === path && isThreadHeadPath(name)
+        && (peek ? u.searchParams.get("peek") === "1" : !u.searchParams.has("peek"));
     } catch {
       return false;
     }
@@ -264,11 +263,11 @@ export function useChatMessages({
 
   useEffect(() => {
     if (!sseConnected || !enabled || !accountId || fanId == null) return;
-    if (qc.getQueryState(["messages", accountId, fanId])?.fetchStatus === "fetching") return;
+    if (query.isFetching) return;
     // The server read this head before the page had an event stream: a message sent in between is in neither
-    if (!claimInlined(accountInlineUrl(threadHeadPath(fanId, true), accountId))) return;
+    if (!claimInlined(threadHeadInlineKey(accountId, fanId))) return;
     void prefetchChatMessages(qc, accountId, fanId, { yieldOnOpen: false, user: true, staleTime: 0 });
-  }, [qc, accountId, fanId, enabled, sseConnected, query.dataUpdatedAt, query.errorUpdatedAt]);
+  }, [qc, accountId, fanId, enabled, sseConnected, query.isFetching]);
 
   const olderCursor = useCallback((): FanId | null => {
     const current = qc.getQueryData<OFMessage[]>(queryKey);

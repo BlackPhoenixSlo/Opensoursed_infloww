@@ -109,7 +109,8 @@ export default function Sidebar({
   const where = `${platform} ${active}`;
   // Owner decision: one group open at a time, never multi-open.
   const [choice, setChoice] = useState<{ label: string | null; where: string } | null>(null);
-  const openGroup = choice?.where === where ? choice.label : undefined;
+  if (choice && choice.where !== where) setChoice(null);
+  const openGroup = choice?.label;
   const carry = useManagerHref(pathname);
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {

@@ -330,12 +330,12 @@ def font_problems(page) -> list[str]:
         cdp.send("CSS.enable")
         root = cdp.send("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
         node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "[data-font-probe]"})["nodeId"]
-        painted = [x["familyName"] for x in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]]
+        painted = cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
     finally:
         page.evaluate("document.querySelectorAll('[data-font-probe]').forEach(e => e.removeAttribute('data-font-probe'))")
         cdp.detach()
-    if "Instrument Sans" not in painted:
-        return [f"font: text painted in {painted}, not Instrument Sans"]
+    if not any(x["isCustomFont"] for x in painted):
+        return [f"font: text painted in {[x['familyName'] for x in painted]}, not the app's Suisse Int'l web font"]
     return []
 
 

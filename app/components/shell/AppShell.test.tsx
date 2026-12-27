@@ -455,6 +455,31 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
     expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("a group click holds only until the next navigation, also on the way back", () => {
+    desktop();
+    pathname = "/analytics/creator-reports";
+    const { rerender } = render(<AppShell>page</AppShell>);
+    const group = (name: string) => screen.getByRole("button", { name });
+    fireEvent.click(group("Growth"));
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
+
+    pathname = "/growth/auto-mass";
+    act(() => rerender(<AppShell>page</AppShell>));
+    pathname = "/analytics/creator-reports";
+    act(() => rerender(<AppShell>page</AppShell>));
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(group("Analytics"));
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
+    pathname = "/growth/auto-mass";
+    act(() => rerender(<AppShell>page</AppShell>));
+    pathname = "/analytics/creator-reports";
+    act(() => rerender(<AppShell>page</AppShell>));
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {

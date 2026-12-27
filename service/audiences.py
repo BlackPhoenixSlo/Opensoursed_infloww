@@ -28,6 +28,7 @@ log = logging.getLogger("of-relay.audiences")
 
 BROADCAST_DEFAULT_OUTBOUND_H = 6.0
 BROADCAST_DEFAULT_INBOUND_H = 2.0
+_WINDOW_READ_MAX_H = 14 * 24
 
 # BOTH always: "fans" alone is only active paid subs, a fraction of the reachable list on a free page; a tuple so callers can't mutate the default.
 BROADCAST_LISTS: tuple[str, ...] = ("fans", "following")
@@ -98,7 +99,7 @@ async def recent_chat_fan_ids(
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     async with get_session() as s:
         # The + picks the index: up to two weeks read the window (ix_messages_dir_created_fan), longer walks ix_messages_chat_seq, which needs no sort.
-        wide = hours > 14 * 24
+        wide = hours > _WINDOW_READ_MAX_H
         fan = literal_column("messages.fan_id" if wide else "+messages.fan_id")
         way = literal_column("+messages.direction" if wide else "messages.direction")
         q = (

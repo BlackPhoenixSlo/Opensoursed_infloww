@@ -41,10 +41,8 @@ export function scriptDraftHasContent(msg: OFMessage): boolean {
 export function scriptPickWarning(
   t: PickedTemplate,
   byMedia: Record<string, FanVaultEntry> | undefined,
-  { onlyIfAllBought = false }: { onlyIfAllBought?: boolean } = {},
 ): string | null {
-  const owned = byMedia ? t.media.filter((m) => byMedia[String(m.id)]?.was_purchased).length : 0;
-  const bought = onlyIfAllBought && owned < t.media.length ? 0 : owned;
+  const bought = byMedia ? t.media.filter((m) => byMedia[String(m.id)]?.was_purchased).length : 0;
   const deleted = t.removedMediaIds?.length ?? 0;
   if (!bought && !deleted) return null;
   const lines = ["Use script?"];

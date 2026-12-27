@@ -1,3 +1,4 @@
+import ctypes
 import subprocess
 import sys
 from pathlib import Path
@@ -135,8 +136,12 @@ def test_prefork_isolation_atexit_failure_and_timeout(tmp_path):
 
 
 def test_scripts_and_their_children_skip_the_disk_sync(tmp_path):
-    if sys.platform != "linux" or not Path("/usr/lib/x86_64-linux-gnu/libeatmydata.so").exists():
-        return
+    if sys.platform != "linux":
+        pytest.skip("libeatmydata is Linux-only")
+    try:
+        ctypes.CDLL("libeatmydata.so")
+    except OSError:
+        pytest.skip("libeatmydata.so not loadable")
     probe = "import os; assert ('libeatmydata' in open('/proc/self/maps').read()) == (os.environ['WANT'] == 'skip')"
     (tmp_path / "test_child.py").write_text(
         f"import subprocess, sys\nexec({probe!r})\nsubprocess.run([sys.executable, '-c', {probe!r}], check=True)\n"

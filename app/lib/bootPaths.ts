@@ -19,12 +19,23 @@ export function threadHeadPath(fanId: string | number, peek: boolean): string {
 }
 
 const INLINE_ACCOUNT = "inline_account";
+const THREAD_MESSAGES = /^\/api\/of\/v2\/chats\/[^/]+\/messages$/;
+
+export function isThreadHeadPath(url: string): boolean {
+  const u = new URL(url, "http://x");
+  return THREAD_MESSAGES.test(u.pathname) && u.searchParams.get("limit") === String(THREAD_PAGE_SIZE)
+    && u.searchParams.get("order") === "desc" && !u.searchParams.has("before_id");
+}
 
 export function accountInlineUrl(url: string, accountId: string): string {
   const u = new URL(url, "http://x");
-  u.searchParams.delete("peek");
+  if (isThreadHeadPath(url)) u.searchParams.delete("peek");
   u.searchParams.set(INLINE_ACCOUNT, accountId);
   return u.pathname + u.search;
+}
+
+export function threadHeadInlineKey(accountId: string, fanId: string | number): string {
+  return accountInlineUrl(threadHeadPath(fanId, true), accountId);
 }
 
 export function splitAccountInline(key: string): { path: string; accountId: string | null } {
@@ -32,6 +43,6 @@ export function splitAccountInline(key: string): { path: string; accountId: stri
   const accountId = u.searchParams.get(INLINE_ACCOUNT);
   if (accountId == null) return { path: key, accountId };
   u.searchParams.delete(INLINE_ACCOUNT);
-  u.searchParams.set("peek", "1");
+  if (isThreadHeadPath(key)) u.searchParams.set("peek", "1");
   return { path: u.pathname + u.search, accountId };
 }

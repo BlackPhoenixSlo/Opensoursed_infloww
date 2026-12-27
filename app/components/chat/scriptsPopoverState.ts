@@ -7,6 +7,7 @@ import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as r
 import { priceText } from "@/lib/platformCurrency";
 import type { AccountPlatform } from "@/lib/platformTable";
 import { fmtAgo, fmtDateTime } from "@/lib/format";
+import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta, VaultMedia } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -128,14 +129,18 @@ export function runningSequence(
 export interface FanSentView {
   byId: ReadonlyMap<number, FanSentScript>;
   sequences: ReadonlySet<string>;
+  boughtMedia: ReadonlySet<string>;
 }
 
-export const NO_FAN_SENT: FanSentView = { byId: new Map(), sequences: new Set() };
+export const NO_FAN_SENT: FanSentView = { byId: new Map(), sequences: new Set(), boughtMedia: new Set() };
 
-export function fanSentView(rows: readonly FanSentScript[] | undefined): FanSentView {
-  if (!rows?.length) return NO_FAN_SENT;
+export function fanSentView(
+  rows: readonly FanSentScript[] | undefined, byMedia?: Record<string, FanVaultEntry>,
+): FanSentView {
+  const boughtMedia = new Set(Object.keys(byMedia ?? {}).filter((id) => byMedia![id].was_purchased));
+  if (!rows?.length) return boughtMedia.size ? { ...NO_FAN_SENT, boughtMedia } : NO_FAN_SENT;
   const seqs = rows.flatMap((r) => (r.script_id ? [r.script_id] : []));
-  return { byId: new Map(rows.map((r) => [r.id, r])), sequences: new Set(seqs) };
+  return { byId: new Map(rows.map((r) => [r.id, r])), sequences: new Set(seqs), boughtMedia };
 }
 
 export interface SentBadge {

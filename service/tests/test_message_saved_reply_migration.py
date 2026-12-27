@@ -84,18 +84,26 @@ def case_upgrade_adds_column_and_partial_index_then_downgrade_drops_both():
         assert _shape(path) == (False, None), _shape(path)
 
 
-def case_startup_catch_up_swaps_the_narrow_index_for_the_script_sales_one():
+def _has_model_index(path: Path) -> bool:
+    con = sqlite3.connect(path)
+    try:
+        return con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (MODEL_INDEX,)).fetchone() is not None
+    finally:
+        con.close()
+
+
+def case_startup_catch_up_swaps_the_narrow_index_then_downgrade_drops_all():
     path = _harness.DB_PATH
     url = _old_shape(path)
     _alembic(url, command.upgrade, REV)
     _assert_upgraded(path)
     asyncio.run(init_db())
     assert _shape(path) == (True, None), _shape(path)
-    con = sqlite3.connect(path)
-    try:
-        assert con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (MODEL_INDEX,)).fetchone()
-    finally:
-        con.close()
+    assert _has_model_index(path)
+    _alembic(url, command.upgrade, REV)
+    _alembic(url, command.downgrade, PREV)
+    assert _shape(path) == (False, None), _shape(path)
+    assert not _has_model_index(path)
 
 
 if __name__ == "__main__":

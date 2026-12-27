@@ -113,19 +113,22 @@ def _mass_expected(limit: int, before=None, type_: str = "all", employee_id=None
 def case_mass_pages_equal_brute_force() -> None:
     walk = messages_query._WALK_ROWS_PER_RUN
     checked = 0
-    for rows_per_run in (1, walk):
-        messages_query._WALK_ROWS_PER_RUN = rows_per_run
-        for want in ({}, {"type_": "paid"}, {"type_": "free"}, {"employee_id": 1}, {"employee_id": 99},
-                     {"accts": ACCTS[:1]}, {"accts": ACCTS[1:], "type_": "paid"}, {"end": NOW - timedelta(days=40)}):
-            before = None
-            for _ in range(4):
-                got = asyncio.run(_mass(17, before, **want))
-                assert got == _mass_expected(17, before, **want), (rows_per_run, want, before)
-                checked += len(got)
-                if len(got) < 17:
-                    break
-                before = datetime.fromisoformat(got[-1][0]), got[-1][1]
-    messages_query._WALK_ROWS_PER_RUN = walk
+    try:
+        for rows_per_run in (1, walk):
+            messages_query._WALK_ROWS_PER_RUN = rows_per_run
+            for want in ({}, {"type_": "paid"}, {"type_": "free"}, {"employee_id": 1}, {"employee_id": 99},
+                         {"accts": ACCTS[:1]}, {"accts": ACCTS[1:], "type_": "paid"},
+                         {"end": NOW - timedelta(days=40)}):
+                before = None
+                for _ in range(4):
+                    got = asyncio.run(_mass(17, before, **want))
+                    assert got == _mass_expected(17, before, **want), (rows_per_run, want, before)
+                    checked += len(got)
+                    if len(got) < 17:
+                        break
+                    before = datetime.fromisoformat(got[-1][0]), got[-1][1]
+    finally:
+        messages_query._WALK_ROWS_PER_RUN = walk
     assert checked > 500, checked
 
 

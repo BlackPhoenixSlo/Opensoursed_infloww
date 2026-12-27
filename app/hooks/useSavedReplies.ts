@@ -7,7 +7,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
 import type { CellPartial } from "@/lib/cellStats";
 import type { CopyCell, CopyCounts } from "@/lib/cellWrites";
-import { fanSentKey, markScriptSent, refreshFanSent, SAVED_REPLIES_KEY } from "@/lib/savedRepliesKeys";
+import { fanSentKey, markScriptSent, OVERVIEW_KEY, refreshFanSent, refreshScripts, SAVED_REPLIES_KEY } from "@/lib/savedRepliesKeys";
 import type { ScriptStats } from "@/components/growth/scriptStats";
 import type { FanId } from "@/lib/fanId";
 import {
@@ -15,7 +15,7 @@ import {
   type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
-import { OVERVIEW_KEY, refreshScripts, type SavedReplyDraft, toWire } from "./useCreateSavedReply";
+import { type SavedReplyDraft, toWire } from "./useCreateSavedReply";
 
 const KEY = SAVED_REPLIES_KEY;
 

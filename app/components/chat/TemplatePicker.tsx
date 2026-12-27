@@ -14,6 +14,7 @@ import {
   NO_SEQUENCE_METAS, useFanSentScripts, useSavedReplies, useSavedReplySequences, useScriptStats,
 } from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
+import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { useScriptsSequencesOnly } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
@@ -213,7 +214,8 @@ export function TemplatePicker({
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
   const fanSentRows = useFanSentScripts(wide ? accountId : null, fanId, live);
-  const sent = useMemo(() => fanSentView(fanSentRows), [fanSentRows]);
+  const boughtByMedia = useFanVaultHistory(wide ? accountId : null, fanId, live).data?.by_media;
+  const sent = useMemo(() => fanSentView(fanSentRows, boughtByMedia), [fanSentRows, boughtByMedia]);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
   useEffect(() => {

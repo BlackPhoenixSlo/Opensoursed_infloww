@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { scope, onlineIds, granted, warmCard } = vi.hoisted(() => ({
+const { scope, onlineIds, granted, warmCard, warmComposer, popUpLoads } = vi.hoisted(() => ({
   warmCard: vi.fn(async () => ({})),
+  warmComposer: vi.fn(async () => ({})),
+  popUpLoads: { n: 0 },
   scope: { current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } },
   onlineIds: { current: [] as string[] },
   granted: { current: null as Set<string> | null },
@@ -22,6 +24,11 @@ vi.mock("@/components/compose/LazyMassMessageComposer", () => ({
     <pre data-testid="composer">{JSON.stringify({ preset: p.preset, forcedAccountId: p.forcedAccountId, types: p.nav?.types })}</pre>
   ),
 }));
+vi.mock("@/components/compose/massMessageChunk", () => ({ massMessageComposerMod: { preload: warmComposer } }));
+vi.mock("@/components/growth/CreateMessagePopUp", async (orig) => {
+  popUpLoads.n += 1;
+  return orig();
+});
 vi.mock("./OnlineFansPanel", () => ({
   OnlineFansPanel: ({ onMessageAll }: { onMessageAll?: () => void }) => <button type="button" onClick={onMessageAll}>Message all</button>,
 }));
@@ -61,10 +68,14 @@ describe("FanListButtons Online Fans → Message all", () => {
     onlineIds.current = ["b2"];
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
     expect(warmCard).not.toHaveBeenCalled();
+    expect(warmComposer).not.toHaveBeenCalled();
+    expect(popUpLoads.n).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
     expect(warmCard).toHaveBeenCalled();
+    expect(warmComposer).toHaveBeenCalled();
+    await waitFor(() => expect(popUpLoads.n).toBe(1));
     fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
-    const props = JSON.parse((await screen.findByTestId("composer")).textContent ?? "{}");
+    const props = JSON.parse((await screen.findByTestId("composer", {}, { timeout: 5000 })).textContent ?? "{}");
     expect(props).toEqual({
       preset: { onlineOnly: true },
       forcedAccountId: "b2",
@@ -79,7 +90,7 @@ describe("FanListButtons Online Fans → Message all", () => {
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
-    const props = JSON.parse((await screen.findByTestId("composer")).textContent ?? "{}");
+    const props = JSON.parse((await screen.findByTestId("composer", {}, { timeout: 5000 })).textContent ?? "{}");
     expect(props).toEqual({
       preset: { onlineOnly: true },
       forcedAccountId: "b2",

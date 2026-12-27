@@ -34,7 +34,7 @@ vi.mock("@/components/chat/useCreatorTabs", () => ({ useCreatorTabs: () => ({ re
 vi.mock("@/components/chat/useFanTabs", () => ({
   FAN_TABS_FULL_LABEL: "full",
   fanTabKey: (a: string, f: number | string) => `${a}:${f}`,
-  useFanTabs: () => ({ open: vi.fn(), close: vi.fn(), employeeKey: null }),
+  useFanTabs: () => ({ tabs: [], open: vi.fn(), close: vi.fn(), employeeKey: null }),
   useFanTabsCloseRule: () => {},
 }));
 vi.mock("@/hooks/useAccounts", () => ({

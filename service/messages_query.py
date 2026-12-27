@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, literal_column, or_, select, text, union_all
+from sqlalchemy import Row, Select, and_, case, func, literal_column, or_, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -13,7 +13,11 @@ from db.models import Account, Employee, Fan, MassBroadcastCache, MassMessageFun
 
 
 _WALK_ROWS_PER_RUN = 170
+_WALK_WINDOW_AGE = timedelta(days=1)
+_WALK_MAX_LOOKED_PER_KEPT = 2
 _UNION_TERMS = 200
+
+_RunMeta = dict[int, tuple[datetime | None, int | None]]
 
 
 def _message_columns(*, for_csv: bool) -> tuple[Any, ...]:
@@ -344,6 +348,25 @@ async def _runs_newest_first(
         size *= 4
 
 
+async def _walk_mass_rows(
+    s: AsyncSession, accounts, start: datetime | None, limit: int,
+    build_query: Callable[[list[int]], Select[Any]],
+    add_runs: Callable[[Sequence[Row[Any]], list[dict[str, Any]], _RunMeta], None],
+) -> tuple[list[dict[str, Any]], _RunMeta] | None:
+    rows_out: list[dict[str, Any]] = []
+    meta: _RunMeta = {}
+    looked = 0
+    async for run_ids, older in _runs_newest_first(s, accounts, start, limit + 10):
+        add_runs((await s.execute(build_query(run_ids))).all(), rows_out, meta)
+        rows_out.sort(key=_newest_key, reverse=True)
+        if older is not None and len(rows_out) >= limit and rows_out[limit - 1]["sent_at"] > older.isoformat():
+            break
+        looked += len(run_ids)
+        if older is not None and len(meta) * _WALK_MAX_LOOKED_PER_KEPT < looked:
+            return None
+    return rows_out, meta
+
+
 async def _collapsed_mass_rows(
     *,
     s: AsyncSession,
@@ -459,31 +482,6 @@ async def _collapsed_mass_rows(
             )
         )
 
-    async def _compute_base(sess: AsyncSession) -> tuple[list[dict[str, Any]], dict[int, tuple[datetime | None, int | None]]]:
-        rows_out: list[dict[str, Any]] = []
-        meta: dict[int, tuple[datetime | None, int | None]] = {}
-        whole_window = end is not None and end < datetime.utcnow() - timedelta(days=1)
-        looked = 0
-        if not whole_window:
-            accounts = scoped_ids if scoped_ids is not None else (await sess.execute(select(Account.id))).scalars().all()
-            async for run_ids, older in _runs_newest_first(sess, accounts, start, limit + 10):
-                _add_runs((await sess.execute(_build_agg_query(run_ids))).all(), rows_out, meta)
-                rows_out.sort(key=_newest_key, reverse=True)
-                if older is not None and len(rows_out) >= limit and rows_out[limit - 1]["sent_at"] > older.isoformat():
-                    break
-                looked += len(run_ids)
-                whole_window = older is not None and len(meta) * 2 < looked
-                if whole_window:
-                    break
-        if whole_window:
-            rows_out.clear()
-            meta.clear()
-            _add_runs((await sess.execute(_build_agg_query())).all(), rows_out, meta)
-        rows_out.sort(key=_newest_key, reverse=True)
-        rows_out = rows_out[:limit]
-        keep = {r["mass_run_id"] for r in rows_out}
-        return rows_out, {k: v for k, v in meta.items() if k in keep}
-
     def _add_runs(grouped, rows_out, meta) -> None:
         for g in grouped:
             rid = int(g.mass_run_id)
@@ -525,6 +523,21 @@ async def _collapsed_mass_rows(
                 "reply_seconds": None,
                 "funnel_name": g.funnel_name,
             })
+
+    async def _compute_base(sess: AsyncSession) -> tuple[list[dict[str, Any]], _RunMeta]:
+        walked = None
+        if end is None or end >= datetime.utcnow() - _WALK_WINDOW_AGE:
+            accounts = scoped_ids if scoped_ids is not None else (await sess.execute(select(Account.id))).scalars().all()
+            walked = await _walk_mass_rows(sess, accounts, start, limit, _build_agg_query, _add_runs)
+        if walked is None:
+            rows_out, meta = [], {}
+            _add_runs((await sess.execute(_build_agg_query())).all(), rows_out, meta)
+        else:
+            rows_out, meta = walked
+        rows_out.sort(key=_newest_key, reverse=True)
+        rows_out = rows_out[:limit]
+        keep = {r["mass_run_id"] for r in rows_out}
+        return rows_out, {k: v for k, v in meta.items() if k in keep}
 
     if read_cache.session_dirty(s, agg_tables):
         base_out, run_meta = await _compute_base(s)

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { staticReachable } from "@/test-import-graph";
 
 const MIRROR_LEAF_ALLOWLIST = new Set(["lib/ofMirrorKeys.ts", "lib/ofMirrorFormat.ts"]);
+const KNOWN_DEP: Record<string, string> = { "components/growth/createPromotionForm.ts": "lib/ofPromotionForm.ts" };
 
 describe("chat, growth & smart-messages import graph excludes OF mirror modules", () => {
   it.each([
@@ -19,7 +20,9 @@ describe("chat, growth & smart-messages import graph excludes OF mirror modules"
     "components/chat/FanDrawer.tsx",
     "components/chat/SaveToListsModal.tsx",
   ])("%s does not transitively import OF mirror modules", (entry) => {
-    const pulled = staticReachable(entry).modules.filter(
+    const { modules } = staticReachable(entry);
+    expect(modules).toContain(KNOWN_DEP[entry] ?? "lib/relay.ts");
+    const pulled = modules.filter(
       (mod) => /^lib\/ofMirror[^/]*\.tsx?$/.test(mod) && !MIRROR_LEAF_ALLOWLIST.has(mod),
     );
     expect(pulled, `${entry} unexpectedly pulls OF mirror modules`).toEqual([]);

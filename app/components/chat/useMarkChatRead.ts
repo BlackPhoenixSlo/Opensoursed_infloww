@@ -8,6 +8,8 @@ import { flipCachedReadState, optimisticRead } from "@/hooks/useAccountStateEven
 import { useAccountPlatform } from "@/hooks/useCan";
 import { rosterHasRow, useRosterRef, waitAccountRow } from "@/hooks/useAccountRow";
 import { canAccount, platformRow } from "@/lib/platform";
+import { threadHeadInlineKey } from "@/lib/bootPaths";
+import { claimUnmarkedHead } from "@/lib/inlineBoot";
 import { relayNow } from "@/lib/ageClock";
 import {
   patchChatCaches, patchFanRows,
@@ -95,7 +97,8 @@ export function useMarkChatRead({ accountId, fanId, markRead, platformReady, hel
       const m = queue.get(key);
       queue.delete(key);
       if (!m) return;
-      if (markRead === "onOpen" && settled && confirmedReadOnPlatform(qc, m)) return;
+      const peeked = claimUnmarkedHead(threadHeadInlineKey(m.accountId, m.fanId));
+      if (markRead === "onOpen" && settled && !peeked && confirmedReadOnPlatform(qc, m)) return;
       if (!row) console.warn("[mark-as-read] no roster row in time; platform mark skipped", accountId);
       else if (canAccount(row, "mark_read")) markPlatform(qc, m);
     });

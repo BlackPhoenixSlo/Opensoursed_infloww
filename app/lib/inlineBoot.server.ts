@@ -1,8 +1,8 @@
 import type { InlineAnswer, InlineData } from "@/lib/inlineBoot";
 import { inlineKey, isBootedPath } from "@/lib/inlineBoot";
 import {
-  accountInlineUrl, ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH,
-  RECENT_SEED_LIMIT, recentChatsPath, ROSTER_COUNTS_PATH, splitAccountInline, threadHeadPath,
+  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH,
+  RECENT_SEED_LIMIT, recentChatsPath, ROSTER_COUNTS_PATH, splitAccountInline, threadHeadInlineKey,
 } from "@/lib/bootPaths";
 import { bundlePath, type Screen } from "@/lib/screenKey";
 import { bootScreen, type CookieRead } from "@/lib/screenEntry";
@@ -36,7 +36,7 @@ function extraPaths(pathname: string, s: Screen | null, cookie: CookieRead): str
   if (s?.kind === "chat") {
     return [
       ...accountPaths(cookie), APPLIED_SETTINGS_PATH, recentChatsPath(RECENT_SEED_LIMIT, s.accountId), bundlePath(s),
-      accountInlineUrl(threadHeadPath(s.fanId, true), s.accountId),
+      threadHeadInlineKey(s.accountId, s.fanId),
     ];
   }
   return [];

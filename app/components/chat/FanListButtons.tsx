@@ -43,8 +43,8 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   const canMessageAll = creatorId && canReadOnline && canMassMessage;
   const open = canReadOnline && shown === "online";
   const onlinePanel = useLazyModule(onlineFansPanelMod, open);
-  const composing = shown === "compose" && !!creatorId && !!canMessageAll;
-  const createMessage = useLazyModule(createMessageMod, composing);
+  const composeFor = shown === "compose" && canMessageAll ? creatorId : null;
+  const createMessage = useLazyModule(createMessageMod, composeFor !== null);
   const warmCompose = open && !!canMessageAll;
 
   useEffect(() => {
@@ -100,10 +100,10 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
           )}
         </div>
         <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
-        {composing && createMessage && (
+        {composeFor !== null && createMessage && (
           <createMessage.default
             open
-            accountId={creatorId}
+            accountId={composeFor}
             initialView={{ mode: "standard", preset: { onlineOnly: true } }}
             onClose={() => setShown(null)}
           />

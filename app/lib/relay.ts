@@ -495,7 +495,7 @@ export async function request<T = unknown>(
   const account = routed(url, headers, method, cells);
   const readFence = cells && account && method === "GET" ? fenced.get(account) : undefined;
   // Creator-scoped calls share a URL, and Chrome's per-URL cache lock serialises parallel GETs (measured 20 calls: 4.2 s vs 0.29 s); no-store skips the lock.
-  const scoped = headers.has("X-Account-Id");
+  const scoped = headers.get("X-Account-Id");
   const cache = scoped ? "no-store" : undefined;
   const local = method === "GET" && !headers.has("X-Employee-Id");
   const read = local && !readFence && ctx?.intent !== "explicit" ? cellJoinable(screenRead(url, ctx?.accountId ?? null), cells) : null;
@@ -516,7 +516,7 @@ export async function request<T = unknown>(
       return parseResponse<T>(new Response(JSON.stringify({ detail: o.detail }), { status: o.status }));
     }
   }
-  const inline = local ? takeInline(scoped ? accountInlineUrl(url, headers.get("X-Account-Id")!) : url) : null;
+  const inline = local ? takeInline(scoped ? accountInlineUrl(url, scoped) : url) : null;
   const genAtInline = etagGen;
   const inlineSeq = inline ? ++etagReqSeq : 0;
   const answered = inline && await abortable(inline, init?.signal);

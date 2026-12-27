@@ -106,9 +106,15 @@ async def _run_hook(name: str, aw: Any) -> None:
         log.exception("deferred boot hook %s failed", name)
 
 
+def _deferred(name: str, fn: Callable[[], Any]) -> bool:
+    if not is_pending():
+        return False
+    _hooks.append((name, contextvars.copy_context(), fn))
+    return True
+
+
 def on_ready(name: str, fn: Callable[[], Any]) -> None:
-    if is_pending():
-        _hooks.append((name, contextvars.copy_context(), fn))
+    if _deferred(name, fn):
         return
     res = fn()
     if inspect.isawaitable(res):
@@ -118,8 +124,7 @@ def on_ready(name: str, fn: Callable[[], Any]) -> None:
 
 
 async def run_or_defer(name: str, fn: Callable[[], Any]) -> None:
-    if is_pending():
-        _hooks.append((name, contextvars.copy_context(), fn))
+    if _deferred(name, fn):
         return
     res = fn()
     if inspect.isawaitable(res):

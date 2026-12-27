@@ -649,6 +649,7 @@ export const Composer = memo(function Composer({
     const historyLoaded = fanVaultQ.isSuccess;
     const byMedia = fanVaultQ.data?.by_media;
     let waited = false;
+    if (t.media.length > 0) warmVaultHistory();
     const insertReason = send && quickScriptInsertReason({
       placeholder: hasScriptPlaceholder(t.text) || hasScriptPlaceholder(t.displayText),
       slotMedia: false,
@@ -660,7 +661,7 @@ export const Composer = memo(function Composer({
       showToast(`${insertReason} — inserted, not sent`);
       return;
     }
-    const warning = scriptPickWarning(t, byMedia, { onlyIfAllBought: send });
+    const warning = scriptPickWarning(t, send ? undefined : byMedia);
     const action = send ? (view.scheduling ? "Schedule" : "Send") : "Insert";
     if (warning) {
       waited = true;
