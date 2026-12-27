@@ -105,8 +105,8 @@ def case_blast_counts_are_read_only_when_a_line_depends_on_them():
         (True, [ask, _m(3, "out", ours)]),
     ):
         assert needs_blast_counts(msgs) is want, msgs
-        if not want:
-            assert order_span(msgs, {}) == order_span(msgs, {ours: 9}), msgs
+        every = {m.text: 9 for m in msgs}
+        assert (order_span(msgs, {}) != order_span(msgs, every)) is want, msgs
 
 
 def case_long_thread_reaches_brief_whole():

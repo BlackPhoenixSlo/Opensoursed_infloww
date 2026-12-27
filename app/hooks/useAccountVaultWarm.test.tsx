@@ -22,6 +22,7 @@ vi.mock("@/lib/perfLog", async (orig) => ({
 import { fetchSort, initialFilters } from "@/components/chat/vaultPickerFilters";
 import { saveFanState } from "@/components/chat/vaultPickerPersist";
 import { prefetchAccountVault, resetVaultWarmForTests } from "@/hooks/accountVaultPrefetch";
+import "@/hooks/accountVaultWarm";
 import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { mirrorItemsQuery, useMirrorItems } from "@/hooks/useVaultCache";
 import { useVaultMedia, vaultMediaQuery } from "@/hooks/useVaultMedia";
@@ -148,6 +149,15 @@ describe("picker after a warm", () => {
     expect(perfLog.mock.calls.some((c) => c.includes("vault.media") && c.includes("requested"))).toBe(true);
     expect(result.current.items.map((m) => m.id)).toEqual([1]);
   });
+});
+
+it("a warm cancelled before its file loads reads nothing", async () => {
+  vi.resetModules();
+  const fresh = await import("@/hooks/useAccountVaultWarm");
+  const { result } = renderHook(() => fresh.useAccountVaultWarm(), { wrapper });
+  act(() => { (result.current("a", { thumbs: true }) as () => void)(); });
+  await act(async () => { await import("@/hooks/accountVaultWarm"); await new Promise((r) => setTimeout(r, 0)); });
+  expect(paths()).toEqual([]);
 });
 
 describe("useAccountVaultWarm", () => {
@@ -298,6 +308,19 @@ describe("useAccountVaultWarm", () => {
       await flush();
       expect(made).toEqual(["/t/b"]);
     } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("two warms for different accounts in one tick read nothing for the superseded one", async () => {
+    const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+    act(() => { result.current("z"); });
+    await flush();
+    relayGet.mockClear();
+    act(() => { result.current("a"); result.current("b"); });
+    await flush();
+    const forA = relayGet.mock.calls.filter(([p, ctx]) =>
+      /account_id=a(&|$)/.test(p as string) || (ctx as { accountId?: string } | undefined)?.accountId === "a");
+    expect(forA).toEqual([]);
+    expect(paths()).toContain("/admin/vault-ai/cache/summary?account_id=b");
   });
 
   it("useMirrorItems promotes an in-flight background mirror prefetch to user priority on open", async () => {

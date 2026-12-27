@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 import { HB_HAIR, HB_TEXT } from "@/components/ui/ifControls";
+import { IF_MODAL_BOX, IF_MODAL_MASK } from "@/components/ui/ifModalBox";
 import { EXIT_GHOST } from "@/hooks/layerMarks";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useExitGhost } from "@/hooks/useExitGhost";
@@ -185,8 +186,7 @@ export function EditorSave({
   return register ? null : children;
 }
 
-export const IF_MODAL_MASK = "bg-black/70";
-export const IF_MODAL_BOX = "rounded-[10px] bg-[#1f1f1f] text-fg shadow-2xl outline-none [html[data-theme=light]_&]:bg-white";
+export { IF_MODAL_BOX, IF_MODAL_MASK };
 
 const widthStyle = (width: number) => ({ width: `min(${width}px, calc(100vw - 32px))` });
 

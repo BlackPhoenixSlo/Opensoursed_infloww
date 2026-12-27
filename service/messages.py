@@ -26,8 +26,8 @@ from of_coerce import json_list
 from of_shapes import DIM_KEYS, media_urls, slim_frame
 from side_effect_gate import raise_if_refused
 from messages_query import (  # noqa: F401 — some re-exported (tests: messages._collapsed_mass_rows)
-    _CSV_HEADER, _apply_dashboard_filters, _build_messages_query, _collapsed_mass_rows,
-    _csv_row, _keyset_where, _page, _paid_row,
+    _CSV_HEADER, _apply_dashboard_filters, _collapsed_mass_rows, _csv_query, _csv_row, _page, _page_query,
+    _paid_row,
 )
 from messages_unsent import (  # noqa: F401 — re-exported (server, automations, tests import from here)
     _queue_body_and_stamp, _queue_id_of, mark_mass_runs_unsent,
@@ -372,7 +372,7 @@ async def list_paid_messages(
     `kind=direct|mass` is the Direct vs mass tab (mass =
     rows on a `mass_run`; an OF-native blast only counts once
     POST /admin/messages/detect-mass has tagged it). JSON rows carry
-    `reply_seconds` (see `_build_messages_query`) and the unsent fields; mass
+    `reply_seconds` (see `_message_columns`) and the unsent fields; mass
     summaries carry their local `purchased_count` / `earnings_cents`.
 
     `format=csv` returns a streaming `text/csv` download (50k row cap,
@@ -407,13 +407,13 @@ async def list_paid_messages(
             for ar in nick_rows:
                 nick_map[ar.id] = ar.nickname or ""
 
-        q = _build_messages_query(
+        q = _csv_query(
             start=start, end=end,
             account_ids=account_ids, employee_id=employee_id,
             status=status, type_=type_, direction=direction,
             fan_query=fan_query, fan_id=fan_id,
-            for_csv=True, kind=kind, **filters,
-        ).order_by(Message.created_at.desc(), Message.message_id.desc())
+            kind=kind, **filters,
+        )
         filename = (f"messages_{csv_export.safe_filename_part(from_)}"
                     f"_to_{csv_export.safe_filename_part(to)}.csv")
         # Sentinel line is 16 cells vs the 17-column header; kept so exports stay byte-identical.
@@ -459,19 +459,13 @@ async def list_paid_messages(
     st = read_cache.stamp(pm_tables, account_id=scope_aid)
 
     async with get_session() as s:
-        mq = _build_messages_query(
-            start=start, end=end,
-            account_ids=account_ids, employee_id=employee_id,
+        accounts = account_ids if account_ids is not None else (await s.execute(select(Account.id))).scalars().all()
+        rows = (await s.execute(_page_query(
+            accounts=accounts, start=start, end=end, employee_id=employee_id,
             status=status, type_=type_, direction=direction,
-            fan_query=fan_query, fan_id=fan_id,
-            for_csv=False, kind=kind, **filters,
-        )
-        if do_collapse:
-            mq = mq.where(Message.mass_run_id.is_(None))
-        mq = _keyset_where(mq, before=before, before_id=before_id)
-        mq = mq.order_by(Message.created_at.desc(), Message.message_id.desc()).limit(limit)
-
-        rows = (await s.execute(mq)).all()
+            fan_query=fan_query, fan_id=fan_id, kind=kind, skip_mass=do_collapse,
+            before=before, before_id=before_id, limit=limit, **filters,
+        ))).all() if accounts else []
 
         mass_rows: list[dict[str, Any]] = []
         if do_collapse:

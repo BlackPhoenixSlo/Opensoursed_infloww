@@ -1115,7 +1115,7 @@ describe("CreatorTabs: density and rows", () => {
 
   it("Rows title names the rule of the current mode", async () => {
     const rows = renderHeader();
-    expect(rows).toHaveAttribute("title", expect.stringMatching(/^Auto: .*one row would hide every name/));
+    expect(rows).toHaveAttribute("title", expect.stringMatching(/^Auto: .*one row would cut the names too short/));
     await userEvent.click(rows);
     expect(rows).toHaveAttribute("title", "Creator tabs use two rows when names do not fit in one");
     await userEvent.click(rows);
@@ -1253,18 +1253,20 @@ describe("CreatorTabs: density and rows", () => {
     expect(zed).toHaveAccessibleName(/Fansly/);
   });
 
-  it("too narrow even for circles: tight keeps both circles in view, unread on top, awaiting reply under it", async () => {
+  it("too narrow for every tab: names stay, circles sit under the name, never over the picture", async () => {
     COUNTS[ZED] = { unread: 3, owe_reply: 2 };
     onTestFinished(() => { COUNTS[ZED] = { unread: 3, owe_reply: 0 }; });
+    oneRow();
     stripWidth(100);
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread 2 awaiting reply" });
-    expect(tablist().dataset).toMatchObject({ density: "tight", rows: "2" });
-    expect(zed.parentElement).toHaveClass("min-w-0", "w-fit", "justify-self-start");
-    expect(within(zed).getByText("3").closest(".sr-only")).toBeNull();
-    expect(within(zed).getByText("3")).toHaveClass("top-0.5");
-    expect(within(zed).getByText("2").closest(".sr-only")).toBeNull();
-    expect(within(zed).getByText("2")).toHaveClass("bottom-0.5");
+    expect(tablist().dataset).toMatchObject({ density: "short", rows: "1" });
+    expect(tablist().style.gridTemplateColumns).toContain("minmax(72px,");
+    expect(within(zed).getByText("Zed Creator")).not.toHaveClass("sr-only");
+    for (const n of ["3", "2"]) {
+      expect(within(zed).getByText(n).closest(".sr-only")).toBeNull();
+      expect(within(zed).getByText(n)).not.toHaveClass("absolute");
+    }
   });
 
   it("the saved one-row choice survives closing a tab, a sort and a reorder", async () => {

@@ -234,12 +234,14 @@ def _new_subs_by_acct_q(account_ids: list[str] | None, start: datetime, end: dat
     acct_in = "" if account_ids is None else " AND " + b.in_("account_id", account_ids)
     s_, e_ = b.bind(start.strftime(tx_rollup.TS_FORMAT)), b.bind(end.strftime(tx_rollup.TS_FORMAT))
     return text(
-        "SELECT account_id, COUNT(*) AS new_subs FROM ("
-        "SELECT account_id, fan_id FROM transactions WHERE kind = 'subscription' "
-        f"AND fan_id IS NOT NULL AND {b.in_('status', TRACKED_STATUSES)} "
+        "SELECT account_id, SUM(n) AS new_subs FROM ("
+        "SELECT account_id, COUNT(*) AS n FROM subscriber_snapshot "
+        f"WHERE subscribe_at >= {s_} AND subscribe_at <= {e_}{acct_in} GROUP BY account_id "
+        "UNION ALL SELECT account_id, COUNT(DISTINCT fan_id) AS n FROM transactions AS t "
+        f"WHERE kind = 'subscription' AND fan_id IS NOT NULL AND {b.in_('status', TRACKED_STATUSES)} "
         f"AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
-        "UNION SELECT account_id, fan_id FROM subscriber_snapshot "
-        f"WHERE subscribe_at >= {s_} AND subscribe_at <= {e_}{acct_in}"
+        "AND NOT EXISTS (SELECT 1 FROM subscriber_snapshot AS s WHERE s.account_id = t.account_id "
+        f"AND s.fan_id = t.fan_id AND s.subscribe_at >= {s_} AND s.subscribe_at <= {e_}) GROUP BY account_id"
         ") GROUP BY account_id"
     ).bindparams(**b)
 
@@ -467,7 +469,7 @@ async def per_model(
         s_, e_ = window.bind(start.strftime(tx_rollup.TS_FORMAT)), window.bind(end.strftime(tx_rollup.TS_FORMAT))
         pending_q = text(
             "SELECT account_id, MAX(datetime(occurred_at, printf('%+d days', COALESCE(payout_pending_days, 0)))) "
-            f"AS clears FROM transactions WHERE status = 'pending' AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
+            f"AS clears FROM transactions WHERE status = 'pending' AND status != 'cleared' AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
             "GROUP BY account_id").bindparams(**window)
 
         tx_active_subs_q = select(

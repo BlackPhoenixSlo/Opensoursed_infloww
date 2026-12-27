@@ -145,7 +145,21 @@ def case_concurrent_list_reads_share_a_run_and_still_check_ownership_each():
     want = _list(c)
     relay_coalesce.reset_for_tests()
 
+    real, seen = relay_coalesce.coalesce_fresh, []
+
     async def burst():
+        all_in = asyncio.Event()
+
+        async def held(key, fetch):
+            async def after_all_arrive():
+                await asyncio.wait_for(all_in.wait(), 60)
+                return await fetch()
+            seen.append(key)
+            if len(seen) == 20:
+                all_in.set()
+            return await real(key, after_all_arrive)
+
+        relay_coalesce.coalesce_fresh = held
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://testserver",
                                      cookies=dict(c.cookies)) as a, \
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://testserver",
@@ -153,13 +167,16 @@ def case_concurrent_list_reads_share_a_run_and_still_check_ownership_each():
             return await asyncio.gather(*[a.get(f"/admin/saved-replies?account_id={A}") for _ in range(20)],
                                         b.get(f"/admin/saved-replies?account_id={A}"))
 
-    *mine, theirs = asyncio.run(burst())
+    try:
+        *mine, theirs = asyncio.run(burst())
+    finally:
+        relay_coalesce.coalesce_fresh = real
     assert [r.status_code for r in mine] == [200] * 20 and {r.text for r in mine} == {mine[0].text}
     assert mine[0].json()["list"] == want, "a coalesced read differs from a lone one"
     assert theirs.status_code == 403, theirs.text
     st = relay_coalesce.stats()
     runs, shared = st["first_calls"].get("saved_replies_list", 0), st["coalesced_hits"].get("saved_replies_list", 0)
-    assert runs + shared == 20 and runs < 20, f"20 concurrent reads: {runs} DB reads, {shared} shared"
+    assert runs + shared == 20 and runs <= 2, f"20 concurrent reads: {runs} DB reads, {shared} shared"
     _new(c, title="after the burst")
     assert any(x["title"] == "after the burst" for x in _list(c))
 

@@ -299,9 +299,13 @@ async def update_if_any(s: AsyncSession, model, *where, values: dict,
 # Drop each only once its replacement exists, so a failed CREATE never leaves the table without both.
 _RETIRED_INDEXES = {
     "ix_messages_account_fan_time": ("messages", "ix_messages_chat_seq"),
+    "ix_messages_dir_created": ("messages", "ix_messages_dir_created_fan"),
+    "ix_messages_automation_kind": ("messages", "ix_messages_automation_sent"),
+    "ix_messages_saved_reply": ("messages", "ix_messages_script_sales"),
     "ix_tracking_clicks_link_time": ("tracking_clicks", "ix_tracking_clicks_stats"),
     "ix_chats_last_msg": ("chats", "ix_chats_account_last_msg"),
     "ix_vault_sends_media": ("vault_sends", "ix_vault_sends_stats"),
+    "ix_tx_status_occurred": ("transactions", "ix_tx_uncleared"),
 }
 
 

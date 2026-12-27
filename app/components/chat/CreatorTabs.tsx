@@ -32,7 +32,7 @@ import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { CREATOR_SORT_LABEL } from "./creatorSort";
 import { useFanListMenu } from "./useFanListMenu";
 import { NO_CHATTER_TITLE, NO_MARK, NOBODY_TITLE, type WatchMark } from "./watchMark";
-import { stripLayout, TAB_MAX_PX, useStripWidth, type Density, type RowsPref } from "./stripLayout";
+import { stripLayout, TAB_MAX_PX, TAB_MIN_PX, useStripWidth, type Density, type RowsPref } from "./stripLayout";
 
 const G = MP.creatorTabs;
 const O = MP.ours.CreatorTabs;
@@ -177,7 +177,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
         onWheel={(e) => { if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}
         style={{
           flexBasis: open.length * TAB_MAX_PX,
-          gridTemplateColumns: `repeat(${columns}, minmax(${CREATOR_TAB_DENSITY[density].track}, ${TAB_MAX_PX}px))`,
+          gridTemplateColumns: `repeat(${columns}, minmax(${TAB_MIN_PX}px, ${TAB_MAX_PX}px))`,
         }}
         className={cn(G.strip, "relative grid items-end grow-0 shrink min-w-0 overflow-x-auto no-scrollbar",
           rows === 2 && O.twoRowStrip, strip.more && MORE_FADE)}
@@ -335,17 +335,21 @@ const CreatorTab = memo(function CreatorTab({
             </span>
             {mark && <MarkDot mark={mark} />}
           </span>
-          <span className={cn("flex min-w-0 flex-col items-start", layout.label)}>
-            <span className={cn("flex min-w-0 max-w-full items-center gap-1", layout.label)}>
-              <span className={cn(G.name, "min-w-0 truncate", layout.name)}>{name}</span>
+          <span className="flex min-w-0 flex-col items-start">
+            <span className="flex min-w-0 max-w-full items-center gap-1">
+              <span className={cn(G.name, "min-w-0", layout.name)}>{name}</span>
               <span className={layout.platform}><CreatorPlatformBadge account={account} always /></span>
             </span>
             {(circle.kind === "count" || amber.kind === "count" || watched.length > 0) && (
-              <>{" "}<span className={cn("flex flex-none items-center gap-0.5", layout.label)}>
-                {circle.kind === "count" && <UnreadMiniBadge count={circle.text} className={layout.unread} />}
-                {amber.kind === "count" && <OweMiniBadge count={amber.text} className={layout.owe} />}
-                {marks.nobody && <EyeOff data-watch="nobody" aria-hidden className="size-3 flex-none text-warn" />}
-                {marks.noChatter && <UserX data-watch="no-chatter" aria-hidden className="size-3 flex-none text-err" />}
+              <>{" "}<span className="flex flex-none items-center gap-0.5">
+                {circle.kind === "count" && <UnreadMiniBadge count={circle.text} className={layout.pill} />}
+                {amber.kind === "count" && <OweMiniBadge count={amber.text} className={layout.pill} />}
+                {watched.length > 0 && (
+                  <span className={layout.watch}>
+                    {marks.nobody && <EyeOff data-watch="nobody" aria-hidden className="size-3 flex-none text-warn" />}
+                    {marks.noChatter && <UserX data-watch="no-chatter" aria-hidden className="size-3 flex-none text-err" />}
+                  </span>
+                )}
               </span></>
             )}
             {watched.length > 0 && <>{" "}<span className="sr-only">{watched.join(". ")}</span></>}

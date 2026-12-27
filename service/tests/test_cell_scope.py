@@ -12,7 +12,6 @@ import tempfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
-_SCAN = _REPO / "scripts" / "cell_scope_scan.py"
 sys.path[:0] = [str(_REPO / "scripts"), str(Path(__file__).resolve().parent / "_cell_probe")]
 from _probe_run_fixture import seed_probe_run
 
@@ -21,13 +20,6 @@ import cell_probe  # noqa: E402
 import cell_scope_scan as scan  # noqa: E402
 
 _DOC = json.loads(scan.SCOPE.read_text())
-
-
-def _run(*args, **env):
-    e = {k: v for k, v in os.environ.items() if k != "CELL_SCOPE_EXTRA_ROUTE"} | env
-    p = subprocess.run([sys.executable, str(_SCAN), *args], cwd=_REPO, env=e, capture_output=True, text=True,
-                       timeout=600)
-    return p.returncode, p.stdout + p.stderr
 
 
 def _run_inproc(*args):
@@ -184,11 +176,9 @@ def case_fold_probe_takes_the_block_and_record_run_dirs():
     assert rc == 1 and "stale: tables shifts (writers changed)" in log, log[-2000:]
 
 
-def case_check_is_green_on_main_and_red_on_a_fixture_route():
-    rc, log = _run("--check")
+def case_check_is_green_on_main():
+    rc, log = _run_inproc("--check")
     assert rc == 0, f"committed draft drifted; rerun scripts/cell_scope_scan.py:\n{log[-3000:]}"
-    rc, log = _run("--check", CELL_SCOPE_EXTRA_ROUTE="/api/of/__cell_scope_fixture")
-    assert rc == 1 and "missing: routes GET /api/of/__cell_scope_fixture" in log, log[-2000:]
 
 
 def case_check_flags_a_public_route_missing_from_the_actor_exemptions():
@@ -235,13 +225,24 @@ def case_only_cell_mode_reads_cell_scope():
     assert hits == ["cell_mode.py"], f"service code outside cell mode reads cell_scope: {hits}"
 
 
-def case_stdlib_check_is_red_on_a_duplicated_row():
+_ONE_PROFILE_CHECK = """
+import runpy, sys
+sys.path.insert(0, "scripts")
+import cell_scope_scan
+cell_scope_scan.PROFILES = {"default": {}}
+runpy.run_path("scripts/cell_scope_check.py", run_name="__main__")
+"""
+
+
+def case_stdlib_check_is_red_on_a_fixture_route_and_a_duplicated_row():
     raw = scan.dump(_DOC).replace('\n "GET /livez":', '\n "GET /livez":{"scope":"cell_local","why":"x"},\n "GET /livez":', 1)
     path = Path(tempfile.mkdtemp(prefix="cell_scope_t_")) / "cell_scope.json"
     path.write_text(raw)
-    p = subprocess.run([sys.executable, "-S", str(_REPO / "scripts" / "cell_scope_check.py"), "--out", str(path)], cwd=_REPO,
+    p = subprocess.run([sys.executable, "-S", "-c", _ONE_PROFILE_CHECK, "--out", str(path)], cwd=_REPO,
+                       env=os.environ | {"CELL_SCOPE_EXTRA_ROUTE": "/api/of/__cell_scope_fixture"},
                        capture_output=True, text=True, timeout=600)
-    assert p.returncode == 1 and "duplicated: GET /livez" in p.stdout, (p.returncode, p.stdout[-2000:], p.stderr[-2000:])
+    for red in ("duplicated: GET /livez", "missing: routes GET /api/of/__cell_scope_fixture"):
+        assert p.returncode == 1 and red in p.stdout, (red, p.returncode, p.stdout[-2000:], p.stderr[-2000:])
 
 
 def _features():

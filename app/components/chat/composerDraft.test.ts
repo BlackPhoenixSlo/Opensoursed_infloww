@@ -502,13 +502,13 @@ describe("afterRefusedSchedule", () => {
 
 describe("quickScriptInsertReason", () => {
   it.each([
-    { vaultMedia: false, historyLoaded: true, sensitive: false, placeholder: true, expected: "Fill in the script placeholders" },
-    { vaultMedia: true, historyLoaded: false, placeholder: false, sensitive: false, expected: "Purchase history not loaded" },
-    { vaultMedia: true, historyLoaded: true, placeholder: false, sensitive: false, expected: null },
-    { vaultMedia: false, historyLoaded: false, placeholder: false, sensitive: false, expected: null },
-    { vaultMedia: false, historyLoaded: true, placeholder: false, sensitive: true, expected: "Sensitive words" },
-    { vaultMedia: true, historyLoaded: false, placeholder: false, sensitive: true, expected: "Sensitive words" },
-  ])("returns $expected with vault media $vaultMedia, history loaded $historyLoaded, sensitive $sensitive", ({ expected, ...input }) => {
+    { slotMedia: false, historyLoaded: true, sensitive: false, placeholder: true, expected: "Fill in the script placeholders" },
+    { slotMedia: true, historyLoaded: false, placeholder: false, sensitive: false, expected: "Purchase history not loaded" },
+    { slotMedia: true, historyLoaded: true, placeholder: false, sensitive: false, expected: null },
+    { slotMedia: false, historyLoaded: false, placeholder: false, sensitive: false, expected: null },
+    { slotMedia: false, historyLoaded: true, placeholder: false, sensitive: true, expected: "Sensitive words" },
+    { slotMedia: true, historyLoaded: false, placeholder: false, sensitive: true, expected: "Sensitive words" },
+  ])("returns $expected with slot media $slotMedia, history loaded $historyLoaded, sensitive $sensitive", ({ expected, ...input }) => {
     expect(quickScriptInsertReason(input)).toBe(expected);
   });
 });

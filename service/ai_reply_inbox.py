@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, text
+from sqlalchemy import String, func, literal_column, select, text
 
 from db.models import Chat, Message
 
@@ -23,7 +23,8 @@ def recent_ai_threads(stmt, account_ids: list[str] | None, now: datetime):
         Message.account_id, Message.fan_id, func.max(Message.created_at).label("ai_reply_at"),
     ).where(*ai_reply_where(now))
     if account_ids is not None:
-        latest = latest.where(Message.account_id.in_(account_ids))
+        account_id_off_index = literal_column("+messages.account_id", String)
+        latest = latest.where(account_id_off_index.in_(account_ids))
     latest = latest.group_by(Message.account_id, Message.fan_id).subquery()
     return stmt.join(
         latest, (latest.c.account_id == Chat.account_id) & (latest.c.fan_id == Chat.fan_id),

@@ -29,8 +29,11 @@ import { inlinePaths, startInline } from "@/lib/inlineBoot.server";
 import "./globals.css";
 
 const ui = localFont({
-  src: "./fonts/InstrumentSans-Variable.woff2",
-  weight: "400 700",
+  src: [
+    { path: "./fonts/SuisseIntl-Regular-WebS.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/SuisseIntl-Medium-WebS.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/SuisseIntl-Bold-WebS.woff2", weight: "700", style: "normal" },
+  ],
   display: "swap",
   variable: "--font-ui",
 });

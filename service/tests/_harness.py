@@ -5,7 +5,6 @@ import asyncio
 import atexit
 import contextlib
 import fcntl
-import hashlib
 import os
 import shutil
 import sqlite3
@@ -22,6 +21,13 @@ _SERVICE = _REPO_ROOT / "service"
 for _p in (_REPO_ROOT, _SERVICE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+from _schema_key import schema_key  # noqa: E402
+
+
+def _schema_key() -> str:
+    return schema_key(_SERVICE)
+
 
 def perf_path(path: Path) -> Path:
     from db.engine import perf_db_path
@@ -240,22 +246,6 @@ def _make_loop_pool(old_pool):
         _dispatch=old_pool.dispatch,
         dialect=old_pool._dialect,
     )
-
-
-def _schema_key() -> str:
-    import aiosqlite
-    import sqlalchemy
-
-    h = hashlib.sha256(f"{sqlite3.sqlite_version}:{sqlalchemy.__version__}:{aiosqlite.__version__}".encode())
-    paths = {p for p in _SERVICE.rglob("*.py") if p.relative_to(_SERVICE).parts[0] != "tests"}
-    paths |= {p for p in (_SERVICE / "db").rglob("*") if p.is_file()}
-    paths.add(Path(__file__).resolve())
-    for p in sorted(p for p in paths if "__pycache__" not in p.parts):
-        h.update(str(p.relative_to(_SERVICE)).encode())
-        h.update(b"\0")
-        h.update(p.read_bytes())
-        h.update(b"\0")
-    return h.hexdigest()[:16]
 
 
 def _prune_old_templates(tmp_dir: Path, keep_name: str) -> None:

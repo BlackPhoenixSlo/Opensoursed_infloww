@@ -3,6 +3,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { inResyncRefetch } from "@/lib/resyncMark";
 import { resolveShareToken } from "@/lib/shareToken";
 import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction, type NetInfo as ScheduleNet } from "@/lib/relaySchedule";
+import { accountInlineUrl } from "@/lib/bootPaths";
 import { takeInline } from "@/lib/inlineBoot";
 import {
   abortable, prefetchScreen, screenJoin, screenRead, screenSettled, type Read,
@@ -515,7 +516,7 @@ export async function request<T = unknown>(
       return parseResponse<T>(new Response(JSON.stringify({ detail: o.detail }), { status: o.status }));
     }
   }
-  const inline = local && !scoped ? takeInline(url) : null;
+  const inline = local ? takeInline(scoped ? accountInlineUrl(url, headers.get("X-Account-Id")!) : url) : null;
   const genAtInline = etagGen;
   const inlineSeq = inline ? ++etagReqSeq : 0;
   const answered = inline && await abortable(inline, init?.signal);

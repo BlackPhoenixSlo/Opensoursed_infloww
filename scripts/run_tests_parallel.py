@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import ctypes
 import faulthandler
 import fnmatch
+import gc
 import importlib
 import json
 import os
@@ -144,6 +146,19 @@ def _zygote_run_child(script: str, env: dict[str, str], out_fd: int) -> None:
             os._exit(rc)
 
 
+def _warm_children() -> None:
+    sys.path.insert(0, str(REPO / "service" / "tests"))
+    try:
+        importlib.import_module("_schema_key").schema_key(REPO / "service")
+    except Exception:
+        pass
+    finally:
+        del sys.path[0]
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(20_000, 20, 20)
+
+
 def _zygote_main(sock_fd: int) -> int:
     sock = socket.socket(fileno=sock_fd)
     for mod_name in _PREFORK_IMPORTS:
@@ -151,6 +166,7 @@ def _zygote_main(sock_fd: int) -> int:
             importlib.import_module(mod_name)
         except Exception:
             pass
+    _warm_children()
     if threading.active_count() != 1:
         sock.close()
         return 2
@@ -403,6 +419,17 @@ def longest_first(scripts: list[Path], times: dict[str, float]) -> list[Path]:
     return sorted(scripts, key=lambda s: -times.get(s.name, float("inf")))
 
 
+def skip_disk_sync() -> bool:
+    if sys.platform != "linux" or os.environ.get("RUN_TESTS_FSYNC"):
+        return False
+    try:
+        ctypes.CDLL("libeatmydata.so")
+    except OSError:
+        return False
+    os.environ["LD_PRELOAD"] = " ".join(filter(None, ("libeatmydata.so", os.environ.get("LD_PRELOAD"))))
+    return True
+
+
 def _needs_fresh_python(path: Path) -> bool:
     try:
         head = path.read_bytes()[:2048]
@@ -501,13 +528,14 @@ def main() -> int:
         and not os.environ.get("RUN_TESTS_NO_PREFORK")
         and (len(par) >= _PREFORK_MIN_SCRIPTS or os.environ.get("RUN_TESTS_PREFORK") == "1")
     )
+    no_sync = skip_disk_sync()
     zygote: _Zygote | None = None
     if use_prefork:
         try:
             zygote = _Zygote(py)
         except Exception:
             zygote = None
-    mode = ", prefork" if zygote is not None else ""
+    mode = (", prefork" if zygote is not None else "") + (", no fsync" if no_sync else "")
     print(f"{len(scripts)} scripts: {len(par)} at -j {a.j}, {len(ser)} serial{mode}, timeout {a.timeout:.0f} s, "
           f"{'longest first' if times else 'no timing cache'} ({cache})")
 

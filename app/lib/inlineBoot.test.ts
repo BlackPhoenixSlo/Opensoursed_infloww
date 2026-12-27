@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { inlineKey, INLINE_KEEP_MS, resetInline, seedInline, takeInline, type InlineAnswer } from "./inlineBoot";
+import { inlineKey, INLINE_KEEP_MS, INLINE_THREAD_WAIT_MS, resetInline, seedInline, takeInline, type InlineAnswer } from "./inlineBoot";
 import { inlinePaths, INLINE_TIMEOUT_MS, startInline } from "./inlineBoot.server";
+import { threadHeadPath } from "./bootPaths";
 import { resetCellFlagForTests } from "./cellFlag";
 import { forgetCellMap, refreshCellMap } from "./cellMap";
 import { relay } from "./relay";
@@ -12,6 +13,8 @@ const STALE_ENTRY = JSON.stringify({ tz: "Asia/Tokyo", weekStart: "sunday", grid
 const DASH_ONLY = ["/auth/me", "/chatter/me", "/admin/settings/applied"];
 const CELLS_BOOT = ["/auth/me", "/chatter/me", "/auth/cells", "/admin/settings/applied"];
 
+const HEAD_KEY = "/api/of/v2/chats/604/messages?limit=30&order=desc&inline_account=193";
+
 const INBOX_LOCAL = ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/accounts/roster-counts"];
 
 describe("inlinePaths: what the browser would fetch first, per document", () => {
@@ -20,9 +23,9 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     ["another page: none", "/creators", undefined, []],
     ["Messages Pro: the probes, local seed/roster and the inbox bundle", "/messages-pro", undefined,
       [...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0"]],
-    ["Chat deep link: probes, accounts, settings, local recent seed and the chat bundle, never an OF read", "/messages-pro/193/604", undefined,
+    ["Chat deep link: probes, accounts, settings, local recent seed, the chat bundle and the thread head", "/messages-pro/193/604", undefined,
       ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/chats/recent?limit=25&account_id=193",
-        "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings"]],
+        "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings", HEAD_KEY]],
     ["Chat deep link with share token: probes only", "/messages-pro/193/604?t=tok", undefined,
       ["/auth/me", "/chatter/me"]],
     ["Dashboard, no cookie: no bundle", "/", undefined, DASH_ONLY],
@@ -115,15 +118,34 @@ describe("startInline: this request's GETs on the relay", () => {
     }
   });
 
+  it("the thread head: one peek read as its Creator; anything but a 200 is left to the browser", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('{"list":[]}', { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await startInline([HEAD_KEY], "c=1", "http://r")![HEAD_KEY]).toEqual({ status: 200, body: '{"list":[]}' });
+    expect(fetchMock.mock.calls).toEqual([["http://r/api/of/v2/chats/604/messages?limit=30&order=desc&peek=1", expect.objectContaining({
+      headers: { cookie: "c=1", accept: "application/json", "x-account-id": "193" },
+    })]]);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 403 }))));
+    expect(await startInline([HEAD_KEY], "c=1", "http://r")![HEAD_KEY]).toBeNull();
+  });
+
+  it("a blank 200 is no answer: the browser reads as usual", async () => {
+    for (const body of ["", " \n"]) {
+      vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(body, { status: 200 }))));
+      const d = startInline([HEAD_KEY, "/auth/me"], "c=1", "http://r")!;
+      expect(await Promise.all([d[HEAD_KEY], d["/auth/me"]])).toEqual([null, null]);
+    }
+  });
+
   it("past INLINE_TIMEOUT_MS: null", async () => {
     vi.useFakeTimers();
     try {
       vi.stubGlobal("fetch", vi.fn((_u: string, init: RequestInit) => new Promise((_res, rej) => {
         init.signal!.addEventListener("abort", () => rej(init.signal!.reason));
       })));
-      const p = startInline(["/a"], "c=1", "http://r")!["/a"];
+      const d = startInline(["/a", HEAD_KEY], "c=1", "http://r")!;
       await vi.advanceTimersByTimeAsync(INLINE_TIMEOUT_MS + 1);
-      expect(await p).toBeNull();
+      expect(await Promise.all([d["/a"], d[HEAD_KEY]])).toEqual([null, null]);
     } finally {
       vi.useRealTimers();
     }
@@ -172,6 +194,36 @@ describe("takeInline: the browser's first GET of each", () => {
     expect(await relay.get("/admin/settings/applied")).toEqual({ net: true });
     expect(await relay.get("/admin/accounts", { accountId: "9" })).toEqual({ net: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("the thread's first read, marking or peeking, takes the head inlined for its Creator, once; another Creator's never", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('{"net":true}', { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    for (const peek of [false, true]) {
+      resetInline();
+      fetchMock.mockClear();
+      seedInline({ [HEAD_KEY]: ok({ inline: true }) });
+      const url = threadHeadPath("604", peek);
+      expect(await relay.get(url, { accountId: "194" })).toEqual({ net: true });
+      expect(await relay.get(`${url}&before_id=9`, { accountId: "193" })).toEqual({ net: true });
+      expect(await relay.get(url, { accountId: "193" })).toEqual({ inline: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await relay.get(url, { accountId: "193" })).toEqual({ net: true });
+    }
+  });
+
+  it("a document cut before the thread head arrived: the browser reads it itself after INLINE_THREAD_WAIT_MS", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('{"net":true}', { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    seedInline({ [HEAD_KEY]: new Promise<InlineAnswer>(() => {}) });
+    const read = relay.get(threadHeadPath("604", false), { accountId: "193" });
+    await vi.advanceTimersByTimeAsync(INLINE_THREAD_WAIT_MS - 1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await read).toEqual({ net: true });
+    expect(INLINE_THREAD_WAIT_MS).toBeGreaterThan(INLINE_TIMEOUT_MS);
   });
 
   it("cell mode: the first Cell map read takes the inlined answer, the next one asks Control", async () => {

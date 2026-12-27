@@ -435,45 +435,31 @@ describe('Composer toolbar: "Scripts"', () => {
     }
   });
 
-  it("awaits fan-history/sync before checking bought warning on a vault-media script", async () => {
+  it.each([
+    ["double-click", "pending"], ["double-click", "failed"],
+    ["click then Send", "pending"], ["click then Send", "failed"],
+  ])("%s sends a vault-media script without waiting for a %s bought check", async (how, check) => {
     serveQuickScript();
-    routeRelay("/admin/vault/fan-history?", () => ({ by_media: {} }));
-    let settleSync!: (v: unknown) => void;
-    relayPost.mockImplementation((path: string) =>
-      path === "/admin/vault/fan-history/sync" ? new Promise((r) => { settleSync = r; }) : Promise.resolve({}));
-    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
-    const user = userEvent.setup();
-    const onSend = vi.fn();
-    const { rerender } = await renderComposer({ fanId: 501, onSend });
-    rerender(
-      <>
-        <Composer accountId="acct-1" fanId={501} onSend={onSend} />
-        <IfConfirmHost />
-      </>,
-    );
-    await user.click(screen.getByRole("button", { name: "Scripts" }));
-    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
-    await waitFor(() => expect(settleSync).toBeDefined());
-    expect(onSend).not.toHaveBeenCalled();
-
-    await act(async () => settleSync({ history: { by_media: { "9201": { was_purchased: true } } } }));
-    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(within(dialog).getByText(/Send it anyway\?/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(onSend).not.toHaveBeenCalled();
-  });
-
-  it("inserts without sending when fan-history/sync fails on a vault-media script", async () => {
-    serveQuickScript();
-    relayPost.mockImplementation((path: string) =>
-      path === "/admin/vault/fan-history/sync" ? Promise.reject(new Error("sync 502")) : Promise.resolve({}));
+    routeRelay("/admin/vault/fan-history?", () => new Promise(() => {}));
+    relayPost.mockImplementation((path: string) => {
+      if (path !== "/admin/vault/fan-history/sync") return Promise.resolve({});
+      return check === "failed" ? Promise.reject(new Error("sync 502")) : new Promise(() => {});
+    });
     onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
     const user = userEvent.setup();
     const { onSend } = await renderComposer({ fanId: 501 });
     await user.click(screen.getByRole("button", { name: "Scripts" }));
-    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
-    expect(await screen.findByText(/Purchase history not loaded — inserted, not sent/)).toBeInTheDocument();
-    expect(onSend).not.toHaveBeenCalled();
+    const script = await screen.findByRole("button", { name: /Synthetic quick script/ });
+    if (how === "double-click") await user.dblClick(script);
+    else {
+      await user.click(script);
+      await waitFor(() => expect(textbox().value).toBe("Synthetic quick script"));
+      await user.click(screen.getByRole("button", { name: "Send" }));
+    }
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1), { timeout: 1000 });
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
+      price: 15, attached: [expect.objectContaining({ id: 9201 })],
+    }));
   });
 
   it("starts fan-history/sync on pointer-down of the Vault button", async () => {
@@ -484,27 +470,18 @@ describe('Composer toolbar: "Scripts"', () => {
       expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync")).toHaveLength(1));
   });
 
-  it.each([
-    ["loading history", "Purchase history not loaded"],
-    ["failed history", "Purchase history not loaded"],
-    ["sensitive words", "Sensitive words"],
-  ])("inserts without sending with %s", async (scenario, reason) => {
+  it("inserts without sending with sensitive words", async () => {
     serveQuickScript();
-    const historyRead = vi.fn(() => {
-      if (scenario === "failed history") throw new Error("History unavailable");
-      return new Promise(() => {});
-    });
     const wordRead = vi.fn(() => ({ words: ["QUICK SCRIPT"] }));
-    if (scenario === "sensitive words") routeRelay("/admin/sensitive-words?", wordRead);
-    else routeRelay("/admin/vault/fan-history?", historyRead);
+    routeRelay("/admin/sensitive-words?", wordRead);
     const user = userEvent.setup();
     const { onSend } = await renderComposer({ fanId: 501 });
-    await waitFor(() => expect(scenario === "sensitive words" ? wordRead : historyRead).toHaveBeenCalled());
+    await waitFor(() => expect(wordRead).toHaveBeenCalled());
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
 
-    expect(await screen.findByText(`${reason} — inserted, not sent`)).toBeInTheDocument();
+    expect(await screen.findByText("Sensitive words — inserted, not sent")).toBeInTheDocument();
     expect(textbox().value).toBe("Synthetic quick script");
     expect(onSend).not.toHaveBeenCalled();
   });

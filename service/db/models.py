@@ -425,6 +425,11 @@ class from_queue_text(raw_json_text):
     json_key = "isFromQueue"
 
 
+class list_states_text(raw_json_text):
+    inherit_cache = True
+    json_key = "listStates"
+
+
 @compiles(raw_json_text, "sqlite")
 def _raw_json_text_sqlite(el, compiler, **kw):
     col = compiler.process(el.clauses, **kw)
@@ -485,7 +490,7 @@ class Message(Base):
         ForeignKeyConstraint(["mass_run_id"], ["mass_runs.id"], ondelete="SET NULL"),
         Index("ix_messages_chat_seq", "account_id", "fan_id", "created_at", "message_id", "direction",
               "sent_by_employee_id", "mass_run_id", "automation_kind"),
-        Index("ix_messages_dir_created", "account_id", "direction", "created_at"),
+        Index("ix_messages_dir_created_fan", "account_id", "direction", "created_at", "fan_id"),
         # Partial index — only the rows with active temp_ids participate
         # in the reconcile lookup. Tiny on most DBs because rare.
         Index(
@@ -603,17 +608,26 @@ class Message(Base):
             postgresql_where=text("direction = 'out' AND price_cents > 0"),
         ),
         Index(
-            "ix_messages_automation_kind",
+            "ix_messages_automation_sent",
             "account_id",
             "automation_kind",
             "created_at",
+            "direction",
+            "fan_id",
             sqlite_where=text("automation_kind IS NOT NULL"),
             postgresql_where=text("automation_kind IS NOT NULL"),
         ),
         Index(
-            "ix_messages_saved_reply",
+            "ix_messages_script_sales",
             "account_id",
             "saved_reply_id",
+            "direction",
+            "is_unsent",
+            "price_cents",
+            "is_paid",
+            "purchased_at",
+            "fan_id",
+            "message_id",
             sqlite_where=text("saved_reply_id IS NOT NULL"),
             postgresql_where=text("saved_reply_id IS NOT NULL"),
         ),
@@ -811,8 +825,16 @@ class Transaction(Base):
             sqlite_where=text("provider_transaction_id IS NOT NULL"),
             postgresql_where=text("provider_transaction_id IS NOT NULL"),
         ),
-        # Leads on status: the per-model pending query filters status != 'cleared' with no account_id.
-        Index("ix_tx_status_occurred", "status", "occurred_at"),
+        # Nearly every row is cleared; SQLite uses this only when the query repeats status != 'cleared' as a literal.
+        Index(
+            "ix_tx_uncleared",
+            "status",
+            "account_id",
+            "occurred_at",
+            "payout_pending_days",
+            sqlite_where=text("status != 'cleared'"),
+            postgresql_where=text("status != 'cleared'"),
+        ),
         Index(
             # Cross-writer dedup: WS pump and PPV writer race on (account, fan, message_id); kind is deliberately not in the key.
             "uq_tx_msg",
@@ -932,6 +954,16 @@ class VaultItem(Base):
             sqlite_where=text("removed_at IS NULL"),
             postgresql_where=text("removed_at IS NULL"),
         ),
+        # SQLite only: a Postgres btree refuses a row over 2.7 KB, and an item in many folders gets there.
+        Index(
+            "ix_vault_folder_counts",
+            "account_id",
+            "of_folder_ids",
+            list_states_text(text("raw_json")),
+            "kind",
+            "created_at",
+            sqlite_where=text("removed_at IS NULL"),
+        ).ddl_if(dialect="sqlite"),
         Index("ix_vault_account_send", "account_id", "send_count"),
         Index("ix_vault_account_seen", "account_id", "last_seen_run_id"),
         Index("ix_vault_account_describe", "account_id", "describe_status"),

@@ -1,8 +1,8 @@
 import type { InlineAnswer, InlineData } from "@/lib/inlineBoot";
 import { inlineKey, isBootedPath } from "@/lib/inlineBoot";
 import {
-  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH, RECENT_SEED_LIMIT,
-  recentChatsPath, ROSTER_COUNTS_PATH,
+  accountInlineUrl, ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH,
+  RECENT_SEED_LIMIT, recentChatsPath, ROSTER_COUNTS_PATH, splitAccountInline, threadHeadPath,
 } from "@/lib/bootPaths";
 import { bundlePath, type Screen } from "@/lib/screenKey";
 import { bootScreen, type CookieRead } from "@/lib/screenEntry";
@@ -34,7 +34,10 @@ function extraPaths(pathname: string, s: Screen | null, cookie: CookieRead): str
     return [...accountPaths(cookie), APPLIED_SETTINGS_PATH, ROSTER_COUNTS_PATH, ...(s ? [recentChatsPath(), bundlePath(s)] : [])];
   }
   if (s?.kind === "chat") {
-    return [...accountPaths(cookie), APPLIED_SETTINGS_PATH, recentChatsPath(RECENT_SEED_LIMIT, s.accountId), bundlePath(s)];
+    return [
+      ...accountPaths(cookie), APPLIED_SETTINGS_PATH, recentChatsPath(RECENT_SEED_LIMIT, s.accountId), bundlePath(s),
+      accountInlineUrl(threadHeadPath(s.fanId, true), s.accountId),
+    ];
   }
   return [];
 }
@@ -43,19 +46,21 @@ export function startInline(paths: string[], cookie: string | null, relayUrl: st
   if (!cookie || !paths.length) return null;
   const base = relayUrl.replace(/\/+$/, "");
   const only200 = (p: string) => !!process.env.OI_CELL_MAP && !PROBES.includes(p);
-  const get = async (p: string): Promise<InlineAnswer> => {
+  const get = async (key: string): Promise<InlineAnswer> => {
+    const { path: p, accountId } = splitAccountInline(key);
     try {
       // Per-request promises, never cached or shared: one browser's answers must not land in another's HTML.
       const r = await fetch(base + p, {
-        headers: { cookie, accept: "application/json" },
+        headers: { cookie, accept: "application/json", ...(accountId ? { "x-account-id": accountId } : {}) },
         cache: "no-store",
         redirect: "manual",
         signal: AbortSignal.timeout(INLINE_TIMEOUT_MS),
       });
       if (r.status < 200 || r.status >= 500 || (r.status >= 300 && r.status < 400)) return null;
-      if (only200(p) && r.status !== 200) return null;
+      if ((accountId || only200(p)) && r.status !== 200) return null;
       const etag = r.headers.get("etag");
       const body = await r.text();
+      if (r.status === 200 && !body.trim()) return null;
       return etag ? { status: r.status, body, etag } : { status: r.status, body };
     } catch {
       return null;

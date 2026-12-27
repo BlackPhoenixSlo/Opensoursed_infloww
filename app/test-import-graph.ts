@@ -59,3 +59,21 @@ export function reachable(seeds: string[], follow: (target: string) => boolean):
   }
   return { modules: [...seen].sort(), unresolved: [...unresolved].sort() };
 }
+
+const STATIC_FROM = /(?:import|export)\s+(?!type\s)[^;]*?from\s+["']([^"']+)["']/gs;
+const SIDE_EFFECT = /^\s*import\s*["']([^"']+)["']/gm;
+
+export function staticReachable(...entries: string[]): { modules: string[]; unresolved: string[] } {
+  const seen = new Set(entries.map((e) => path.normalize(e)));
+  const unresolved = new Set<string>();
+  for (const rel of seen) {
+    const src = fs.readFileSync(path.join(APP_ROOT, rel), "utf8");
+    for (const m of [...src.matchAll(STATIC_FROM), ...src.matchAll(SIDE_EFFECT)]) {
+      const next = resolveSpec(m[1], rel);
+      if (next === null) continue;
+      if (fs.existsSync(path.join(APP_ROOT, next))) seen.add(next);
+      else unresolved.add(`${rel} -> ${m[1]}`);
+    }
+  }
+  return { modules: [...seen].sort(), unresolved: [...unresolved].sort() };
+}

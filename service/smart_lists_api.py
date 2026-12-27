@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, case, delete as sa_delete, func, or_, select, update
+from sqlalchemy import and_, case, delete as sa_delete, func, literal_column, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from attribution_backfill import PPV_KINDS, REVENUE_KINDS, TIP_KINDS, TRACKED_STATUSES
@@ -105,29 +105,44 @@ async def org_account_ids(s, account_id: str) -> list[str]:
 
 
 _LAST_REVENUE = "_last_revenue_at"
+_FACT_KINDS: dict[str, tuple | None] = {
+    **_SUM_FIELDS, "highest_spend": None, "last_purchase_at": None,
+    "last_ppv_purchased_at": PPV_KINDS, "last_tip_at": TIP_KINDS, _LAST_REVENUE: REVENUE_KINDS,
+}
+
+
+def _fact_col(field: str) -> Any:
+    T, kinds = Transaction, _FACT_KINDS[field]
+    if field in _SUM_FIELDS:
+        return func.sum(T.amount_cents if kinds is None else case((T.kind.in_(kinds), T.amount_cents), else_=0))
+    if field == "highest_spend":
+        return func.max(T.amount_cents)
+    return func.max(T.occurred_at if kinds is None else case((T.kind.in_(kinds), T.occurred_at)))
 
 
 async def _ledger_facts(s, account_id: str, rules: list[dict],
                         now: datetime) -> dict[int, dict[str, Any]]:
     # Spend counts cleared + pending ledger rows, so a chargeback or refund drops out.
-    combos: set[tuple[str, str]] = set()
+    wanted: dict[tuple[str, str], set[str]] = {}
     last_scopes: set[str] = set()
     for r in rules:
         f = r.get("field")
         if f == "last_spend_amount":
             last_scopes.add(r.get("scope") or "creator")
         elif f in _SCOPED_DATES:
-            combos.add((r.get("scope") or "creator", "all"))
+            wanted.setdefault((r.get("scope") or "creator", "all"), set()).add(f)
         elif f == "idle_days":
-            combos.add(("creator", "all"))
+            wanted.setdefault(("creator", "all"), set()).add(_LAST_REVENUE)
         elif f in _LEDGER_MONEY:
-            combos.add((r.get("scope") or "creator", r.get("timeframe") or "all"))
+            wanted.setdefault((r.get("scope") or "creator", r.get("timeframe") or "all"), set()).add(f)
     out: dict[int, dict[str, Any]] = {}
-    if not combos and not last_scopes:
+    if not wanted and not last_scopes:
         return out
     T = Transaction
+    # The + rules out the (account, fan) index: it walks fans in order but reads every row from the table.
+    by_fan = literal_column("+transactions.fan_id")
     org_ids = None
-    if any(sc == "org" for sc, _ in combos) or "org" in last_scopes:
+    if any(sc == "org" for sc, _ in wanted) or "org" in last_scopes:
         org_ids = await org_account_ids(s, account_id)
 
     def _base(scope: str):
@@ -135,43 +150,28 @@ async def _ledger_facts(s, account_id: str, rules: list[dict],
         return (T.account_id.in_(ids), T.fan_id.isnot(None),
                 T.status.in_(TRACKED_STATUSES))
 
-    def _cat(kinds):
-        amt = T.amount_cents if kinds is None else case((T.kind.in_(kinds), T.amount_cents), else_=0)
-        return func.sum(amt)
-
-    for scope, tf in sorted(combos):
+    for (scope, tf), need in sorted(wanted.items()):
         start, end = _timeframe_start_end(tf, now)
-        q = select(T.fan_id, *(_cat(k) for k in _SUM_FIELDS.values()),
-                   func.max(T.amount_cents), func.max(T.occurred_at),
-                   func.max(case((T.kind.in_(REVENUE_KINDS), T.occurred_at))),
-                   func.max(case((T.kind.in_(PPV_KINDS), T.occurred_at))),
-                   func.max(case((T.kind.in_(TIP_KINDS), T.occurred_at))),
-                   ).where(*_base(scope))
+        fields = sorted(need)
+        q = select(T.fan_id, *map(_fact_col, fields)).where(*_base(scope))
         if start is not None:
             q = q.where(T.occurred_at >= start)
         if end is not None:
             q = q.where(T.occurred_at < end)
-        n_sums = len(_SUM_FIELDS)
-        for fid, *vals in (await s.execute(q.group_by(T.fan_id))).all():
+        for fid, *vals in (await s.execute(q.group_by(by_fan))).all():
             facts = out.setdefault(int(fid), {})
-            sums = vals[:n_sums]
-            highest, last_at, last_rev, last_ppv, last_tip = vals[n_sums:]
-            for field, v in zip(_SUM_FIELDS, sums):
-                facts[f"{field}:{scope}:{tf}"] = int(v or 0)
-            facts[f"highest_spend:{scope}:{tf}"] = int(highest or 0)
-            if tf == "all":
-                facts[f"last_purchase_at:{scope}"] = _days_ago(last_at, now)
-                facts[f"last_ppv_purchased_at:{scope}"] = _days_ago(last_ppv, now)
-                facts[f"last_tip_at:{scope}"] = _days_ago(last_tip, now)
-                if scope == "creator":
-                    facts[_LAST_REVENUE] = last_rev
+            for field, v in zip(fields, vals):
+                if field == _LAST_REVENUE:
+                    facts[field] = v
+                elif field in _SCOPED_DATES:
+                    facts[f"{field}:{scope}"] = _days_ago(v, now)
+                else:
+                    facts[f"{field}:{scope}:{tf}"] = int(v or 0)
 
     for scope in sorted(last_scopes):
-        rn = func.row_number().over(
-            partition_by=T.fan_id, order_by=(T.occurred_at.desc(), T.id.desc())).label("rn")
-        sub = select(T.fan_id, T.amount_cents, rn).where(*_base(scope)).subquery()
-        rows = (await s.execute(select(sub.c.fan_id, sub.c.amount_cents).where(sub.c.rn == 1))).all()
-        for fid, amt in rows:
+        newest = func.max(func.printf("%s%020d", T.occurred_at, T.id))
+        for fid, amt, _ in (await s.execute(
+                select(T.fan_id, T.amount_cents, newest).where(*_base(scope)).group_by(by_fan))).all():
             out.setdefault(int(fid), {})[f"last_spend_amount:{scope}"] = int(amt or 0)
     return out
 

@@ -2,6 +2,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run_tests_parallel as rtp
 
@@ -132,6 +134,21 @@ def test_prefork_isolation_atexit_failure_and_timeout(tmp_path):
     assert thread_marker.exists() and thread_marker.read_text() == "joined"
 
 
+def test_scripts_and_their_children_skip_the_disk_sync(tmp_path):
+    if sys.platform != "linux" or not Path("/usr/lib/x86_64-linux-gnu/libeatmydata.so").exists():
+        return
+    probe = "import os; assert ('libeatmydata' in open('/proc/self/maps').read()) == (os.environ['WANT'] == 'skip')"
+    (tmp_path / "test_child.py").write_text(
+        f"import subprocess, sys\nexec({probe!r})\nsubprocess.run([sys.executable, '-c', {probe!r}], check=True)\n"
+    )
+    base = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin"}
+    cmd = [sys.executable, str(RUNNER), str(tmp_path / "test_child.py"), "-j", "1"]
+    for extra in ({"WANT": "skip"}, {"WANT": "skip", "RUN_TESTS_PREFORK": "1"}, {"WANT": "sync", "RUN_TESTS_FSYNC": "1"}):
+        res = subprocess.run(cmd, env={**base, **extra}, capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert (", no fsync," in res.stdout) == (extra["WANT"] == "skip"), res.stdout
+
+
 def test_accepts_explicit_file_list_and_does_not_poison_cache(tmp_path, monkeypatch):
     tests = tmp_path / "t"
     tests.mkdir()
@@ -243,4 +260,24 @@ def test_service_tests_conftest_guides_pytest_cli_and_allows_pytest_main_and_bat
         cwd=rtp.REPO, capture_output=True, text=True, timeout=60,
     )
     assert direct.returncode == 0, direct.stdout + direct.stderr
+
+def test_prefork_children_start_with_a_frozen_heap_and_the_schema_key(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("prefork is Linux-only")
+    tests = tmp_path / "t"
+    tests.mkdir()
+    (tests / "test_warm.py").write_text(
+        "import gc, sys\n"
+        "assert not any(p.endswith('service/tests') for p in sys.path), sys.path\n"
+        "assert gc.isenabled() and gc.get_freeze_count() > 100_000 and gc.get_threshold()[0] == 20_000\n"
+        f"sys.path.insert(0, {str(rtp.REPO / 'service' / 'tests')!r})\n"
+        "import _harness\n"
+        "key = sys.modules['_schema_key'].schema_key\n"
+        "assert key.cache_info().misses == 1 and len(_harness._schema_key()) == 16 and key.cache_info().misses == 1\n"
+    )
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin", "RUN_TESTS_PREFORK": "1"}
+    res = subprocess.run([sys.executable, str(RUNNER), "t", "-j", "1"], cwd=tmp_path, env=env, capture_output=True,
+                         text=True, timeout=60)
+    assert res.returncode == 0 and ", prefork," in res.stdout, res.stdout + res.stderr
+
 

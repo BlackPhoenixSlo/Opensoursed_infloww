@@ -609,9 +609,10 @@ def _action_pages(action: str) -> tuple[str, ...]:
     return tuple(h for h in PAGE_MAP if h in pages)
 
 
+_PAGES_BY_ACTION = {action: _action_pages(action) for action in ACTIONS}
 ACTION_KEYS: dict[str, str] = {
     f"{page}#{action}": ACTIONS[action][0]
-    for page in PAGE_MAP for action in ACTIONS if page in _action_pages(action)
+    for page in PAGE_MAP for action, pages in _PAGES_BY_ACTION.items() if page in pages
 }
 
 

@@ -40,7 +40,7 @@ function index(dist) {
 }
 
 function find(files, req) {
-  if (req.method !== "GET" || !req.url.startsWith(URL_PREFIX) || req.headers.range) return undefined;
+  if (!["GET", "HEAD"].includes(req.method) || !req.url.startsWith(URL_PREFIX) || req.headers.range) return undefined;
   if (!TAKES_BR.test(req.headers["accept-encoding"] || "")) return undefined;
   try {
     return files.get(decodeURIComponent(req.url.slice(URL_PREFIX.length).split("?")[0]));
@@ -71,7 +71,8 @@ function serve(files, req, res) {
     return true;
   }
   res.writeHead(200, { ...headers, "Content-Type": hit.type, "Content-Encoding": "br", "Content-Length": hit.size });
-  pipeline(fs.createReadStream(hit.file), res, () => {});
+  if (req.method === "HEAD") res.end();
+  else pipeline(fs.createReadStream(hit.file), res, () => {});
   return true;
 }
 

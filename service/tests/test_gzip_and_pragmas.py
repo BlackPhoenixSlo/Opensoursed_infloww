@@ -48,8 +48,8 @@ GZ = {"Accept-Encoding": "gzip"}
 def case_gzip_middleware_registered():
     mw = [m for m in server.app.user_middleware if m.cls.__name__ == "GZipMiddleware"]
     assert len(mw) == 1, server.app.user_middleware
-    assert server.app.user_middleware[-1].cls.__name__ == "GZipMiddleware", \
-        "gzip must be the innermost layer (outer http hooks re-chunk bodies)"
+    assert [m.cls.__name__ for m in server.app.user_middleware[-2:]] == ["GZipMiddleware", "JsonEtag"], \
+        "gzip sits inside the http hooks (they re-chunk bodies) and outside the ETag layer (a 304 is never compressed)"
     opts = mw[0].kwargs
     assert opts["minimum_size"] == 1024, opts
     assert "text/event-stream" in opts["exclude_content_types"], opts

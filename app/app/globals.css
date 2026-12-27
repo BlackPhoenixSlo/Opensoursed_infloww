@@ -55,10 +55,7 @@
   --color-pink:  #fb609f;  /* [signal-stop] */
   --color-info:  #05a2dc;  /* unread / "new" signals [signal-guide] */
 
-  /* Type — Infloww ships Suisse Int'l (licensed, Regular 400 and Medium 500 only); Instrument Sans
-   * is the free stand-in (closest by eye and by pixel score of the dashboard strings), loaded by
-   * next/font/local in app/layout.tsx as --font-ui. */
-  --font-sans: var(--font-ui), "Instrument Sans", -apple-system, BlinkMacSystemFont,
+  --font-sans: var(--font-ui), "Suisse Int'l", -apple-system, BlinkMacSystemFont,
                "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
@@ -221,7 +218,6 @@ html[data-root-site] body {
  * Scoped like `data-look="site"`: the panel's token utilities (and
  * AnswerText's, which it renders) pick these values up. */
 [data-look="messenger"] {
-  /* Intercom's messenger sets the system stack, not the app's Instrument Sans. */
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
                Helvetica, Arial, sans-serif;
 }

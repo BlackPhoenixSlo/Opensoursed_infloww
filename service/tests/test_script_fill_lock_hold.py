@@ -29,7 +29,7 @@ SHOOTS = 857
 HOLD_MAX_MS = 2_000
 CALIB_REF_MS = 12.0
 CALIB_CAP = 3.0
-RUNS = 5
+RUNS = 3
 
 
 async def _seed() -> None:

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const { scope, onlineIds, granted } = vi.hoisted(() => ({
+const { scope, onlineIds, granted, warmCard } = vi.hoisted(() => ({
+  warmCard: vi.fn(async () => ({})),
   scope: { current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } },
   onlineIds: { current: [] as string[] },
   granted: { current: null as Set<string> | null },
@@ -27,7 +28,8 @@ vi.mock("./OnlineFansPanel", () => ({
 vi.mock("@/hooks/useAccounts", () => ({
   usePlatformAccounts: () => [{ id: "a1" }, { id: "b2" }, { id: "c3" }],
 }));
-vi.mock("./MassSendingCard", () => ({
+vi.mock("./MassSendingCards", () => ({
+  massSendingListMod: { preload: warmCard },
   MassSendingCards: ({ accountIds }: { accountIds: readonly string[] }) => <p data-testid="cards">{accountIds.join(",")}</p>,
 }));
 
@@ -58,9 +60,11 @@ describe("FanListButtons Online Fans → Message all", () => {
     scope.current = { kind: "model", accountId: "b2" };
     onlineIds.current = ["b2"];
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
+    expect(warmCard).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
+    expect(warmCard).toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
-    const props = JSON.parse(screen.getByTestId("composer").textContent ?? "{}");
+    const props = JSON.parse((await screen.findByTestId("composer")).textContent ?? "{}");
     expect(props).toEqual({
       preset: { onlineOnly: true },
       forcedAccountId: "b2",
@@ -75,7 +79,7 @@ describe("FanListButtons Online Fans → Message all", () => {
     render(<FanListButtons rowAccountIds={[]} onOpenFan={vi.fn()} onOpenOnlineFan={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Online Fans/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Message all" }));
-    const props = JSON.parse(screen.getByTestId("composer").textContent ?? "{}");
+    const props = JSON.parse((await screen.findByTestId("composer")).textContent ?? "{}");
     expect(props).toEqual({
       preset: { onlineOnly: true },
       forcedAccountId: "b2",

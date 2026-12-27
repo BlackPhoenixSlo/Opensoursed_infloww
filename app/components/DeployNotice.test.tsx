@@ -1,7 +1,7 @@
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { DeployNotice } from "@/components/DeployNotice";
+import { DeployNotice, prePopupMod } from "@/components/DeployNotice";
 import { UpdatingBanner } from "@/components/UpdatingBanner";
 import { resetVisibleWaitForTests } from "@/hooks/useVisibleWait";
 import { dispatchDeployNotice, fromFrame } from "@/lib/deployNotice";
@@ -28,6 +28,8 @@ vi.mock("@/lib/events", () => ({
     on: (_type: string, handler: typeof feed.notice) => { feed.notice = handler; return () => {}; },
   },
 }));
+
+beforeAll(() => prePopupMod.preload());
 
 it.each([["relay-only", "old"], ["app", "new"]])(
   "%s deploy clears the banner after relay recovery and offers reload only for a new build",
@@ -163,4 +165,77 @@ it("done state Reload alone writes the deploy_notice reload cause and stores the
     vi.unstubAllGlobals();
     sessionStorage.clear();
   }
+});
+
+it("a pop-up file that fails to load falls back to the countdown banner without a page reload", async () => {
+  vi.resetModules();
+  vi.doMock("@/components/DeployPrePopup", () => { throw new Error("chunk gone"); });
+  const rejected = vi.fn();
+  process.on("unhandledRejection", rejected);
+  const fresh = await import("@/components/DeployNotice");
+  const banner = await import("@/components/UpdatingBanner");
+  const notice = await import("@/lib/deployNotice");
+  let until = 0;
+  try {
+    render(<><fresh.DeployNotice /><banner.UpdatingBanner /></>);
+    until = announce();
+    expect(await screen.findByRole("status")).toHaveTextContent(/is updating in/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rejected).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    notice.dispatchDeployNotice({ type: "expire", until });
+    process.off("unhandledRejection", rejected);
+    vi.doUnmock("@/components/DeployPrePopup");
+    vi.resetModules();
+  }
+});
+
+async function withPopupFile(gate: Promise<void>, run: (m: {
+  DeployNotice: typeof DeployNotice; UpdatingBanner: typeof UpdatingBanner;
+}) => Promise<number>) {
+  vi.resetModules();
+  vi.doMock("@/components/DeployPrePopup", async (orig) => {
+    await gate;
+    return orig();
+  });
+  const fresh = await import("@/components/DeployNotice");
+  const banner = await import("@/components/UpdatingBanner");
+  const notice = await import("@/lib/deployNotice");
+  let until = 0;
+  try {
+    until = await run({ DeployNotice: fresh.DeployNotice, UpdatingBanner: banner.UpdatingBanner });
+  } finally {
+    cleanup();
+    notice.dispatchDeployNotice({ type: "expire", until });
+    vi.useRealTimers();
+    vi.doUnmock("@/components/DeployPrePopup");
+    vi.resetModules();
+  }
+}
+
+it("a pop-up announced before its file lands shows once the file lands", async () => {
+  let land!: () => void;
+  await withPopupFile(new Promise((r) => { land = r; }), async (m) => {
+    render(<><m.DeployNotice /><m.UpdatingBanner /></>);
+    const until = announce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    land();
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    return until;
+  });
+});
+
+it("a pop-up file that stalls falls back to the countdown banner after 4 s", async () => {
+  await withPopupFile(new Promise(() => {}), async (m) => {
+    vi.useFakeTimers();
+    render(<><m.DeployNotice /><m.UpdatingBanner /></>);
+    const until = announce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+    expect(screen.queryByRole("status")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByRole("status")).toHaveTextContent(/is updating in/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    return until;
+  });
 });

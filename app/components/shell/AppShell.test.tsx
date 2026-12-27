@@ -408,7 +408,7 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     expect(rail.textContent).not.toContain("Dashboard");
   });
 
-  it("supports multi-open sidebar groups: opening one keeps siblings open", () => {
+  it("opens one sidebar group at a time: opening one closes the open one (owner decision)", () => {
     desktop();
     pathname = "/analytics/creator-reports";
     render(<AppShell>page</AppShell>);
@@ -418,12 +418,12 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
 
     fireEvent.click(group("Growth"));
     expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.click(group("My Automations"));
     expect(group("My Automations")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
     // Full AI Chat and Welcome chat are My Automations links; the My AI Chatter group and AI rules are not drawn (owner 11-15).
     expect(screen.getByRole("link", { name: "Full AI Chat" })).toHaveAttribute("href", "/full-ai-chatter");
     expect(screen.getByRole("link", { name: "Welcome chat" })).toHaveAttribute("href", "/growth/get-to-know-fans");
@@ -432,11 +432,11 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
 
     fireEvent.click(group("My Automations"));
     expect(group("My Automations")).toHaveAttribute("aria-expanded", "false");
-    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("keeps user-opened groups open across navigation and auto-opens the active route's group", () => {
+  it("navigation opens the new page's group and closes the rest", () => {
     desktop();
     pathname = "/analytics/creator-reports";
     const { rerender } = render(<AppShell>page</AppShell>);
@@ -452,8 +452,8 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     pathname = "/growth/auto-mass";
     act(() => rerender(<AppShell>page</AppShell>));
     expect(group("My Automations")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Growth")).toHaveAttribute("aria-expanded", "true");
-    expect(group("Analytics")).toHaveAttribute("aria-expanded", "true");
+    expect(group("Growth")).toHaveAttribute("aria-expanded", "false");
+    expect(group("Analytics")).toHaveAttribute("aria-expanded", "false");
   });
 });
 

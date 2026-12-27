@@ -6,7 +6,9 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import os  # noqa: E402
+import random  # noqa: E402
 import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
@@ -66,16 +68,26 @@ def _seed() -> None:
 _seed()
 
 
-def _plan(sql: str, params) -> list[str]:
-    c = sqlite3.connect(str(_harness.DB_PATH))
-    try:
-        p = tuple(params) if isinstance(params, (list, tuple)) else ()
-        return [r[3] for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", p).fetchall()]
-    finally:
-        c.close()
+def _shuffled_plans(queries, orders: int = 40):
+    with contextlib.closing(sqlite3.connect(":memory:")) as m:
+        with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as src:
+            src.backup(m)
+        indexes = sorted(m.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'messages' AND sql IS NOT NULL"))
+        rng = random.Random(7)
+        for _ in range(orders):
+            rng.shuffle(indexes)
+            for name, _sql in indexes:
+                m.execute(f"DROP INDEX {name}")
+            for _name, sql in indexes:
+                m.execute(sql)
+            m.execute("PRAGMA analysis_limit=400")
+            m.execute("ANALYZE")
+            for sql, params in queries:
+                yield [r[3] for r in m.execute(f"EXPLAIN QUERY PLAN {sql}", tuple(params))]
 
 
-def case_recent_ai_replies_uses_covering_partial_index():
+def case_recent_ai_replies_uses_covering_partial_index_in_any_index_order():
     captured: list[tuple[str, object]] = []
 
     def _cap(_conn, _cur, stmt, params, _ctx, _em):
@@ -93,8 +105,7 @@ def case_recent_ai_replies_uses_covering_partial_index():
             auth._request_user.reset(tok)
         assert res["list"], f"expected ai_replies rows for account_id={aid}"
         assert captured, f"no ai_replies query captured for account_id={aid}"
-        for sql, params in captured:
-            plan = _plan(sql, params)
+        for plan in _shuffled_plans(captured):
             assert any(INDEX in line and "COVERING" in line for line in plan), (aid, plan)
             assert not any("ix_messages_dir_created" in line for line in plan), (aid, plan)
 
@@ -146,6 +157,6 @@ def case_boot_adds_index_and_migration_roundtrip():
 
 
 _harness.run(
-    case_recent_ai_replies_uses_covering_partial_index,
+    case_recent_ai_replies_uses_covering_partial_index_in_any_index_order,
     case_boot_adds_index_and_migration_roundtrip,
 )

@@ -12,7 +12,7 @@ import { templatePickerMod } from "./chatChunks";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import type { TemplatePickerProps } from "./TemplatePicker";
 
-export function LazyTemplatePicker(props: TemplatePickerProps) {
+export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & { onWarm?: () => void }) {
   const [pillClicks, setPillClicks] = useState(0);
   const [engaged, setEngaged] = useState(() => props.slashQuery != null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -81,6 +81,7 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
         onFocus={preload}
         onPointerDown={() => {
           preload();
+          onWarm?.();
           if (!hasFreshRect()) captureRect();
         }}
         onClick={(e) => {

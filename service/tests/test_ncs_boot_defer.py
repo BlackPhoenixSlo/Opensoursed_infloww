@@ -277,4 +277,35 @@ def case_concurrent_push_start_runs_once():
     asyncio.run(run())
 
 
+def case_deferred_hooks_never_see_the_first_requests_context():
+    async def run():
+        import boot_defer
+        import contextvars
+        who = contextvars.ContextVar("who", default="boot")
+        seen: dict[str, str] = {}
+
+        async def note(name: str):
+            seen[name] = who.get()
+            await asyncio.sleep(0)
+            seen[name + " after await"] = who.get()
+
+        async def first_request():
+            await _asgi_get("/admin/screens/chat", on_start=lambda: who.set("first request"))
+
+        boot_defer.arm()
+        try:
+            boot_defer.on_ready("async", lambda: note("async"))
+            boot_defer.on_ready("sync", lambda: seen.update(sync=who.get()))
+            await boot_defer.run_or_defer("run_or_defer", lambda: note("run_or_defer"))
+            assert seen == {}, seen
+            await asyncio.create_task(first_request())
+            await asyncio.wait_for(boot_defer.wait_ready(), 2.0)
+            await asyncio.wait_for(asyncio.gather(*boot_defer._hook_tasks), 2.0)
+            assert len(seen) == 5 and set(seen.values()) == {"boot"}, seen
+        finally:
+            await boot_defer.stop()
+
+    asyncio.run(run())
+
+
 _harness.run()

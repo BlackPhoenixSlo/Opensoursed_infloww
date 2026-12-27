@@ -12,3 +12,26 @@ export function recentChatsPath(limit = RECENT_SEED_LIMIT, accountId: string | n
   if (accountId) qs.set("account_id", accountId);
   return `/admin/chats/recent?${qs}`;
 }
+
+export const THREAD_PAGE_SIZE = 30;
+export function threadHeadPath(fanId: string | number, peek: boolean): string {
+  return `/api/of/v2/chats/${fanId}/messages?limit=${THREAD_PAGE_SIZE}&order=desc${peek ? "&peek=1" : ""}`;
+}
+
+const INLINE_ACCOUNT = "inline_account";
+
+export function accountInlineUrl(url: string, accountId: string): string {
+  const u = new URL(url, "http://x");
+  u.searchParams.delete("peek");
+  u.searchParams.set(INLINE_ACCOUNT, accountId);
+  return u.pathname + u.search;
+}
+
+export function splitAccountInline(key: string): { path: string; accountId: string | null } {
+  const u = new URL(key, "http://x");
+  const accountId = u.searchParams.get(INLINE_ACCOUNT);
+  if (accountId == null) return { path: key, accountId };
+  u.searchParams.delete(INLINE_ACCOUNT);
+  u.searchParams.set("peek", "1");
+  return { path: u.pathname + u.search, accountId };
+}

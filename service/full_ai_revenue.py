@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Iterable, get_args
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 import tx_rollup
 from automations.full_ai_decide import Route, arm_of
@@ -68,19 +68,20 @@ async def load(account_id: str) -> tuple[datetime | None, list, list, list]:
                  .where(Message.account_id == account_id, Message.direction == "in",
                         Message.created_at >= live_at)
                  .group_by(Message.fan_id).subquery())
-        cohort = [(fan, at, arm_of(account_id, fan))
-                  for fan, at in (await s.execute(select(enrol.c.fan_id, enrol.c.at))).all()]
-        txs = (await s.execute(
-            select(Transaction.fan_id, Transaction.occurred_at, Transaction.amount_cents)
-            .join(enrol, enrol.c.fan_id == Transaction.fan_id)
-            .where(Transaction.account_id == account_id, Transaction.status.in_(TX_STATUSES),
-                   Transaction.occurred_at >= enrol.c.at))).all()
+        rows = (await s.execute(
+            select(enrol.c.fan_id, enrol.c.at, Transaction.occurred_at, Transaction.amount_cents)
+            .join(Transaction, and_(
+                Transaction.account_id == account_id, Transaction.fan_id == enrol.c.fan_id,
+                Transaction.status.in_(TX_STATUSES), Transaction.occurred_at >= enrol.c.at,
+                Transaction.occurred_at < func.datetime(enrol.c.at, f"+{WINDOW.days + 1} days")), isouter=True))).all()
         offers = (await s.execute(
             select(AiDecision.route, AiDecision.offer_price_cents, AiDecision.offer_message_id,
                    AiDecision.outcome)
             .where(AiDecision.account_id == account_id, AiDecision.mode == LIVE,
                    AiDecision.offer_price_cents > 0, AiDecision.offer_message_id.is_not(None)))).all()
-    return live_at, cohort, [tuple(t) for t in txs], [tuple(o) for o in offers]
+    cohort = [(fan, at, arm_of(account_id, fan)) for fan, at in dict.fromkeys((fan, at) for fan, at, _, _ in rows)]
+    txs = [(fan, paid_at, cents) for fan, _, paid_at, cents in rows if paid_at is not None]
+    return live_at, cohort, txs, [tuple(o) for o in offers]
 
 
 async def revenue(account_id: str, now: datetime | None = None) -> dict[str, Any]:

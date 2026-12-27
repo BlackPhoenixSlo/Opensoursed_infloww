@@ -213,7 +213,6 @@ def case_the_relay_registers_every_hook_in_one_layer_in_the_documented_order():
         "_persist_unhandled_errors",
         "_no_store_by_default",
         "_api_access_log",
-        "_apply_json_etag",
         "_stray_fanvue_callback",
         "_share_token_gate",
         "_account_context",
@@ -232,7 +231,7 @@ def case_the_relay_registers_every_hook_in_one_layer_in_the_documented_order():
     assert [m.cls.__name__ for m in layers] == [
         "_CutShortStreams", "RequestLog", "_DbBusy503",
         "StripCookieIdentities", "Track",
-        "BaseHTTPMiddleware", "GZipMiddleware"], layers
+        "BaseHTTPMiddleware", "GZipMiddleware", "JsonEtag"], layers
     assert layers[5].kwargs["dispatch"] == server._http_hooks.dispatch
 
 

@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 const { composerRenderSpy } = vi.hoisted(() => ({ composerRenderSpy: vi.fn() }));
 
-vi.mock("./MessageList", () => ({ MessageList: () => <div data-testid="messages" />, newestReadPointer: () => null }));
+vi.mock("./MessageList", () => ({ MessageList: () => <div data-testid="messages" /> }));
 vi.mock("./Composer", () => ({
   Composer: (props: { fanId?: number | string; canSend?: boolean; cannotSendReason?: string | null }) => {
     composerRenderSpy(props.fanId, props.canSend, props.cannotSendReason);

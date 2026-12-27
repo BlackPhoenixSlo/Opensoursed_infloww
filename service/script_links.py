@@ -7,7 +7,7 @@ from hashlib import blake2b
 from json import dumps
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, literal_column, or_, select, update
 
 import platforms
 from attribution_backfill import TRACKED_STATUSES
@@ -161,7 +161,8 @@ async def script_stats(account_id: str) -> list[dict[str, int]]:
                 Message.saved_reply_id, Message.price_cents, Message.is_paid, Message.purchased_at,
                 T.id, T.kind, T.amount_cents, T.status,
             ).select_from(linked).where(Message.account_id == account_id, Message.saved_reply_id.is_not(None),
-                    Message.direction == "out", Message.price_cents > 0, Message.is_unsent.is_(False)))
+                    literal_column("+messages.direction") == "out", Message.price_cents > 0,
+                    Message.is_unsent.is_(False)))
             for rid, price, is_paid, purchased_at, tx_id, kind, amount, status in rows.all():
                 row = sales.setdefault(int(rid), [0, 0, 0])
                 row[0] += 1

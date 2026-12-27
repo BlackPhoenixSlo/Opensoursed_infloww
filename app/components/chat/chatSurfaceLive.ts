@@ -9,7 +9,13 @@ import { parseUtc } from "@/lib/format";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 
 import { resolveSide } from "./messageListParts";
-import { newestReadPointer } from "./MessageList";
+
+// OF lastReadMessageId only grows, so the larger copy is fresher.
+export function newestReadPointer(a?: number | null, b?: number | null): number | null {
+  if (a == null) return b ?? null;
+  if (b == null) return a;
+  return Math.max(a, b);
+}
 
 type Page = { rows: OFChatItem[]; hasMore: boolean; askedSeq?: number; askedAt?: number };
 type Infinite = { pages: Page[]; pageParams: unknown[] };

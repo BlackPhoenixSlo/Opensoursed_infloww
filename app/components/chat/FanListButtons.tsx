@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
 import { NotificationBell, type OpenNotificationFan } from "@/components/NotificationBell";
-import CreateMessage from "@/components/growth/CreateMessagePopUp";
+import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
 import { useScope } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCanOrFallback } from "@/hooks/useCan";
@@ -14,10 +14,11 @@ import { cellMode } from "@/lib/cellFlag";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { MassSendingCards } from "./MassSendingCard";
+import { MassSendingCards, massSendingListMod } from "./MassSendingCards";
 import type { FanTab } from "./useFanTabs";
 
 const onlineFansPanelMod = lazyModule(() => import("./OnlineFansPanel"));
+const createMessageMod = lazyModule(() => import("@/components/growth/CreateMessagePopUp"));
 
 const G = MP.fanList;
 const PANEL = MP.ours.FanListButtons.panel;
@@ -42,6 +43,16 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   const canMessageAll = creatorId && canReadOnline && canMassMessage;
   const open = canReadOnline && shown === "online";
   const onlinePanel = useLazyModule(onlineFansPanelMod, open);
+  const composing = shown === "compose" && !!creatorId && !!canMessageAll;
+  const createMessage = useLazyModule(createMessageMod, composing);
+  const warmCompose = open && !!canMessageAll;
+
+  useEffect(() => {
+    if (!warmCompose) return;
+    preloadQuietly(createMessageMod);
+    preloadQuietly(massMessageComposerMod);
+    preloadQuietly(massSendingListMod);
+  }, [warmCompose]);
 
   useEffect(() => {
     if (!open) return;
@@ -89,8 +100,8 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
           )}
         </div>
         <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
-        {shown === "compose" && creatorId && canMessageAll && (
-          <CreateMessage
+        {composing && createMessage && (
+          <createMessage.default
             open
             accountId={creatorId}
             initialView={{ mode: "standard", preset: { onlineOnly: true } }}

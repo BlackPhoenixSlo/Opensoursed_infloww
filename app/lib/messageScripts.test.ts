@@ -95,6 +95,12 @@ describe("scriptPickWarning (the 'Use script?' guard)", () => {
       .toContain("already bought the media in this script");
   });
 
+  it("onlyIfAllBought stays quiet until every item is bought", () => {
+    expect(scriptPickWarning(tpl({ media }), { "2": bought(true) }, { onlyIfAllBought: true })).toBeNull();
+    expect(scriptPickWarning(tpl({ media }), { "1": bought(true), "2": bought(true) }, { onlyIfAllBought: true }))
+      .toContain("already bought the media in this script");
+  });
+
   it("warns about media deleted from the vault, with or without a Fan", () => {
     expect(scriptPickWarning(tpl({ media, removedMediaIds: [2] }), undefined))
       .toContain("deleted from the vault");

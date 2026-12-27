@@ -1,18 +1,15 @@
 import type { Density } from "@/components/chat/stripLayout";
 
-const HOVER_CLOSE = "absolute z-10 hidden group-hover:grid group-focus-within:grid -top-1 -right-1 ml-0";
+const HOVER_CLOSE = "absolute z-10 hidden group-hover:grid group-focus-within:grid top-0.5 right-0.5 ml-0";
 
 export const CREATOR_TAB_DENSITY = {
-  full: { track: "0", tab: "", pick: "gap-2", label: "", name: "", platform: "contents", unread: "", owe: "", close: "" },
+  full: { tab: "", pick: "gap-2", name: "truncate", platform: "contents", pill: "", watch: "contents", close: "" },
   short: {
-    track: "0", tab: "px-1", pick: "relative gap-1", label: "", name: "text-[11px] leading-3.5",
-    platform: "absolute bottom-[calc(50%_-_11px)] left-0 flex", unread: "", owe: "", close: HOVER_CLOSE,
+    tab: "px-1", pick: "relative gap-1", name: "overflow-hidden whitespace-nowrap text-[11px] leading-3.5",
+    platform: "absolute bottom-[calc(50%_-_11px)] left-0 flex", pill: "min-w-4 px-0.5",
+    watch: "absolute top-[calc(50%_-_13px)] left-0 flex rounded-sm bg-[var(--inf-window,var(--color-bg))]", close: HOVER_CLOSE,
   },
-  tight: {
-    track: "max-content", tab: "w-fit justify-self-start gap-0 px-1.5", pick: "relative gap-1", label: "contents", name: "sr-only",
-    platform: "absolute bottom-0.5 left-0 flex", unread: "absolute top-0.5 -right-1", owe: "absolute bottom-0.5 -right-1", close: HOVER_CLOSE,
-  },
-} satisfies Record<Density, Record<"track" | "tab" | "pick" | "label" | "name" | "platform" | "unread" | "owe" | "close", string>>;
+} satisfies Record<Density, Record<"tab" | "pick" | "name" | "platform" | "pill" | "watch" | "close", string>>;
 
 export const PPV_MODAL_WIDTH = 1100;
 

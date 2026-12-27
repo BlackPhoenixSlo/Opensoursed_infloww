@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 
 import type { MassQueueSending } from "@/hooks/useMassMessages";
@@ -28,7 +28,7 @@ vi.mock("@/hooks/useMassMessages", async (orig) => ({
 }));
 
 import { renderWithProviders } from "@/test-utils";
-import { MassSendingCards } from "./MassSendingCard";
+import { MassSendingCards, massSendingListMod } from "./MassSendingCards";
 
 const T0 = new Date("2026-12-16T12:00:00Z").getTime();
 const q = (over: Partial<MassQueueSending> = {}): MassQueueSending => ({
@@ -41,6 +41,7 @@ const show = (sending: MassQueueSending[], accountIds = ["of-1", "fy-1"]) => {
 
 const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
 
+beforeAll(async () => { await massSendingListMod.preload(); });
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
   vi.setSystemTime(T0 + 12_000);

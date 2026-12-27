@@ -1,35 +1,22 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, func, literal_column, or_, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from of_rich_text import of_plain
-from db.models import Employee, Fan, MassBroadcastCache, MassMessageFunnel, MassRun, Message
+from db.models import Account, Employee, Fan, MassBroadcastCache, MassMessageFunnel, MassRun, Message
 
 
-def _build_messages_query(
-    *,
-    start: datetime | None,
-    end: datetime | None,
-    account_ids: list[str] | None,
-    employee_id: int | None,
-    status: str,
-    type_: str,
-    direction: str,
-    fan_query: str | None,
-    fan_id: int | None,
-    for_csv: bool,
-    text_query: str | None = None,
-    min_price_cents: int | None = None,
-    max_price_cents: int | None = None,
-    unsent_only: bool = False,
-    sender_type: str = "any",
-    kind: str = "all",
-):
+_WALK_ROWS_PER_RUN = 170
+_UNION_TERMS = 200
+
+
+def _message_columns(*, for_csv: bool) -> tuple[Any, ...]:
     base_cols = (
         Message.account_id,
         Message.fan_id,
@@ -47,41 +34,99 @@ def _build_messages_query(
         Message.mass_run_id,
     )
     if for_csv:
-        cols = (*base_cols, Fan.of_username, Fan.of_display_name, Employee.display_name.label("employee_name"))
-    else:
-        prev = aliased(Message)
-        prev_in_at = (
-            select(case((prev.direction == "in", prev.created_at)))
-            .where(
-                prev.account_id == Message.account_id,
-                prev.fan_id == Message.fan_id,
-                prev.created_at < Message.created_at,
-                prev.direction.in_(("in", "out")),
-                prev.mass_run_id.is_(None),
-            )
-            .order_by(prev.created_at.desc())
-            .limit(1)
-            .correlate(Message)
-            .scalar_subquery()
+        return (*base_cols, Fan.of_username, Fan.of_display_name, Employee.display_name.label("employee_name"))
+    prev = aliased(Message)
+    prev_in_at = (
+        select(case((prev.direction == "in", prev.created_at)))
+        .where(
+            prev.account_id == Message.account_id,
+            prev.fan_id == Message.fan_id,
+            prev.created_at < Message.created_at,
+            prev.direction.in_(("in", "out")),
+            prev.mass_run_id.is_(None),
         )
-        cols = (
-            *base_cols,
-            Message.is_unsent,
-            Message.unsent_at,
-            Message.unsent_reason,
-            case((and_(Message.direction == "out", Message.mass_run_id.is_(None)), prev_in_at)).label("reply_to_at"),
-            Fan.of_username,
-            Fan.of_display_name,
-            Fan.avatar_url,
-            Employee.display_name.label("employee_name"),
-        )
-    q = (
-        select(*cols)
-        .select_from(Message)
-        .outerjoin(Fan, and_(Fan.account_id == Message.account_id, Fan.fan_id == Message.fan_id))
+        .order_by(prev.created_at.desc())
+        .limit(1)
+        .correlate(Message)
+        .scalar_subquery()
+    )
+    return (
+        *base_cols,
+        Message.is_unsent,
+        Message.unsent_at,
+        Message.unsent_reason,
+        case((and_(Message.direction == "out", Message.mass_run_id.is_(None)), prev_in_at)).label("reply_to_at"),
+        Fan.of_username,
+        Fan.of_display_name,
+        Fan.avatar_url,
+        Employee.display_name.label("employee_name"),
+    )
+
+
+def _with_people(q):
+    return (
+        q.outerjoin(Fan, and_(Fan.account_id == Message.account_id, Fan.fan_id == Message.fan_id))
         .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
     )
 
+
+def _csv_query(**filters: Any):
+    q = _message_filters(_with_people(select(*_message_columns(for_csv=True)).select_from(Message)), **filters)
+    return q.order_by(Message.created_at.desc(), Message.message_id.desc())
+
+
+def _page_query(
+    *, accounts: list[str], direction: str, fan_query: str | None, limit: int, skip_mass: bool,
+    before: tuple[datetime, int] | None, before_id: int | None, **filters: Any,
+):
+    walks = []
+    for aid in accounts:
+        for way in ("out", "in") if direction == "any" else (direction,):
+            q = select(Message.account_id, Message.fan_id, Message.message_id, Message.created_at)
+            if fan_query:
+                q = _with_people(q.select_from(Message))
+            q = _message_filters(q, account_ids=[aid], direction=way, fan_query=fan_query, **filters)
+            if skip_mass:
+                q = q.where(Message.mass_run_id.is_(None))
+            walks.append(_keyset_where(q, before=before, before_id=before_id))
+    keys = _newest_first(walks, limit, "message_id").subquery()
+    return _with_people(
+        select(*_message_columns(for_csv=False)).select_from(keys).join(Message, and_(
+            Message.account_id == keys.c.account_id, Message.fan_id == keys.c.fan_id,
+            Message.message_id == keys.c.message_id,
+        ))
+    ).order_by(keys.c.created_at.desc(), keys.c.message_id.desc())
+
+
+def _newest_first(walks: list[Any], limit: int, *ties: str):
+    if len(walks) > _UNION_TERMS:
+        walks = [
+            select(_newest_first(walks[i:i + _UNION_TERMS], limit, *ties).subquery())
+            for i in range(0, len(walks), _UNION_TERMS)
+        ]
+    q = walks[0] if len(walks) == 1 else union_all(*walks)
+    return q.order_by(*(literal_column(c).desc() for c in ("created_at", *ties))).limit(limit)
+
+
+def _message_filters(
+    q,
+    *,
+    start: datetime | None,
+    end: datetime | None,
+    account_ids: list[str] | None,
+    employee_id: int | None,
+    status: str,
+    type_: str,
+    direction: str,
+    fan_query: str | None,
+    fan_id: int | None,
+    text_query: str | None = None,
+    min_price_cents: int | None = None,
+    max_price_cents: int | None = None,
+    unsent_only: bool = False,
+    sender_type: str = "any",
+    kind: str = "all",
+):
     if direction == "out" and type_ == "paid":
         q = q.where(text("messages.direction = 'out' AND messages.price_cents > 0"))
     else:
@@ -199,12 +244,16 @@ def _paid_row(r: Any, body_cap: int) -> dict[str, Any]:
     }
 
 
+def _newest_key(r: dict[str, Any]) -> tuple[str, int]:
+    return r["sent_at"] or "", r["message_id"]
+
+
 def _page(
     items: list[dict[str, Any]], mass_rows: list[dict[str, Any]], limit: int,
 ) -> dict[str, Any]:
     if mass_rows:
         items.extend(mass_rows)
-        items.sort(key=lambda r: (r["sent_at"] or "", r["message_id"]), reverse=True)
+        items.sort(key=_newest_key, reverse=True)
         items = items[:limit]
 
     if len(items) == limit:
@@ -264,6 +313,37 @@ def _csv_row(row: Any, account_nicknames: dict[str, str]) -> list[Any]:
     ]
 
 
+async def _runs_newest_first(
+    s: AsyncSession, accounts, start: datetime | None, batch: int,
+) -> AsyncIterator[tuple[list[int], datetime | None]]:
+    # The walk ignores the page filters: a run's shown time counts all its messages, so a filtered walk could stop too early.
+    seen: set[int] = set()
+    upto: datetime | None = None
+    size = batch * _WALK_ROWS_PER_RUN
+    while accounts:
+        walks = []
+        for aid in accounts:
+            q = select(Message.mass_run_id, Message.created_at).where(
+                Message.account_id == aid, Message.direction == "out", Message.mass_run_id.is_not(None))
+            walks.append(q if upto is None else q.where(Message.created_at <= upto))
+        walk = _newest_first(walks, size).subquery()
+        newest = func.max(walk.c.created_at).label("newest")
+        got = (await s.execute(select(
+            walk.c.mass_run_id, newest, func.min(walk.c.created_at).label("oldest"), func.count().label("n"),
+        ).group_by(walk.c.mass_run_id).order_by(newest.desc()))).all()
+        upto = min(r.oldest for r in got) if sum(r.n for r in got) == size else None
+        if upto is not None and start is not None and upto < start:
+            upto = None
+        fresh = [r for r in got if r.mass_run_id not in seen and (start is None or r.newest >= start)]
+        for i in range(0, len(fresh), batch):
+            rest = fresh[i + batch].newest if i + batch < len(fresh) else upto
+            yield [int(r.mass_run_id) for r in fresh[i:i + batch]], rest
+        if upto is None:
+            return
+        seen.update(r.mass_run_id for r in got)
+        size *= 4
+
+
 async def _collapsed_mass_rows(
     *,
     s: AsyncSession,
@@ -294,30 +374,28 @@ async def _collapsed_mass_rows(
         text_query, min_price_cents, max_price_cents, unsent_only, sender_type,
     )
 
-    def _build_agg_query():
-        picked = (
-            select(Message.mass_run_id)
-            .where(Message.mass_run_id.is_not(None))
-            .where(Message.direction == "out")
-        )
+    def _wanted(q):
+        q = q.where(Message.mass_run_id.is_not(None), Message.direction == "out")
         if start is not None:
-            picked = picked.where(Message.created_at >= start)
+            q = q.where(Message.created_at >= start)
         if end is not None:
-            picked = picked.where(Message.created_at <= end)
+            q = q.where(Message.created_at <= end)
         if account_ids is not None:
-            picked = picked.where(Message.account_id.in_(account_ids))
+            q = q.where(Message.account_id.in_(account_ids))
         if employee_id is not None:
-            picked = picked.where(Message.sent_by_employee_id == employee_id)
+            q = q.where(Message.sent_by_employee_id == employee_id)
         if type_ == "paid":
-            picked = picked.where(Message.price_cents > 0)
+            q = q.where(Message.price_cents > 0)
         elif type_ == "free":
-            picked = picked.where(Message.price_cents == 0)
-        picked = _apply_dashboard_filters(
-            picked, text_query=text_query, min_price_cents=min_price_cents,
+            q = q.where(Message.price_cents == 0)
+        return _apply_dashboard_filters(
+            q, text_query=text_query, min_price_cents=min_price_cents,
             max_price_cents=max_price_cents, unsent_only=unsent_only,
             sender_type=sender_type,
         )
 
+    def _build_agg_query(run_ids: list[int] | None = None):
+        wanted = _wanted(select(Message.mass_run_id))
         agg = (
             select(
                 Message.account_id.label("account_id"),
@@ -338,11 +416,14 @@ async def _collapsed_mass_rows(
             )
             .select_from(Message)
             .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
-            .where(Message.mass_run_id.in_(picked))
             .where(Message.direction == "out")
             .group_by(Message.account_id, Message.mass_run_id)
-            .subquery()
         )
+        if run_ids is None:
+            agg = agg.where(Message.mass_run_id.in_(wanted))
+        else:
+            agg = agg.where(Message.mass_run_id.in_(run_ids)).having(func.max(case((wanted.whereclause, 1))) == 1)
+        agg = agg.subquery()
 
         return (
             select(
@@ -379,9 +460,31 @@ async def _collapsed_mass_rows(
         )
 
     async def _compute_base(sess: AsyncSession) -> tuple[list[dict[str, Any]], dict[int, tuple[datetime | None, int | None]]]:
-        grouped = (await sess.execute(_build_agg_query())).all()
         rows_out: list[dict[str, Any]] = []
         meta: dict[int, tuple[datetime | None, int | None]] = {}
+        whole_window = end is not None and end < datetime.utcnow() - timedelta(days=1)
+        looked = 0
+        if not whole_window:
+            accounts = scoped_ids if scoped_ids is not None else (await sess.execute(select(Account.id))).scalars().all()
+            async for run_ids, older in _runs_newest_first(sess, accounts, start, limit + 10):
+                _add_runs((await sess.execute(_build_agg_query(run_ids))).all(), rows_out, meta)
+                rows_out.sort(key=_newest_key, reverse=True)
+                if older is not None and len(rows_out) >= limit and rows_out[limit - 1]["sent_at"] > older.isoformat():
+                    break
+                looked += len(run_ids)
+                whole_window = older is not None and len(meta) * 2 < looked
+                if whole_window:
+                    break
+        if whole_window:
+            rows_out.clear()
+            meta.clear()
+            _add_runs((await sess.execute(_build_agg_query())).all(), rows_out, meta)
+        rows_out.sort(key=_newest_key, reverse=True)
+        rows_out = rows_out[:limit]
+        keep = {r["mass_run_id"] for r in rows_out}
+        return rows_out, {k: v for k, v in meta.items() if k in keep}
+
+    def _add_runs(grouped, rows_out, meta) -> None:
         for g in grouped:
             rid = int(g.mass_run_id)
             meta[rid] = (g.first_at, int(g.queue_id) if g.queue_id is not None else None)
@@ -422,10 +525,6 @@ async def _collapsed_mass_rows(
                 "reply_seconds": None,
                 "funnel_name": g.funnel_name,
             })
-        rows_out.sort(key=lambda r: (r["sent_at"] or "", r["message_id"]), reverse=True)
-        rows_out = rows_out[:limit]
-        keep = {r["mass_run_id"] for r in rows_out}
-        return rows_out, {k: v for k, v in meta.items() if k in keep}
 
     if read_cache.session_dirty(s, agg_tables):
         base_out, run_meta = await _compute_base(s)

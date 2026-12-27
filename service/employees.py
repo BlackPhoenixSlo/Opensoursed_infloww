@@ -10,7 +10,8 @@ from typing import Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, desc, func, or_, select, text
+from sqlalchemy import Select, delete, desc, func, or_, select, text, union
+from sqlalchemy.orm import aliased
 
 import events
 import login_sessions
@@ -772,7 +773,7 @@ async def list_audit(
     """
     user = get_request_user()
     async with get_session() as s:
-        stmt = select(Action).order_by(desc(Action.at)).limit(limit).offset(offset)
+        stmt = select(Action).order_by(desc(Action.at), desc(Action.id)).limit(limit).offset(offset)
         if not include_background:
             stmt = stmt.where(*(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES))
         if kind is not None:
@@ -788,14 +789,8 @@ async def list_audit(
                 select(Employee.id).where(Employee.user_id == user.id)
             )).scalars().all()
             owned_emp_set = set(owned_emp_ids)
-            conditions = []
-            if user.account_ids:
-                conditions.append(Action.account_id.in_(list(user.account_ids)))
-            if owned_emp_set:
-                conditions.append(Action.employee_id.in_(list(owned_emp_set)))
-            if not conditions:
+            if not user.account_ids and not owned_emp_set:
                 return {"actions": [], "limit": limit, "offset": offset}
-            stmt = stmt.where(or_(*conditions))
             if employee_id is not None:
                 if employee_id not in owned_emp_set:
                     return {"actions": [], "limit": limit, "offset": offset}
@@ -804,6 +799,11 @@ async def list_audit(
                 if account_id not in user.account_ids:
                     return {"actions": [], "limit": limit, "offset": offset}
                 stmt = stmt.where(Action.account_id == account_id)
+            if employee_id is None and account_id is None:
+                if limit + offset <= _PER_OWNER_DEPTH:
+                    stmt = _newest_per_owner(stmt, limit, offset, user.account_ids, owned_emp_set)
+                else:
+                    stmt = stmt.where(or_(Action.account_id.in_(user.account_ids), Action.employee_id.in_(owned_emp_set)))
         else:
             if employee_id is not None:
                 stmt = stmt.where(Action.employee_id == employee_id)
@@ -829,6 +829,24 @@ async def list_audit(
             "limit": limit,
             "offset": offset,
         }
+
+
+_PER_OWNER_DEPTH = 2000
+
+
+# "account IN (..) OR employee IN (..)" makes SQLite read and sort everything the owner ever did; a page only needs the newest of each.
+def _newest_per_owner(stmt: Select, limit: int, offset: int, account_ids: Iterable[str], employee_ids: Iterable[int]) -> Select:
+    row = aliased(Action)
+    newest = stmt.with_only_columns(Action.id).limit(limit + offset).offset(None)
+
+    def rows(column, ids):
+        owner = func.json_each(json.dumps(list(ids))).table_valued("value")
+        mine = newest.where(column == owner.c.value).correlate(owner).scalar_subquery()
+        return select(row.id, row.at).select_from(owner).join(row, row.id.in_(mine))
+
+    found = union(rows(Action.account_id, account_ids), rows(Action.employee_id, employee_ids)).subquery()
+    page = select(found.c.id).order_by(desc(found.c.at), desc(found.c.id)).limit(limit).offset(offset)
+    return select(Action).where(Action.id.in_(page.scalar_subquery())).order_by(desc(Action.at), desc(Action.id))
 
 
 def _audit_bound(value: str, name: str) -> datetime:

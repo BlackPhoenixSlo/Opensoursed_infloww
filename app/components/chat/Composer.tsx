@@ -581,7 +581,7 @@ export const Composer = memo(function Composer({
   }
 
   const warmVaultHistory = () => {
-    if (accountId && fanId != null) void syncFanVaultHistory(qc, accountId, fanId);
+    if (accountId && fanId != null && !mediaOff) void syncFanVaultHistory(qc, accountId, fanId);
   };
   const openVault = () => {
     warmVaultHistory();
@@ -646,25 +646,12 @@ export const Composer = memo(function Composer({
   async function onPickScript(picked: PickedTemplate, send = false, clickedAt = nowMs(), inputTs?: number) {
     const t = fillName(picked, scriptName);
     const recipient = scriptRecipient.current;
-    let historyLoaded = fanVaultQ.isSuccess;
-    let byMedia = fanVaultQ.data?.by_media;
+    const historyLoaded = fanVaultQ.isSuccess;
+    const byMedia = fanVaultQ.data?.by_media;
     let waited = false;
-    if (t.media.length > 0 && accountId && fanId != null) {
-      waited = true;
-      const synced = await syncFanVaultHistory(qc, accountId, fanId);
-      if (!recipient || recipient !== scriptRecipient.current) return;
-      if (synced.ok) {
-        if (synced.history) {
-          byMedia = synced.history.by_media;
-          historyLoaded = true;
-        }
-      } else {
-        historyLoaded = false;
-      }
-    }
     const insertReason = send && quickScriptInsertReason({
       placeholder: hasScriptPlaceholder(t.text) || hasScriptPlaceholder(t.displayText),
-      vaultMedia: t.media.length > 0,
+      slotMedia: false,
       historyLoaded,
       sensitive: matchSensitiveWords(t.text, compiledWords).length > 0,
     });
@@ -673,7 +660,7 @@ export const Composer = memo(function Composer({
       showToast(`${insertReason} — inserted, not sent`);
       return;
     }
-    const warning = scriptPickWarning(t, byMedia);
+    const warning = scriptPickWarning(t, byMedia, { onlyIfAllBought: send });
     const action = send ? (view.scheduling ? "Schedule" : "Send") : "Insert";
     if (warning) {
       waited = true;
@@ -755,6 +742,7 @@ export const Composer = memo(function Composer({
       accountId={accountId}
       onPick={pickScript}
       onPickSend={pickScriptSend}
+      onWarm={vaultPointerDown}
       activeScriptId={activeScriptId}
       pinnedScriptId={pinnedScriptId}
       fanId={fanId}
@@ -762,7 +750,7 @@ export const Composer = memo(function Composer({
       slashQuery={slashQuery}
       onSlashClose={closeSlash}
     />
-  ), [accountId, fanId, pickScript, pickScriptSend, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
+  ), [accountId, fanId, pickScript, pickScriptSend, vaultPointerDown, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
   const timedSlot = useMemo(() => (
     <TimedMessagePopover
       accountId={accountId}

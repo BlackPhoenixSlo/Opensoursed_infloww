@@ -165,9 +165,44 @@ async def case_of_subscribers_ride_along_only_with_the_ae_flag():
     assert rows[accts[2]]["of_active_fans"] is None, "frozen >24h count must not feed Spenders %"
 
 
+async def case_new_subs_counts_each_fan_once_without_a_big_union():
+    start, end = datetime(2026, 6, 1), datetime(2026, 6, 30)
+    before, inside, later = start - timedelta(days=9), start + timedelta(days=5), start + timedelta(days=8)
+
+    def sub(aid, fan, at=inside, status="cleared", kind="subscription"):
+        return Transaction(account_id=aid, fan_id=fan, kind=kind, status=status, amount_cents=0, occurred_at=at)
+
+    def snap(aid, fan, at):
+        return SubscriberSnapshot(account_id=aid, fan_id=fan, seen_at=end, subscribe_at=at)
+
+    async with get_session() as s:
+        s.add_all([Account(id=a) for a in ("ns_a", "ns_b", "ns_c")])
+        s.add_all([
+            snap("ns_a", 1, inside),
+            sub("ns_a", 2), sub("ns_a", 2, later),
+            snap("ns_a", 3, inside), sub("ns_a", 3),
+            snap("ns_a", 4, before), sub("ns_a", 4),
+            snap("ns_a", 5, None), sub("ns_a", 5, status="pending"),
+            sub("ns_a", 6, status="refunded"), sub("ns_a", 7, before), sub("ns_a", 8, kind="tip"),
+            snap("ns_a", 9, before),
+            sub("ns_b", 1), snap("ns_b", 3, start), sub("ns_b", 10, end),
+            sub("ns_c", 1, before),
+        ])
+    want = {"ns_a": 5, "ns_b": 3}
+    async with get_session() as s:
+        for ids in (["ns_a", "ns_b", "ns_c"], None):
+            got = {r.account_id: r.new_subs for r in (await s.execute(spm._new_subs_by_acct_q(ids, start, end))).all()}
+            assert got == want, (ids, got)
+    q = spm._new_subs_by_acct_q(["ns_a", "ns_b"], start, end)
+    plan = _plan(str(q.compile(compile_kwargs={"literal_binds": True})))
+    assert not any("UNION USING TEMP B-TREE" in x or "MERGE (UNION)" in x for x in plan), plan
+    assert any("COVERING INDEX ix_sub_snap_account_sub_at" in x for x in plan), plan
+
+
 async def main():
     await case_plans_and_lazy_fallback()
     await case_of_subscribers_ride_along_only_with_the_ae_flag()
+    await case_new_subs_counts_each_fan_once_without_a_big_union()
     print("OK test_ndb_stats_per_model")
 
 

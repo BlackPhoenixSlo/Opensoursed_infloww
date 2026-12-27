@@ -21,6 +21,10 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# The base image ships the stdlib without .pyc and PYTHONDONTWRITEBYTECODE keeps
+# the relay from writing any, so every start would compile it from source.
+RUN python -m compileall -q "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+
 # curl_cffi ships pre-built libcurl-impersonate wheels for linux/amd64 +
 # linux/arm64, so no compiler toolchain is needed. ca-certificates is for
 # OF + proxy TLS verification. curl backs the HEALTHCHECK below. ffmpeg
@@ -50,7 +54,8 @@ ENV NUDENET_640M_PATH=/app/models/nudenet-640m.onnx
 
 # Install deps first so the layer caches across code edits.
 COPY requirements.txt ./
-RUN grep -v '^hypothesis==' requirements.txt > /tmp/req.txt && pip install -r /tmp/req.txt
+RUN grep -v '^hypothesis==' requirements.txt > /tmp/req.txt && pip install -r /tmp/req.txt \
+ && python -c 'from sqlalchemy.util import has_compiled_ext; has_compiled_ext(raise_=True)'
 
 # Copy the whole service package in one shot. The synced tree is already
 # curated: dev/live-test drivers (_drive_*/_test_*/_send_*), capture scripts,
@@ -79,6 +84,8 @@ COPY fanvue/fanvue_chats.py fanvue/fanvue_client.py fanvue/fanvue_dm.py fanvue/f
      fanvue/fanvue_shim.py fanvue/fanvue_subscribers.py fanvue/fanvue_vault.py fanvue/fanvue_webhook.py fanvue/
 COPY privacy/privacy_client.py privacy/privacy_shim.py privacy/privacy_ws.py \
      privacy/fixture_guard.py privacy/secret_mask.py privacy/
+# After the last .py COPY, for the same reason.
+RUN python -m compileall -q .
 
 # Persistent state lives outside the image so a rebuild never wipes your
 # auth or your event history. Volume targets:

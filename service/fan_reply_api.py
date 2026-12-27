@@ -14,7 +14,6 @@ from sqlalchemy.orm import load_only
 
 from audience_include import automation_audience
 from auth import assert_account_owned, get_request_user
-from automations import full_ai_owner_io as owner
 from db.engine import get_session
 from db.models import Blacklist, Chat, Fan, FanReplyControl, Message, SkipList
 from fan_reply_control import latest_inbound_map
@@ -63,6 +62,7 @@ async def existing_fans(session, account_id: str, ids: set[int]) -> set[int]:
 
 @router.get("/admin/fan-replies/{account_id}")
 async def read_controls(account_id: str, ids: Annotated[str, Query(max_length=4000)]):
+    from automations import full_ai_owner_io as owner
     assert_account_owned(account_id)
     selected = fan_ids(ids.split(","))
     can_ai = await opt_in_refusal(("/full-ai-chatter",), account_id) is None

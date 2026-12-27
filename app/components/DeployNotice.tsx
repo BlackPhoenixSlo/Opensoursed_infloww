@@ -4,22 +4,26 @@ import { useEffect, useRef } from "react";
 import { CircleCheck, X } from "lucide-react";
 
 import { IfButton } from "@/components/ui/ifControls";
-import { IF_MODAL_BOX, IfModal } from "@/components/ui/ifModal";
+import { IF_MODAL_BOX } from "@/components/ui/ifModalBox";
 import { useScopeAccountId } from "@/contexts/ScopeContext";
 import { useNow } from "@/hooks/useNow";
 import { episodeFlush } from "@/hooks/useUpdateEpisode";
 import { useUpdateWait } from "@/hooks/useVisibleWait";
 import { BRAND_NAME } from "@/lib/brand";
 import {
-  dispatchDeployNotice, fmtCountdown, fromFrame, pollDeployBuild,
-  useDeployNotice,
+  dispatchDeployNotice, fromFrame, pollDeployBuild, useDeployNotice,
 } from "@/lib/deployNotice";
 import { eventBus } from "@/lib/events";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
+import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { reloadFor } from "@/lib/reloadCause";
 import { watchStaleBuild } from "@/lib/staleTab";
 import { cn } from "@/lib/utils";
 
 const FLOAT = "fixed left-1/2 -translate-x-1/2 top-[calc(var(--shell-top,0px)+12px)] z-[45]";
+const POPUP_LOAD_MS = 4_000;
+
+export const prePopupMod = lazyModule(() => import("./DeployPrePopup"));
 
 export function DeployNotice() {
   useEffect(() => eventBus.on("deploy_notice", (event) => {
@@ -27,11 +31,21 @@ export function DeployNotice() {
     if (action) dispatchDeployNotice(action);
   }), []);
   useEffect(() => watchStaleBuild(), []);
+  useEffect(() => enqueueIdleChunks([prePopupMod], 3), []);
   const n = useDeployNotice();
+  const popupOpen = n.phase === "pre" && n.open;
+  const popup = useLazyModuleState(prePopupMod, popupOpen, false);
+  const popupMissing = popupOpen && !popup.mod;
+  useEffect(() => {
+    if (!popupMissing) return;
+    const t = setTimeout(() => { if (!prePopupMod.current) dispatchDeployNotice({ type: "ok" }); },
+      popup.failed ? 0 : POPUP_LOAD_MS);
+    return () => clearTimeout(t);
+  }, [popupMissing, popup.failed]);
   const accountId = useScopeAccountId();
   const doneRef = useRef<HTMLDivElement>(null);
   const leaveDone = useUpdateWait(n.phase === "done" ? "wait.update.done" : null, doneRef, accountId);
-  const now = useNow(n.phase === "pre" && n.open);
+  const now = useNow(popupOpen);
   const until = n.phase === "pre" ? n.until : null;
   const expires = n.phase === "pre" ? n.expires : null;
   useEffect(() => {
@@ -43,7 +57,7 @@ export function DeployNotice() {
   }, [until, expires]);
 
   if (n.phase === "pre") {
-    return n.open ? <PrePopup left={n.until - now} total={n.total} accountId={accountId} /> : null;
+    return n.open && popup.mod ? <popup.mod.PrePopup left={n.until - now} total={n.total} accountId={accountId} /> : null;
   }
   if (n.phase === "done") {
     return (
@@ -63,30 +77,4 @@ export function DeployNotice() {
     );
   }
   return null;
-}
-
-function PrePopup({ left, total, accountId }: { left: number; total: number; accountId: string | null }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useUpdateWait("wait.update.modal", ref, accountId);
-  const ok = () => dispatchDeployNotice({ type: "ok" });
-  const pct = total > 0 ? Math.max(0, Math.min(100, (left / total) * 100)) : 0;
-  return (
-    <IfModal
-      width={440}
-      closable={false}
-      keyboard
-      onClose={ok}
-      title={<>{BRAND_NAME} is updating in <span className="tabular-nums">{fmtCountdown(left)}</span></>}
-      footer={<IfButton variant="primary" onClick={ok} autoFocus>OK</IfButton>}
-    >
-      <div ref={ref} data-deploy-notice="pre" className="space-y-4">
-        <p className="leading-[22px] text-fg/70">
-          Please wait about 5 minutes while it restarts. Finish the message you&apos;re typing; sends may fail during the restart.
-        </p>
-        <div className="h-1 overflow-hidden rounded-full bg-nav-surface" aria-hidden>
-          <div className="h-full rounded-full bg-accent transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
-        </div>
-      </div>
-    </IfModal>
-  );
 }

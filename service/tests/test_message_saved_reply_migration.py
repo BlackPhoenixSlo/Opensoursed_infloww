@@ -19,6 +19,7 @@ from db.models import Base  # noqa: E402
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
 PREV, REV = "0145_account_purges", "0146_message_saved_reply"
 INDEX = "ix_messages_saved_reply"
+MODEL_INDEX = "ix_messages_script_sales"
 
 
 def _cfg() -> Config:
@@ -51,7 +52,7 @@ def _old_shape(path: Path) -> str:
     engine = sa.create_engine(url)
     Base.metadata.create_all(engine)
     with engine.begin() as con:
-        con.execute(sa.text(f"DROP INDEX {INDEX}"))
+        con.execute(sa.text(f"DROP INDEX {MODEL_INDEX}"))
         con.execute(sa.text("ALTER TABLE messages DROP COLUMN saved_reply_id"))
     engine.dispose()
     _alembic(url, command.stamp, PREV)
@@ -83,17 +84,18 @@ def case_upgrade_adds_column_and_partial_index_then_downgrade_drops_both():
         assert _shape(path) == (False, None), _shape(path)
 
 
-def case_upgrade_after_startup_catch_up_is_a_no_op_then_downgrade_drops_both():
+def case_startup_catch_up_swaps_the_narrow_index_for_the_script_sales_one():
     path = _harness.DB_PATH
     url = _old_shape(path)
-    assert _shape(path) == (False, None), _shape(path)
-    asyncio.run(init_db())
-    before = _shape(path)
-    _assert_upgraded(path)
     _alembic(url, command.upgrade, REV)
-    assert _shape(path) == before, (_shape(path), before)
-    _alembic(url, command.downgrade, PREV)
-    assert _shape(path) == (False, None), _shape(path)
+    _assert_upgraded(path)
+    asyncio.run(init_db())
+    assert _shape(path) == (True, None), _shape(path)
+    con = sqlite3.connect(path)
+    try:
+        assert con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (MODEL_INDEX,)).fetchone()
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":

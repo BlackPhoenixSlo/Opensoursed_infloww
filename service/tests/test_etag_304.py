@@ -3,6 +3,8 @@ import _harness  # noqa: F401 — MUST be first
 
 _harness.bootstrap()
 
+import asyncio  # noqa: E402
+
 import etag_wire  # noqa: E402
 import server  # noqa: E402
 
@@ -20,6 +22,8 @@ def case_weak_etag_and_if_none_match():
     assert etag_wire.if_none_match_hits("*", t1)
     assert not etag_wire.if_none_match_hits(t3, t1)
     assert not etag_wire.if_none_match_hits(None, t1)
+    for header, etag in ((None, ""), ("", ""), ('W/"abc", ', ""), (None, "W/")):
+        assert not etag_wire.if_none_match_hits(header, etag), (header, etag)
 
 
 def case_path_allowlist_excludes_sensitive_and_screens():
@@ -110,6 +114,82 @@ def case_gzipped_large_json_returns_deterministic_etag_and_304():
     assert r3.status_code == 200
     assert r3.headers.get("etag") != etag
     assert len(r3.json()["rows"]) == 61
+
+
+def case_a_304_compresses_nothing():
+    import zlib
+    from unittest.mock import patch
+
+    body = {"rows": [{"id": i, "text": "hello " * 20} for i in range(200)]}
+
+    @server.app.get("/admin/accounts/__etag_test_count")
+    def _count():
+        return body
+
+    fed: list[int] = []
+    real = zlib.compressobj
+
+    class Counting:
+        def __init__(self, *a, **kw):
+            self._z = real(*a, **kw)
+
+        def compress(self, data):
+            fed.append(len(data))
+            return self._z.compress(data)
+
+        def flush(self, *a):
+            return self._z.flush(*a)
+
+    gz = {"Accept-Encoding": "gzip"}
+    with patch.object(zlib, "compressobj", Counting):
+        r1 = client.get("/admin/accounts/__etag_test_count", headers=gz)
+        assert r1.status_code == 200 and sum(fed) > 20_000, (r1.status_code, fed)
+        fed.clear()
+        r2 = client.get("/admin/accounts/__etag_test_count", headers={**gz, "If-None-Match": r1.headers["etag"]})
+    assert r2.status_code == 304 and not r2.content, r2.status_code
+    assert not fed, f"a 304 compressed {sum(fed)} bytes"
+    assert r1.headers["etag"] == etag_wire.json_etag(body), "seeded and served tags must agree"
+
+
+def _through_etag(*messages, if_none_match=None):
+    sent = []
+
+    async def app(scope, receive, send):
+        for msg in messages:
+            await send(msg)
+
+    async def send(msg):
+        sent.append(msg)
+
+    headers = [(b"if-none-match", if_none_match.encode())] if if_none_match else []
+    scope = {"type": "http", "method": "GET", "path": "/admin/accounts", "headers": headers}
+    asyncio.run(etag_wire.JsonEtag(app)(scope, None, send))
+    return sent
+
+
+def case_an_empty_preset_etag_is_replaced_not_matched():
+    start = {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"etag", b"")]}
+    body = {"type": "http.response.body", "body": b'{"a":1}'}
+    for inm in (None, '""', None, '""'):
+        first, last = _through_etag(start, body, if_none_match=inm)
+        assert first["status"] == 200 and last == body, (inm, first, last)
+        assert dict(first["headers"])[b"etag"].decode() == etag_wire.weak_etag(body["body"])
+    assert len(start["headers"]) == 2, "the route's own header list must stay as it was"
+
+
+def case_a_split_body_is_never_tagged():
+    start = {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]}
+    part = {"type": "http.response.body", "body": b'{"a":', "more_body": True}
+    rest = {"type": "http.response.body", "body": b"1}"}
+    for inm in (None, etag_wire.weak_etag(b'{"a":1}'), "*"):
+        assert _through_etag(start, part, rest, if_none_match=inm) == [start, part, rest], inm
+
+
+def case_a_file_sent_by_path_is_never_tagged():
+    start = {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]}
+    path = {"type": "http.response.pathsend", "path": "/tmp/a.json"}
+    for inm in (None, etag_wire.weak_etag(b""), "*"):
+        assert _through_etag(start, path, if_none_match=inm) == [start, path], inm
 
 
 def case_auth_and_errors_stay_no_store_without_etag():

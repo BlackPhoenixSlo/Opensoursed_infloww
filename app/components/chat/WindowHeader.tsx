@@ -50,7 +50,7 @@ export function RailSwitch({ inline = false }: { inline?: boolean }) {
 }
 
 const ROWS_TITLE: Record<RowsPref, string> = {
-  auto: "Auto: creator tabs split into two rows only when one row would hide every name",
+  auto: "Auto: creator tabs split into two rows only when one row would cut the names too short",
   two: "Creator tabs use two rows when names do not fit in one",
   one: "Creator tabs stay in one row",
 };

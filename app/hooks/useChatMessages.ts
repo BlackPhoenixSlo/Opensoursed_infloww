@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { extendQueryResult } from "@/lib/extendQueryResult";
 
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
+import { accountInlineUrl, THREAD_PAGE_SIZE, threadHeadPath } from "@/lib/bootPaths";
+import { claimInlined } from "@/lib/inlineBoot";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
@@ -24,7 +26,7 @@ import {
   olderFailed as pagerFailed, olderPagerReducer, type OlderPager, type OlderPagerAction,
 } from "./olderPager";
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = THREAD_PAGE_SIZE;
 // Mirrors service/attribution.py _MASS_PLACEHOLDER_BASE: per-recipient optimistic rows from mass-send; OF never returns an id this high
 export const MASS_PLACEHOLDER_MIN = 5_000_000_000_000_000;
 // 6e15 starts ledger-synthesized TIP rows (transaction_ingest _TIP_MSG_ID_BASE): permanent, the WS pump never saw them, so staleness rules must never touch them
@@ -106,7 +108,7 @@ async function fetchHeadPage(
   { priority, signal, peek = false, opId }: { priority?: "background"; signal?: AbortSignal; peek?: boolean; opId?: string } = {},
 ): Promise<{ list: OFMessage[]; hasMore: boolean; cursor: FanId | null }> {
   const resp = await relay.get<OFMessagesResp>(
-    `/api/of/v2/chats/${fanId}/messages?limit=${PAGE_SIZE}&order=desc${peek ? "&peek=1" : ""}`,
+    threadHeadPath(fanId, peek),
     { accountId, priority, up: [chatUpKey(accountId, fanId), ...(opId ? [opId] : [])] },
     signal,
   );
@@ -259,6 +261,14 @@ export function useChatMessages({
   });
 
   useYieldOnOpen(qc, queryKey, enabled && !!accountId && fanId != null, query.refetch);
+
+  useEffect(() => {
+    if (!sseConnected || !enabled || !accountId || fanId == null) return;
+    if (qc.getQueryState(["messages", accountId, fanId])?.fetchStatus === "fetching") return;
+    // The server read this head before the page had an event stream: a message sent in between is in neither
+    if (!claimInlined(accountInlineUrl(threadHeadPath(fanId, true), accountId))) return;
+    void prefetchChatMessages(qc, accountId, fanId, { yieldOnOpen: false, user: true, staleTime: 0 });
+  }, [qc, accountId, fanId, enabled, sseConnected, query.dataUpdatedAt, query.errorUpdatedAt]);
 
   const olderCursor = useCallback((): FanId | null => {
     const current = qc.getQueryData<OFMessage[]>(queryKey);

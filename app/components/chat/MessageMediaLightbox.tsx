@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useInflowwPalette } from "@/components/chat/InflowwPalette";
-import { isVideoMedia, ViewerVideo } from "@/components/chat/MediaVideo";
+import { isVideoMedia } from "@/components/chat/MediaVideo";
+import { ViewerVideo } from "@/components/chat/ViewerVideo";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { proxyImage } from "@/lib/mediaUrl";

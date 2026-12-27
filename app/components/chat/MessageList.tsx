@@ -36,14 +36,6 @@ import { useThreadPin } from "./useThreadPin";
 export { dateDividerLabel, messageRuns, type RunLabel } from "./messageListParts";
 export { mediaTileBox } from "./MessageMedia";
 
-// OF lastReadMessageId only grows, so the larger copy is fresher.
-export function newestReadPointer(a?: number | null, b?: number | null): number | null {
-  if (a == null) return b ?? null;
-  if (b == null) return a;
-  return Math.max(a, b);
-}
-
-
 const NO_EAGER: Set<string> = new Set();
 const LOADING_W = ["w-40", "w-56", "w-32", "w-48", "w-36"] as const;
 

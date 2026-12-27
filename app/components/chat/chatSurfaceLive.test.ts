@@ -7,7 +7,7 @@ import { chatDetailQuery } from "@/lib/chatDetailQuery";
 import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { makeTestQueryClient } from "@/test-utils";
 import {
-  chatsKeyCoversAccount, chatsKeyCoversAnyAccount, findLiveChat, newestOutgoing, sameChatSurfaceRow, seenPollDelay,
+  chatsKeyCoversAccount, chatsKeyCoversAnyAccount, findLiveChat, newestOutgoing, newestReadPointer, sameChatSurfaceRow, seenPollDelay,
   useSeenPointerPoll, type OutgoingRef,
 } from "./chatSurfaceLive";
 
@@ -21,6 +21,17 @@ const row = (over: Partial<OFChatItem> = {}): OFChatItem => ({
   lastMessage: { id: 101, text: "hi" },
   ...over,
 } as unknown as OFChatItem);
+
+describe("newestReadPointer", () => {
+  it("returns the larger pointer, the one that is set, or null", () => {
+    expect(newestReadPointer(40, 52)).toBe(52);
+    expect(newestReadPointer(52, 40)).toBe(52);
+    expect(newestReadPointer(null, 52)).toBe(52);
+    expect(newestReadPointer(40, undefined)).toBe(40);
+    expect(newestReadPointer(null, null)).toBeNull();
+    expect(newestReadPointer(undefined, undefined)).toBeNull();
+  });
+});
 
 describe("sameChatSurfaceRow", () => {
   it.each<[string, OFChatItem | null, OFChatItem | null, boolean, boolean]>([

@@ -100,7 +100,7 @@ def _query(account_id: str, fan_id: int, anchor_key: Key | None, own_kind: str |
     if anchor_key is not None and ids:
         arms.append(side.where(Message.message_id.in_(ids)))
     if purchase_after is not None:
-        # No direction term here: with it SQLite picks ix_messages_dir_created and walks every outbound row of the account.
+        # No direction term here: with it SQLite picks ix_messages_dir_created_fan and walks every outbound row of the account.
         arms.append(side.where(Message.price_cents > 0, Message.purchased_at > purchase_after))
     m = union_all(*arms).subquery() if len(arms) > 1 else arms[0].subquery()
 

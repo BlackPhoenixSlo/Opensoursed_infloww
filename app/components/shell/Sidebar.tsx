@@ -107,20 +107,9 @@ export default function Sidebar({
   const footer = visibleLinks(SIDEBAR_FOOTER, filter);
   const active = activeHref(sidebarHref(pathname, filter.grantedPages), [...flatten(nodes), ...footer]);
   const where = `${platform} ${active}`;
-  const activeGroup = nodes.find((n): n is NavGroup => isGroup(n) && n.children.some((c) => c.href === active))?.label ?? null;
-  const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set(activeGroup ? [activeGroup] : []));
-  useEffect(() => {
-    if (!activeGroup) return;
-    setOpenKeys((prev) => (prev.has(activeGroup) ? prev : new Set(prev).add(activeGroup)));
-  }, [where, activeGroup]);
-  const toggleGroup = (label: string) => {
-    setOpenKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(label)) next.delete(label);
-      else next.add(label);
-      return next;
-    });
-  };
+  // Owner decision: one group open at a time, never multi-open.
+  const [choice, setChoice] = useState<{ label: string | null; where: string } | null>(null);
+  const openGroup = choice?.where === where ? choice.label : undefined;
   const carry = useManagerHref(pathname);
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -213,14 +202,14 @@ export default function Sidebar({
           if (!isGroup(n)) return link(n);
           if (collapsed) return <RailGroup key={n.label} group={n} active={active} onNavigate={onNavigate} carry={carry} />;
           const holdsActive = n.children.some((c) => c.href === active);
-          const open = openKeys.has(n.label);
+          const open = openGroup === undefined ? holdsActive : openGroup === n.label;
           const Icon = n.icon;
           return (
             <div key={n.label}>
               <button
                 type="button"
                 data-track="nav-group"
-                onClick={() => toggleGroup(n.label)}
+                onClick={() => setChoice({ label: open ? null : n.label, where })}
                 aria-expanded={open}
                 className={cn(ROW, "w-full px-3", holdsActive ? ROW_ACTIVE : ROW_IDLE)}
               >

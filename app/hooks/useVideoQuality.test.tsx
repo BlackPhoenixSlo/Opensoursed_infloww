@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ViewerVideo } from "@/components/chat/MediaVideo";
+import { ViewerVideo } from "@/components/chat/ViewerVideo";
 import { VaultVideoPreview } from "@/components/chat/VaultVideoPreview";
 import type { VaultMedia } from "@/lib/relay";
 

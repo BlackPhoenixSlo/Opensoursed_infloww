@@ -52,15 +52,15 @@ import { richMatches } from "./composerSignal";
 
 export const PLACEHOLDER_REASON = "Fill in the script placeholders";
 
-export function quickScriptInsertReason({ vaultMedia, historyLoaded, sensitive, placeholder }: {
-  vaultMedia: boolean;
+export function quickScriptInsertReason({ slotMedia, historyLoaded, sensitive, placeholder }: {
+  slotMedia: boolean;
   historyLoaded: boolean;
   sensitive: boolean;
   placeholder: boolean;
 }): string | null {
   if (placeholder) return PLACEHOLDER_REASON;
   if (sensitive) return "Sensitive words";
-  if (vaultMedia && !historyLoaded) return "Purchase history not loaded";
+  if (slotMedia && !historyLoaded) return "Purchase history not loaded";
   return null;
 }
 

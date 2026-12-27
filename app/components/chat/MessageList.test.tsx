@@ -11,7 +11,7 @@ import { MP } from "@/lib/messagesPro";
 import { relayGet, relayPost, translationReadyClient } from "./composerTestHarness";
 import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { baseProps, bubbleBox, msg, timeRow, type SeedMsg } from "./messageListTestHarness";
-import { dateDividerLabel, MessageList, messageRuns, newestReadPointer } from "@/components/chat/MessageList";
+import { dateDividerLabel, MessageList, messageRuns } from "@/components/chat/MessageList";
 import { releaseTagTitle } from "@/components/chat/MessageBubble";
 import { copyPlatformName, type Platform } from "@/lib/platform";
 import { withdrawnLines } from "@/lib/withdrawnLines";
@@ -484,15 +484,6 @@ describe("MessageList receipts and the read pointer", () => {
     );
     expect(getByRole("img", { name: "Seen" })).toBeInTheDocument();
     expect(getByRole("img", { name: "Delivered" })).toBeInTheDocument();
-  });
-
-  it("newestReadPointer returns the larger pointer, the one that is set, or null", () => {
-    expect(newestReadPointer(40, 52)).toBe(52);
-    expect(newestReadPointer(52, 40)).toBe(52);
-    expect(newestReadPointer(null, 52)).toBe(52);
-    expect(newestReadPointer(40, undefined)).toBe(40);
-    expect(newestReadPointer(null, null)).toBeNull();
-    expect(newestReadPointer(undefined, undefined)).toBeNull();
   });
 });
 

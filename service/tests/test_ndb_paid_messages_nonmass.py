@@ -87,7 +87,7 @@ def case_paid_messages_nonmass_uses_partial_ordered_index() -> None:
     captured: list[tuple[str, object]] = []
 
     def _on_exec(_conn, _cur, stmt, params, _ctx, _em):
-        if "FROM messages" in stmt and "ORDER BY messages.created_at DESC, messages.message_id DESC" in stmt:
+        if "reply_to_at" in stmt:
             captured.append((stmt, params))
 
     event.listen(engine.sync_engine, "before_cursor_execute", _on_exec)

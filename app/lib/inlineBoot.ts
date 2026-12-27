@@ -1,3 +1,4 @@
+import { splitAccountInline } from "@/lib/bootPaths";
 import { parseChatDeepLinkPath } from "@/lib/screenEntry";
 
 export type InlineAnswer = { status: number; body: string; etag?: string | null } | null;
@@ -5,6 +6,7 @@ export type InlineData = Record<string, Promise<InlineAnswer>>;
 
 export const BOOT_PATH_HEADER = "x-chatterly-boot-path";
 export const INLINE_KEEP_MS = 10_000;
+export const INLINE_THREAD_WAIT_MS = 3_000;
 const IGNORED = ["t", "focus"];
 
 export function isBootedPath(pathname: string): boolean {
@@ -14,6 +16,7 @@ export function isBootedPath(pathname: string): boolean {
 let seeded: number | null = null;
 let clearGen = 0;
 const answers = new Map<string, Promise<InlineAnswer>>();
+const served = new Set<string>();
 const droppedGen = new Map<string, number>();
 const prefixDropGen = new Map<string, number>();
 
@@ -82,6 +85,16 @@ function findChatSupersetKey(wantUrl: string): string | null {
   return null;
 }
 
+// A document cut mid-stream fires no DOMContentLoaded: Next never closes its stream and the promise never settles
+function boundedThread(key: string, p: Promise<InlineAnswer>, since: number): Promise<InlineAnswer> {
+  if (splitAccountInline(key).accountId == null) return p;
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, since + INLINE_THREAD_WAIT_MS - Date.now()));
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 export function takeInline(url: string): Promise<Response | null> | null {
   if (seeded == null || answers.size === 0) return null;
   if (Date.now() - seeded > INLINE_KEEP_MS) {
@@ -97,13 +110,18 @@ export function takeInline(url: string): Promise<Response | null> | null {
   const cg = clearGen;
   const kg = droppedGen.get(hitKey) ?? 0;
   const pg = prefixEpoch(hitKey);
-  return Promise.resolve(p).catch(() => null).then((a) => {
+  return Promise.resolve(boundedThread(hitKey, p, seeded)).catch(() => null).then((a) => {
     if (!a || clearGen !== cg || (droppedGen.get(hitKey) ?? 0) !== kg || prefixEpoch(hitKey) !== pg) return null;
+    served.add(hitKey);
     const empty = a.status === 204 || a.status === 205;
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (a.etag) headers.etag = a.etag;
     return new Response(empty ? null : a.body, { status: a.status, headers });
   });
+}
+
+export function claimInlined(url: string): boolean {
+  return served.delete(inlineKey(url));
 }
 
 export function dropInline(url: string): void {
@@ -124,6 +142,7 @@ export function clearInline(): void {
 
 export function resetInline(): void {
   clearInline();
+  served.clear();
   droppedGen.clear();
   prefixDropGen.clear();
   seeded = null;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import inspect
 import logging
 import os
@@ -35,7 +36,7 @@ _loop: asyncio.AbstractEventLoop | None = None
 _ready: asyncio.Event | None = None
 _settle_handle: asyncio.TimerHandle | None = None
 _fallback_handle: asyncio.TimerHandle | None = None
-_hooks: list[tuple[str, Callable[[], Any]]] = []
+_hooks: list[tuple[str, contextvars.Context, Callable[[], Any]]] = []
 _hook_tasks: set[asyncio.Task] = set()
 
 
@@ -85,11 +86,11 @@ def release() -> None:
         _ready.set()
     hooks = list(_hooks)
     _hooks.clear()
-    for name, fn in hooks:
+    for name, ctx, fn in hooks:
         try:
-            res = fn()
+            res = ctx.run(fn)
             if inspect.isawaitable(res):
-                task = asyncio.create_task(_run_hook(name, res), name=name)
+                task = asyncio.create_task(_run_hook(name, res), name=name, context=ctx)
                 _hook_tasks.add(task)
                 task.add_done_callback(_hook_tasks.discard)
         except Exception:
@@ -107,7 +108,7 @@ async def _run_hook(name: str, aw: Any) -> None:
 
 def on_ready(name: str, fn: Callable[[], Any]) -> None:
     if is_pending():
-        _hooks.append((name, fn))
+        _hooks.append((name, contextvars.copy_context(), fn))
         return
     res = fn()
     if inspect.isawaitable(res):
@@ -118,7 +119,7 @@ def on_ready(name: str, fn: Callable[[], Any]) -> None:
 
 async def run_or_defer(name: str, fn: Callable[[], Any]) -> None:
     if is_pending():
-        _hooks.append((name, fn))
+        _hooks.append((name, contextvars.copy_context(), fn))
         return
     res = fn()
     if inspect.isawaitable(res):

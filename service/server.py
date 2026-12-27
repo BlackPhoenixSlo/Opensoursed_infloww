@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import gc
+
+gc.disable()
+
 import hashlib
 import importlib
 import logging
@@ -229,8 +233,9 @@ app = LazyFastAPI(title="OF Relay", version="0.1.0",
                   **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS and not cell_mode.is_control() else {}))
 if _CELL_BOOT:
     app.add_middleware(cell_mode.FaninTags)
+app.add_middleware(_etag_wire.JsonEtag)
 
-# Registered FIRST (innermost but cell mode's FaninTags): the hook chain re-streams bodies in chunks, so GZip behind it could not see a small body whole and `minimum_size` would stop applying.
+# Registered inside the hook chain: it re-streams bodies in chunks, so GZip behind it could not see a small body whole and `minimum_size` would stop applying.
 app.add_middleware(
     GZipMiddleware,
     minimum_size=1024,
@@ -982,11 +987,6 @@ async def _stray_fanvue_callback(request: Request, call_next):
     if path != _FANVUE_CALLBACK and _is_callback(path):
         return Response(status_code=404)
     return await call_next(request)
-
-
-@_http_hooks.add
-async def _apply_json_etag(request: Request, call_next):
-    return await _etag_wire.apply_json_etag(request, await call_next(request))
 
 
 @_http_hooks.add
@@ -7521,3 +7521,7 @@ def __getattr__(name: str) -> Any:
 @app.get("/", include_in_schema=False)
 def root():
     return {"service": "openinflowwww-relay", "ok": True}
+
+
+gc.freeze()
+gc.enable()

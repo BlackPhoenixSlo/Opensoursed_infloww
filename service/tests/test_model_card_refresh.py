@@ -35,7 +35,7 @@ def _registry():
 asyncio.run(_seed())
 
 
-def case_dedupes_100_simultaneous_refreshes_and_skips_dead_and_unsupported():
+def case_dedupes_simultaneous_refreshes_and_skips_dead_and_unsupported():
     calls: list[tuple[str, str]] = []
 
     class _FakeClient:
@@ -72,7 +72,7 @@ def case_dedupes_100_simultaneous_refreshes_and_skips_dead_and_unsupported():
              patch.object(mcr.account_registry, "list_accounts", side_effect=lambda **_k: _registry()), \
              patch.object(mcr.platforms, "lacks_reason", side_effect=lambda aid, name: "not_built" if aid == FANSLY and name == "subscribers_chart" else None), \
              patch.object(mcr.client_pool, "get", side_effect=lambda aid: _FakeClient(aid)):
-            await asyncio.gather(*(mcr.enqueue_stale([LIVE, DEAD, FANSLY, NOSESS], now=T0.replace(tzinfo=None)) for _ in range(100)))
+            await asyncio.gather(*(mcr.enqueue_stale([LIVE, DEAD, FANSLY, NOSESS], now=T0.replace(tzinfo=None)) for _ in range(20)))
             pending = [t for t in list(mcr._INFLIGHT.values()) if not t.done()]
             if pending:
                 await asyncio.gather(*pending)

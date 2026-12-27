@@ -44,7 +44,7 @@ from chatters import allowed_folder_ids_for_chatter
 from db.engine import get_session
 from db.of_writer import immediate_session
 from db.models import (
-    VaultCacheRun, VaultFolder, VaultFolderItem, VaultItem, VaultOfQueryLog,
+    VaultCacheRun, VaultFolder, VaultFolderItem, VaultItem, VaultOfQueryLog, list_states_text,
 )
 from jsonsafe import load_json
 from vault_mirror import in_of_folders
@@ -931,16 +931,16 @@ async def _mirror_counts_snapshot(
     names: dict[Any, str] = {}
     all_counts = {"photosCount": 0, "videosCount": 0, "gifsCount": 0, "audiosCount": 0}
     async with get_session() as s:
+        states = list_states_text(VaultItem.raw_json)
         rows = (
             await s.execute(
-                select(VaultItem.of_folder_ids, VaultItem.raw_json, VaultItem.kind).where(
-                    VaultItem.account_id == account_id,
-                    VaultItem.removed_at.is_(None),
-                )
+                select(VaultItem.of_folder_ids, states, VaultItem.kind, func.count(), func.min(VaultItem.created_at))
+                .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None))
+                .group_by(VaultItem.of_folder_ids, states, VaultItem.kind)
             )
         ).all()
 
-    def _bump(fid: Any, kind: str | None, name: str = "") -> None:
+    def _bump(fid: Any, kind: str | None, n: int, name: str = "") -> None:
         f = folders.get(fid)
         if f is None:
             f = folders[fid] = {
@@ -952,14 +952,14 @@ async def _mirror_counts_snapshot(
             f["name"] = name or names.get(fid, "")
         k = _KIND_COUNT_KEY.get(kind or "")
         if k:
-            f[k] += 1
+            f[k] += n
 
-    for fids_raw, raw, kind in rows:
+    oldest_first = sorted(rows, key=lambda r: r[4])
+    for fids_raw, raw, kind, n, _ in oldest_first:
         k = _KIND_COUNT_KEY.get(kind or "")
         if k:
-            all_counts[k] += 1
-        m = load_json(raw, {}) or {}
-        list_states = m.get("listStates") or [] if isinstance(m, dict) else []
+            all_counts[k] += n
+        list_states = load_json(raw, []) or []
         for ls in list_states:
             if isinstance(ls, dict) and ls.get("id") is not None and ls.get("name"):
                 names.setdefault(ls["id"], str(ls["name"]))
@@ -967,20 +967,20 @@ async def _mirror_counts_snapshot(
             custom_ids = load_json(fids_raw, []) or []
             for fid in custom_ids:
                 if fid is not None:
-                    _bump(fid, kind)
+                    _bump(fid, kind, n)
             for ls in list_states:
                 if not isinstance(ls, dict) or not ls.get("hasMedia"):
                     continue
                 nm = (ls.get("name") or "").strip().lower()
                 if nm in _BUILTIN_FOLDER_NAMES and ls.get("id") is not None:
-                    _bump(ls["id"], kind, ls.get("name") or "")
+                    _bump(ls["id"], kind, n, ls.get("name") or "")
         else:
             for ls in list_states:
                 if not isinstance(ls, dict) or not ls.get("hasMedia"):
                     continue
                 fid = ls.get("id")
                 if fid is not None:
-                    _bump(fid, kind, ls.get("name") or "")
+                    _bump(fid, kind, n, ls.get("name") or "")
 
     out: list[dict[str, Any]] = []
     for f in folders.values():

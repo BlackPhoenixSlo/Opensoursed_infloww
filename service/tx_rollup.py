@@ -35,7 +35,7 @@ def within_window(occurred_at: datetime | None, converter_at: datetime | None, w
     return occurred_at - converter_at <= timedelta(seconds=window_s)
 
 
-# planner_hint writes +m.direction to keep a per-fan lookup off ix_messages_dir_created: with no sqlite_stat1 SQLite otherwise walks every outbound message of the window per sale.
+# planner_hint writes +m.direction to keep a per-fan lookup off ix_messages_dir_created_fan: with no sqlite_stat1 SQLite otherwise walks every outbound message of the window per sale.
 def human_send(m: str, *, planner_hint: bool = False) -> str:
     return (f"{'+' if planner_hint else ''}{m}.direction = 'out' AND {m}.sent_by_employee_id IS NOT NULL "
             f"AND {m}.mass_run_id IS NULL AND {m}.automation_kind IS NULL "

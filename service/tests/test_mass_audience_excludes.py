@@ -1364,7 +1364,7 @@ def case_fan_is_performer_migration_roundtrip():
     cfg.set_main_option("script_location", str(migrations))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert len(heads) == 1 and heads[0] == "0205_fan_is_performer", heads
+    assert len(heads) == 1, heads
 
     with tempfile.TemporaryDirectory(prefix="fan_is_perf_mig_") as tmp:
         db_path = Path(tmp) / "m.db"

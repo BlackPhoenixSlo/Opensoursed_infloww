@@ -8,6 +8,7 @@ from automations._skiplist import OF_RESTRICTED_REASON
 from db.models import Chat, Fan, Message, SkipList
 
 OWED_WINDOW = timedelta(days=7)
+RECENT_IN_SLACK = timedelta(days=1)
 
 
 def owed_filter(stmt, now: datetime):
@@ -24,20 +25,21 @@ def owed_filter(stmt, now: datetime):
         Message.direction == "in",
         Message.is_unsent.is_(False),
         Message.is_tip.is_(False),
+        # The exclusions read messages.*, not chats.*: SQLite then runs them only for chats whose last message is the fan's.
         # A reply sent from the OF app while our socket was down lands later without moving last_message_id.
         ~exists(select(later.message_id).where(
-            later.account_id == Chat.account_id, later.fan_id == Chat.fan_id,
-            later.created_at >= Chat.last_message_at, later.message_id > Chat.last_message_id,
+            later.account_id == Message.account_id, later.fan_id == Message.fan_id,
+            later.created_at >= Chat.last_message_at, later.message_id > Message.message_id,
             later.direction == "out", later.is_unsent.is_(False),
-        ).correlate(Chat)),
+        ).correlate(Chat, Message)),
         ~exists(select(muted.fan_id).where(
-            muted.account_id == Chat.account_id, muted.fan_id == Chat.fan_id,
+            muted.account_id == Message.account_id, muted.fan_id == Message.fan_id,
             muted.is_muted.is_(True) | muted.of_gone_at.isnot(None),
-        ).correlate(Chat)),
+        ).correlate(Message)),
         ~exists(select(SkipList.fan_id).where(
-            SkipList.account_id == Chat.account_id, SkipList.fan_id == Chat.fan_id,
+            SkipList.account_id == Message.account_id, SkipList.fan_id == Message.fan_id,
             SkipList.reason == OF_RESTRICTED_REASON,
-        ).correlate(Chat)),
+        ).correlate(Message)),
     )
 
 
@@ -46,7 +48,13 @@ async def owed_counts(account_id: str, split: dict[str, Any] | None = None) -> t
     from db.engine import get_session
     group = split_inbox.group_sql(Chat.fan_id, split) if split is not None else None
     cols = (group.label("g"), func.count()) if group is not None else (func.count(),)
-    q = owed_filter(select(*cols).select_from(Chat).where(Chat.account_id == str(account_id)), datetime.utcnow())
+    now, recent = datetime.utcnow(), aliased(Message)
+    q = owed_filter(select(*cols).select_from(Chat).where(
+        Chat.account_id == str(account_id),
+        Chat.fan_id.in_(select(recent.fan_id).where(
+            recent.account_id == str(account_id), recent.direction == "in",
+            recent.created_at >= now - OWED_WINDOW - RECENT_IN_SLACK)),
+    ), now)
     if group is not None:
         q = q.group_by("g")
     async with get_session() as s:

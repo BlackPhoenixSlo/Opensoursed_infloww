@@ -12,7 +12,6 @@ vi.mock("./MessageList", () => ({
     surfaceChildSpy("MessageList");
     return <div data-testid="messages" />;
   },
-  newestReadPointer: () => null,
 }));
 vi.mock("./Composer", () => ({
   Composer: () => {

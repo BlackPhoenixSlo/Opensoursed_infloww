@@ -74,10 +74,13 @@ def _order_line(m: _Msg) -> bool:
     return m.is_tip or len(m.text) >= 12
 
 
+def _blast_decides(m: _Msg) -> bool:
+    return not m.is_tip and m.direction == "out" and _order_line(m)
+
+
 def needs_blast_counts(msgs: list[_Msg]) -> bool:
     start = order_start(msgs)
-    return start is not None and any(
-        m.direction == "out" and not m.is_tip and _order_line(m) for m in msgs[start:])
+    return start is not None and any(_blast_decides(m) for m in msgs[start:])
 
 
 def order_span(msgs: list[_Msg], blast: dict[str, int]) -> dict[str, Any]:
@@ -88,7 +91,7 @@ def order_span(msgs: list[_Msg], blast: dict[str, int]) -> dict[str, Any]:
 
     # Tips stay in: they show a LAYAWAY ($100 at a time against a $700 custom); words alone read as fully paid.
     span = [m for m in msgs[start:]
-            if _order_line(m) and (m.is_tip or m.direction != "out" or not _is_blast(m.text, blast))]
+            if _order_line(m) and not (_blast_decides(m) and _is_blast(m.text, blast))]
 
     return {
         "opened_at": msgs[start].at.isoformat() if msgs[start].at else None,

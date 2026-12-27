@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type Dispatch } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 
@@ -9,14 +9,17 @@ import { useAccountLabel } from "@/hooks/useAccounts";
 import { rowCan, useAccountRow } from "@/hooks/useAccountRow";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
-import { cancelMassMessage, useMassQueueProgress, type MassQueueSending } from "@/hooks/useMassMessages";
+import type { Action } from "@/hooks/massQueueProgress";
+import { cancelMassMessage, type MassQueueSending } from "@/hooks/useMassMessages";
 import { errText } from "@/lib/errText";
 import { fmtAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { canAsk, dismissals, groupSummary, INITIAL_UNSEND, unsendReducer } from "./massSendingCardState";
 
-export function MassSendingCards({ accountIds }: { accountIds: readonly string[] }) {
-  const { sending, dispatch } = useMassQueueProgress(accountIds);
+export function MassSendingCardList({ sending, dispatch }: {
+  sending: readonly MassQueueSending[];
+  dispatch: Dispatch<Action>;
+}) {
   const qc = useQueryClient();
   const [unsend, act] = useReducer(unsendReducer, INITIAL_UNSEND);
   const { ask, modal } = useIfConfirm();

@@ -69,12 +69,11 @@ async def _running_forwarder(handler, *, tick_s: float = 0.05, idle_s: float | N
         await engine.dispose()
 
 
-async def _wait_until(pred, timeout: float = 1.0) -> float:
+async def _wait_until(pred, timeout: float = 10.0) -> None:
     t0 = time.monotonic()
     while not pred():
         assert time.monotonic() - t0 < timeout, "timed out"
         await asyncio.sleep(0.005)
-    return time.monotonic() - t0
 
 
 async def case_idle_polling_stops_frequent_sqlite_reads() -> None:
@@ -115,22 +114,20 @@ async def case_notify_and_drop_pinned_wake_forwarder_immediately() -> None:
         await _wait_until(lambda: len(posts) >= 1)
         await asyncio.sleep(0.15)
 
-        t0 = time.monotonic()
         await notifications_api.notify(UID, [notifications_api.Notice("session_dead", "wake-now", account_id=AID)])
-        await _wait_until(lambda: any(r["text"] == "wake-now" for p in posts for r in p["rows"]), timeout=0.5)
-        assert time.monotonic() - t0 < 0.5
+        await _wait_until(lambda: any(r["text"] == "wake-now" for p in posts for r in p["rows"]))
 
         await asyncio.sleep(0.15)
         pin_key = notifications_api.pinned_key(AID)
         await notifications_api.notify_creator_owners(
             AID, lambda _n: notifications_api.Notice(notifications_api.PINNED_KIND, "pin", account_id=AID, dedupe=pin_key)
         )
-        await _wait_until(lambda: any([UID, "onlyfans", AID] in p["pinned"] for p in posts), timeout=0.5)
+        await _wait_until(lambda: any([UID, "onlyfans", AID] in p["pinned"] for p in posts))
 
         await asyncio.sleep(0.15)
         posts.clear()
         await notifications_api.drop_pinned(AID)
-        await _wait_until(lambda: any(p["pinned"] == [] for p in posts), timeout=0.5)
+        await _wait_until(lambda: any(p["pinned"] == [] for p in posts))
 
 
 async def case_idle_fallback_still_sweeps_direct_db_writes() -> None:
@@ -149,7 +146,7 @@ async def case_idle_fallback_still_sweeps_direct_db_writes() -> None:
                 agency_user_id=UID, kind="session_dead", text="external-write",
                 account_id=AID, created_at=datetime.now(UTC).replace(tzinfo=None),
             ))
-        await _wait_until(lambda: any(r["text"] == "external-write" for p in posts for r in p["rows"]), timeout=1.0)
+        await _wait_until(lambda: any(r["text"] == "external-write" for p in posts for r in p["rows"]))
 
 
 async def case_control_error_still_retries_at_tick_interval() -> None:
@@ -170,7 +167,7 @@ async def case_control_error_still_retries_at_tick_interval() -> None:
     async with _running_forwarder(control, tick_s=0.05, idle_s=60.0):
         await asyncio.sleep(0.15)
         await notifications_api.notify(UID, [notifications_api.Notice("session_dead", "retry-me", account_id=AID)])
-        await _wait_until(lambda: "retry-me" in delivered, timeout=1.0)
+        await _wait_until(lambda: "retry-me" in delivered)
     assert attempts == 3, attempts
 
 

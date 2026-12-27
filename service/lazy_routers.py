@@ -10,13 +10,15 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from fastapi import APIRouter, FastAPI, HTTPException
-from starlette.routing import BaseRoute
+from fastapi.routing import APIRoute
+from starlette.routing import BaseRoute, compile_path, get_name
 from starlette.types import Receive, Scope, Send
 
 log = logging.getLogger("of-relay.lazy_routers")
 
 _OFF = ("0", "false", "no", "off")
 ENABLED = os.environ.get("LAZY_ROUTERS", "1").strip().lower() not in _OFF
+BUILD_BATCH = 10
 PRELOAD_GAP_S = max(0.0, float(os.environ.get("LAZY_ROUTERS_PRELOAD_GAP_S", "0.02")))
 _SERVICE_DIR = str(Path(__file__).resolve().parent)
 
@@ -38,6 +40,35 @@ class _LazySlot:
     loaded: bool = False
 
 
+class LazyRoute(APIRoute):
+    def __init__(self, path: str, endpoint: Any, **kwargs: Any) -> None:
+        self.path = path
+        self.endpoint = endpoint
+        self.name = kwargs.get("name") or get_name(endpoint)
+        self.methods = {m.upper() for m in kwargs.get("methods") or ("GET",)}
+        self.include_in_schema = kwargs.get("include_in_schema", True)
+        self.path_regex, self.path_format, self.param_convertors = compile_path(path)
+        self._unbuilt: dict[str, Any] | None = kwargs
+
+    def __getattr__(self, name: str) -> Any:
+        if self.__dict__.get("_unbuilt") is None:
+            raise AttributeError(name)
+        self.build()
+        return getattr(self, name)
+
+    def build(self) -> bool:
+        kwargs = self._unbuilt
+        if kwargs is None:
+            return False
+        self._unbuilt = None
+        try:
+            super().__init__(self.path, self.endpoint, **kwargs)
+        except BaseException:
+            self._unbuilt = kwargs
+            raise
+        return True
+
+
 class LazyFastAPI(FastAPI):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -46,6 +77,14 @@ class LazyFastAPI(FastAPI):
         self._lazy_route_slot: dict[int, int] = {}
         self._not_found = self.router.default
         self.router.default = self._lazy_default
+        if ENABLED:
+            self.router.route_class = LazyRoute
+            self.router.add_api_route = self._add_api_route
+
+    def _add_api_route(self, path: str, endpoint: Any, *, route_class_override: Any = None, **kwargs: Any) -> None:
+        if route_class_override is APIRoute:
+            route_class_override = LazyRoute
+        APIRouter.add_api_route(self.router, path, endpoint, route_class_override=route_class_override, **kwargs)
 
     def add_lazy_router(
         self,
@@ -148,7 +187,19 @@ class LazyFastAPI(FastAPI):
                 continue
             loaded += self._try_load(slot)
             await asyncio.sleep(gap_s)
+        await self._build_routes(gap_s)
         return loaded
+
+    async def _build_routes(self, gap_s: float) -> None:
+        built = 0
+        for route in list(self.router.routes):
+            try:
+                built += isinstance(route, LazyRoute) and route.build()
+            except Exception:
+                log.critical("route build failed: %s %s answers 500", sorted(route.methods), route.path, exc_info=True)
+            if built >= BUILD_BATCH:
+                built = 0
+                await asyncio.sleep(gap_s)
 
     def pending_lazy_modules(self) -> list[str]:
         return [s.module for s in self._lazy_pending]

@@ -10,12 +10,12 @@ import inspect  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import event, text  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import full_ai_revenue as rev  # noqa: E402
 from automations.full_ai_decide import arm_of  # noqa: E402
-from db.engine import get_session  # noqa: E402
+from db.engine import engine, get_session  # noqa: E402
 from db.models import Account, AiDecision, Message, Transaction  # noqa: E402
 
 IDS = fx.seed_two_agencies()
@@ -109,6 +109,39 @@ async def case_load_derives_enrolment():
     live_at, cohort, _txs, _offers = await rev.load(aid)
     assert live_at == live, live_at
     assert sorted(cohort) == [(1, live + D, arm_of(aid, 1)), (2, live + 2 * D, arm_of(aid, 2))], cohort
+
+
+async def case_load_reads_the_messages_once():
+    aid = "fa_rev_once"
+    await _add(Account(id=aid))
+    end = T0 + D + rev.WINDOW
+    await _add(_dec(aid, 1, T0), _msg(aid, 1, T0 + D), _msg(aid, 1, T0 + 5 * D), _msg(aid, 2, T0 + D),
+               _tx(aid, 1, T0, 1), _tx(aid, 1, T0 + D, 100), _tx(aid, 1, T0 + D, 100), _tx(aid, 1, end - S, 200),
+               _tx(aid, 1, end + 60 * D, 5000), _tx(aid, 3, T0 + 2 * D, 700))
+    seen: list[str] = []
+
+    def before(_conn, _cursor, statement, *_):
+        seen.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", before)
+    try:
+        _live, cohort, txs, _offers = await rev.load(aid)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", before)
+    assert sorted(c[0] for c in cohort) == [1, 2], cohort
+    assert sorted(t[2] for t in txs) == [100, 100, 200], txs
+    assert sum("FROM messages" in q for q in seen) == 1, seen
+
+
+async def case_load_keeps_last_ms_of_fractional_window():
+    aid = "fa_rev_frac"
+    await _add(Account(id=aid))
+    enrolled = T0 + D + timedelta(milliseconds=500)
+    await _add(_dec(aid, 1, T0), _msg(aid, 1, enrolled),
+               _tx(aid, 1, enrolled + rev.WINDOW - timedelta(milliseconds=1), 300))
+    _live, cohort, txs, _offers = await rev.load(aid)
+    assert [c[:2] for c in cohort] == [(1, enrolled)], cohort
+    assert [t[2] for t in txs] == [300], txs
 
 
 async def case_arm_split_is_arm_of_for_200_fans():

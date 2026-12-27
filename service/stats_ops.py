@@ -161,6 +161,29 @@ async def grok_calls(
     }
 
 
+# A plain GROUP BY reads every automation message ever sent; this seeks each (Creator, kind) straight to its window.
+def _sends_per_kind(account_ids: list[str] | None, start: datetime | None, end: datetime | None):
+    def next_kind(account_id, after=None):
+        q = select(func.min(Message.automation_kind)).where(
+            Message.account_id == account_id, Message.automation_kind.is_not(None))
+        return (q if after is None else q.where(Message.automation_kind > after)).scalar_subquery()
+
+    first = select(Account.id.label("account_id"), next_kind(Account.id).label("kind"))
+    if account_ids is not None:
+        first = first.where(Account.id.in_(account_ids))
+    kinds = first.cte("kinds", recursive=True)
+    kinds = kinds.union_all(
+        select(kinds.c.account_id, next_kind(kinds.c.account_id, kinds.c.kind)).where(kinds.c.kind.is_not(None)))
+    sent = select(func.count()).select_from(Message).where(
+        Message.account_id == kinds.c.account_id, Message.automation_kind == kinds.c.kind, Message.direction == "out")
+    if start:
+        sent = sent.where(Message.created_at >= start)
+    if end:
+        sent = sent.where(Message.created_at <= end)
+    per = select(kinds.c.kind, sent.scalar_subquery().label("n")).where(kinds.c.kind.is_not(None)).subquery()
+    return select(per.c.kind, func.sum(per.c.n).label("n")).where(per.c.n > 0).group_by(per.c.kind)
+
+
 @router.get("/admin/stats/per-automation")
 async def per_automation(
     from_: str | None = Query(None, alias="from"),
@@ -214,22 +237,7 @@ async def per_automation(
         return agg[kind]
 
     async with get_session() as s:
-        mq = (
-            select(
-                Message.automation_kind.label("kind"),
-                func.count().label("n"),
-            )
-            .where(Message.automation_kind.is_not(None))
-            .where(Message.direction == "out")
-        )
-        if account_ids is not None:
-            mq = mq.where(Message.account_id.in_(account_ids))
-        if start:
-            mq = mq.where(Message.created_at >= start)
-        if end:
-            mq = mq.where(Message.created_at <= end)
-        mq = mq.group_by(Message.automation_kind)
-        for r in (await s.execute(mq)).all():
+        for r in (await s.execute(_sends_per_kind(account_ids, start, end))).all():
             _bucket(r.kind)["messages_sent"] = int(r.n or 0)
 
         book = await tx_rollup.ledger(s, account_ids)

@@ -7,7 +7,7 @@ import time
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, literal_column, select
 
 import accounts
 import cell_mode
@@ -123,7 +123,7 @@ async def _tx_version(s) -> tuple[int, int]:
     max_id, non_rev = (await s.execute(select(
         select(func.max(Transaction.id)).scalar_subquery(),
         select(func.count()).select_from(Transaction).where(
-            Transaction.status.in_(_NON_REVENUE)
+            Transaction.status.in_(_NON_REVENUE), Transaction.status != literal_column("'cleared'")
         ).scalar_subquery(),
     ))).one()
     return int(max_id or 0), int(non_rev or 0)

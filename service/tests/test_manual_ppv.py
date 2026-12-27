@@ -116,7 +116,7 @@ def test_plan_uses_manual_ppv_indexes():
             await s.execute(text("ANALYZE"))
             await s.execute(text("DELETE FROM sqlite_stat1 WHERE tbl = 'messages'"))
             await s.execute(text("INSERT INTO sqlite_stat1 VALUES ('messages', NULL, '200000'), "
-                                 "('messages', 'ix_messages_dir_created', '200000 20000 12000 1'), "
+                                 "('messages', 'ix_messages_dir_created_fan', '200000 20000 12000 1 1'), "
                                  "('messages', 'ix_messages_ppv_queue_id', '20000 2000 2 1')"))
             await s.execute(text("ANALYZE sqlite_schema"))
             sql = str(manual_ppv.manual_ppv_stmt(_A, ids, "sqlite", None).compile(

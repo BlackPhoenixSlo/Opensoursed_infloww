@@ -323,7 +323,7 @@
       "action": ["copied", "inserted", "sent", "regenerated", "closed"]
     },
     "chunk.miss": {
-      "module": ["idle_overlay", "trial_expired", "creator_flow", "os_notify", "alert_sounds"]
+      "module": ["idle_overlay", "trial_expired", "creator_flow", "os_notify", "alert_sounds", "mass_sending_card"]
     },
     "tab.alerts": {
       "enabled": "bool",

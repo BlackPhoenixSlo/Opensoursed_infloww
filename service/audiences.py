@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select
 
 from db.engine import get_session
 from db.models import (
@@ -97,14 +97,21 @@ async def recent_chat_fan_ids(
 ) -> list[int]:
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     async with get_session() as s:
+        # The + picks the index: up to two weeks read the window (ix_messages_dir_created_fan), longer walks ix_messages_chat_seq, which needs no sort.
+        wide = hours > 14 * 24
+        fan = literal_column("messages.fan_id" if wide else "+messages.fan_id")
+        way = literal_column("+messages.direction" if wide else "messages.direction")
         q = (
-            select(Message.fan_id)
+            select(fan)
+            .select_from(Message)
             .where(Message.account_id == account_id, Message.created_at >= since)
         )
         if direction in ("in", "out"):
-            q = q.where(Message.direction == direction)
+            q = q.where(way == direction)
+        elif not wide:
+            q = q.where(way.in_(["in", "out"]))
         q = (
-            q.group_by(Message.fan_id)
+            q.group_by(fan)
             .order_by(func.max(Message.created_at).desc())
         )
         if limit:

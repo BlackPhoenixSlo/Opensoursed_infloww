@@ -23,7 +23,7 @@ websockets==16.0
 # DB layer (phase A) — SQLAlchemy 2.x async + Alembic
 # for versioned migrations. aiosqlite is the async SQLite driver; swap to
 # asyncpg if/when DATABASE_URL points at Postgres.
-sqlalchemy[asyncio]==2.0.35
+sqlalchemy[asyncio]==2.0.36
 alembic==1.13.3
 aiosqlite==0.20.0
 python-dotenv==1.0.1

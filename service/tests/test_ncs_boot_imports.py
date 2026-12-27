@@ -40,6 +40,8 @@ DEFERRED_MODULES = (
     "vault_import_api",
     "proxies_admin_api",
     "tx_ingest_admin_api",
+    "automations.full_ai_owner_io",
+    "automations.welcome_chatter_for_info",
 )
 
 
@@ -71,6 +73,86 @@ print(json.dumps({{"loaded": loaded, "eager_routes": eager_routes}}))
     res = _fresh_import_probe(probe)
     assert res["loaded"] == [], f"secondary routers imported at boot: {res['loaded']}"
     assert res["eager_routes"] < 350, f"too many routes mounted at boot: {res['eager_routes']}"
+
+
+def case_boot_builds_no_route_until_it_is_asked():
+    probe = """
+import json
+import server
+from lazy_routers import LazyRoute
+from starlette.testclient import TestClient
+
+def unbuilt():
+    return sum(isinstance(r, LazyRoute) and r._unbuilt is not None for r in server.app.router.routes)
+
+at_import = unbuilt()
+TestClient(server.app).get("/livez")
+print(json.dumps({"at_import": at_import, "asked": at_import - unbuilt(),
+                  "lazy": sum(isinstance(r, LazyRoute) for r in server.app.router.routes)}))
+"""
+    res = _fresh_import_probe(probe)
+    assert res["lazy"] > 250, res
+    assert res["at_import"] == res["lazy"], f"{res['lazy'] - res['at_import']} routes built at import"
+    assert res["asked"] <= 1, res
+
+
+def case_every_route_builds():
+    import server
+    from lazy_routers import LazyRoute
+
+    server.app.ensure_all_loaded()
+    routes = [r for r in server.app.router.routes if isinstance(r, LazyRoute)]
+    def shape(r):
+        return (r.name, r.methods, r.include_in_schema, r.path_regex.pattern, r.path_format,
+                sorted(r.param_convertors))
+
+    for route in routes:
+        before = shape(route)
+        route.build()
+        assert route._unbuilt is None and route.app and route.dependant, route.path
+        assert shape(route) == before, (route.path, before, shape(route))
+    assert len(routes) > 700, len(routes)
+
+
+def case_a_route_that_fails_to_build_is_logged_and_spares_the_rest():
+    import asyncio
+    import logging
+    import lazy_routers
+
+    app = lazy_routers.LazyFastAPI()
+
+    @app.get("/_ncs_bad", response_model=object())
+    async def bad():
+        return {}
+
+    @app.get("/_ncs_good")
+    async def good():
+        return {"ok": True}
+
+    seen: list[str] = []
+    handler = logging.Handler(logging.CRITICAL)
+    handler.emit = lambda rec: seen.append(rec.getMessage())
+    lazy_routers.log.addHandler(handler)
+    try:
+        asyncio.run(app.preload_remaining(gap_s=0.0))
+    finally:
+        lazy_routers.log.removeHandler(handler)
+    state = {r.path: r._unbuilt is None for r in app.router.routes if isinstance(r, lazy_routers.LazyRoute)}
+    assert state == {"/_ncs_bad": False, "/_ncs_good": True}, state
+    assert len(seen) == 1 and "/_ncs_bad" in seen[0], seen
+
+
+def case_permissions_import_looks_each_action_route_up_once():
+    probe = """
+import collections, json, sys
+calls = collections.Counter()
+sys.setprofile(lambda f, event, arg: event == "call" and calls.update([f.f_code.co_name]))
+import permissions
+sys.setprofile(None)
+print(json.dumps({"lookups": calls["route_pages"], "routes": len(permissions._ACTION_PATTERNS)}))
+"""
+    res = _fresh_import_probe(probe)
+    assert 0 < res["lookups"] <= res["routes"], f"{res['lookups']} page lookups for {res['routes']} action routes"
 
 
 def case_lazy_route_dispatches_on_demand_without_loading_others():
@@ -121,6 +203,25 @@ def case_every_lazy_slot_prefix_covers_all_its_routes():
             if not any(lazy_routers._match_prefix(sample, pref) for pref in slot.prefixes):
                 missing.append((slot.module, slot.attr, p, slot.prefixes))
     assert not missing, f"lazy route(s) uncovered by prefixes: {missing}"
+
+
+def case_import_runs_no_collection_and_freezes_what_it_built():
+    probe = """
+import gc, json
+before = gc.get_stats()
+import server
+after = gc.get_stats()
+print(json.dumps({
+    "runs": [a["collections"] - b["collections"] for a, b in zip(after, before)],
+    "frozen": gc.get_freeze_count(),
+    "tracked": len(gc.get_objects()),
+    "enabled": gc.isenabled(),
+}))
+"""
+    res = _fresh_import_probe(probe)
+    assert res["enabled"] is True, res
+    assert res["runs"][0] <= 2 and res["runs"][2] == 0, f"the collector ran during import: {res}"
+    assert res["frozen"] > 100_000 and res["tracked"] < res["frozen"] / 10, res
 
 
 def case_boot_registers_llm_sweep_and_recipe_error_handlers():
