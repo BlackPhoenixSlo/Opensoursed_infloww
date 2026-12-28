@@ -1,0 +1,1024 @@
+[
+  {"kind": "covered", "reason": "a widget preview lies over its own controls, as on the site", "covered_by": "frame app-widget-card.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "button.btn.btn-bg-unset.lf-arrow-down-solid.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "button.btn.btn-bg-unset.lf-arrow-down-solid.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "div.ng-star-inserted.user-spending [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "i.lf-copy-outline [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "i.lf-info-outline.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame a [div.cdk-overlay-container]", "controls": {
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [footer.footer]": ["*"],
+    "button.lf-expiring.ng-star-inserted [footer.footer]": ["*"],
+    "button.ng-star-inserted [footer.footer]": ["*"],
+    "div.ng-star-inserted.send-message [footer.footer]": ["*"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame button.btn.btn-text [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-red.ng-star-inserted.stream-actions-btn [page]": ["broadcast"],
+    "div.btn-battle-cams.btn-round-transparent.ng-star-inserted.toy-on-screen [page]": ["broadcast"],
+    "div.btn-round-transparent.ng-star-inserted.video-mute [page]": ["broadcast"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame div.alert-description [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-red.disabled.ng-star-inserted [page]": ["broadcast"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame div.cdk-overlay-backdrop.cdk-overlay-backdrop-showing.cdk-overlay-dark-backdrop [div.cdk-overlay-container]", "controls": {
+    "app-share-button.ng-star-inserted [page]": ["broadcast"],
+    "button.btn.btn-record.btn-red.ng-star-inserted [page]": ["broadcast"],
+    "button.btn.btn-red.disabled.ng-star-inserted [page]": ["broadcast"],
+    "button.btn.btn-red.ng-star-inserted.stream-actions-btn [page]": ["broadcast"],
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [page]": ["broadcast"],
+    "button.input-color-btn [page]": ["broadcast"],
+    "button.lf-send.send-message [page]": ["broadcast"],
+    "button.mat-mdc-menu-trigger [page]": ["broadcast"],
+    "div.active.chat-tab.column-header-tab [page]": ["broadcast"],
+    "div.btn-battle-cams.btn-round-transparent.ng-star-inserted.toy-on-screen [page]": ["broadcast"],
+    "div.btn-mute.lf-microphone.ng-star-inserted [page]": ["broadcast"],
+    "div.btn-round-transparent.ng-star-inserted.video-mute [page]": ["broadcast"],
+    "div.column-header-tab.members-tab.ng-star-inserted [page]": ["broadcast"],
+    "div.column-header-tab.ng-star-inserted [page]": ["broadcast"],
+    "div.lovense-button.ng-star-inserted [page]": ["broadcast"],
+    "i.lf-settings [page]": ["broadcast"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame div.creator-list-content-sort-menu.ng-star-inserted [div.creator-list-content-sort-menu]", "controls": {
+    "a [page]": ["fans/followers/state-filter"],
+    "button.lf-badge-discount.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame mat-dialog-actions.dialog-actions.mat-mdc-dialog-actions.mdc-dialog__actions [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [footer.footer]": ["*"],
+    "div.ng-star-inserted.send-message [footer.footer]": ["*"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame mat-dialog-actions.mat-mdc-dialog-actions.mdc-dialog__actions [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "div.btn-mute.btn-round-transparent.ng-star-inserted [page]": ["broadcast"],
+    "div.btn-mute.lf-more.ng-star-inserted [page]": ["broadcast"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame p [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-record.btn-red.ng-star-inserted [page]": ["broadcast"]
+  }},
+  {"kind": "covered", "reason": "an open dialog or menu lies over the page, as on the site", "covered_by": "frame span.mat-internal-form-field-label.mdc-label [div.creator-list-content-sort-menu]", "controls": {
+    "a.user-info [page]": ["fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame a [div.cdk-overlay-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule", "home/state-mass-message-smart-segment", "home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder", "home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels"],
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule"],
+    "button.btn.btn-bg-unset.lf-align-left.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-close [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-delete-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-grid-small-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-bg-unset.lf-mass-message-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-message-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-bg-unset.lf-move-folder-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-pencil-edit-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-search.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-bg-unset.lf-sort-down.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-bg-unset.lf-timeline-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-grey.close-modal.lf-close [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-grey.lf-info-minimal.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-grey.mat-mdc-menu-trigger.new-folder [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-grey.ng-star-inserted.sync [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels"],
+    "button.close-mobile [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.labels [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.lf-back [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule", "home/state-mass-message-smart-segment"],
+    "button.lf-close [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.lf-close.mat-mdc-tooltip-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule", "home/state-mass-message-smart-segment"],
+    "button.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.ng-star-inserted.post-mobile-btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels", "home/state-post-create-schedule"],
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule", "home/state-mass-message-smart-segment"],
+    "i.lf-calendar-detailed-outline [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "home/state-mass-message-schedule", "home/state-mass-message-smart-segment"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-item-menu", "home/state-media-cloud-new-folder"],
+    "mat-select.mat-mdc-select.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration", "home/state-post-create-fundraising", "home/state-post-create-labels"],
+    "span [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type", "home/state-media-cloud-new-folder"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame a [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-align-left.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "button.btn.btn-grey.lf-info-minimal.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame a [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-new-folder", "home/state-media-cloud-select"],
+    "button.ng-star-inserted.post-mobile-btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create", "home/state-post-create-poll", "home/state-post-create-pricing"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-fundraising"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame app-labels-modal.mat-mdc-dialog-component-host.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "mat-select.mat-mdc-select.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame button.btn.btn-primary [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame button.mat-focus-indicator.mat-mdc-menu-item.ng-star-inserted [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame button.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.labels [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.actions [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"],
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"],
+    "button.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.calendar-header [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.cdk-focused.cdk-program-focused.mat-focus-indicator.mat-mdc-tab [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "mat-select.mat-mdc-select.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.content [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"],
+    "button.labels [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.content.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["messages/thread/state-private-notes"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.empty.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"],
+    "i.lf-calendar-detailed-outline [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.field-wrapper [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.footer.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.header [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-grey.close-modal.lf-close [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.mat-mdc-dialog-inner-container [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-select"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.mat-mdc-form-field-infix [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.mat-mdc-menu-content [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-sort-down.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-item-menu"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.mat-mdc-text-field-wrapper.mdc-text-field.mdc-text-field--outlined [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.ng-star-inserted.suggestions [div.cdk-overlay-pane]", "controls": {
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-send-to"],
+    "i.lf-calendar-detailed-outline [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-send-to"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.one-column.pills-wrapper [div.cdk-overlay-pane]", "controls": {
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-send-to"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.photo-crop [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["settings/profile/state-change-cover", "settings/profile/state-change-photo"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame div.predefined-dates [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame h2.mat-mdc-dialog-title.mdc-dialog__title [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"],
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame input [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "i.lf-dollar.prefix [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-pricing"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame input.mdc-checkbox__native-control [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-sort-down.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"],
+    "button.btn.btn-grey.lf-info-minimal.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame label [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-fundraising"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-fundraising"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame label.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame mat-checkbox.mat-accent.mat-mdc-checkbox [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-grid-small-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame mat-dialog-actions.mat-mdc-dialog-actions.mdc-dialog__actions [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-expiration"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame mat-dialog-content.create-content-form.mat-mdc-dialog-content.mdc-dialog__content [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["image-store/state-create-bundle"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame mat-dialog-content.mat-mdc-dialog-content.mdc-dialog__content [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.labels [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-fundraising"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame mat-radio-group.mat-mdc-radio-group [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame p [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame section.body-wrapper [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-select", "messages/thread/state-media-cloud-picker"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame section.ng-star-inserted [div.cdk-overlay-pane]", "controls": {
+    "button.add.lf-plus.mat-mdc-tooltip-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-send-to"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame span [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "mat-select.mat-mdc-select.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame span.blocked.submit-action [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame span.mat-calendar-body-cell-content.mat-focus-indicator [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"],
+    "button.labels [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame td.available.in-range.ng-star-inserted [div.cdk-overlay-pane]", "controls": {
+    "td.active.available.end-date.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame a [page]", "controls": {
+    "a [page]": ["referrals", "settings/account", "settings/account/delegated-account", "settings/account/linked-accounts", "settings/account/security", "settings/account/security/2fa", "settings/account/security/password", "settings/account/settings", "settings/audio-store", "settings/display", "settings/earnings", "settings/earnings/payout-method", "settings/earnings/payout-status", "settings/earnings/statements", "settings/earnings/statements/state-empty", "settings/earnings/summary", "settings/messages", "settings/messages/individual-prices", "settings/messages/message-price-rules", "settings/messages/messages-automation", "settings/messages/messages-automation/state-preview", "settings/messages/messages-prices", "settings/messages/messages-settings", "settings/notifications/email", "settings/notifications/internal", "settings/notifications/push", "settings/privacy/account-privacy", "settings/privacy/blocked-regions", "settings/privacy/release-forms", "settings/privacy/watermark", "settings/profile", "settings/profile/state-phone", "settings/stream", "settings/video-store/discounts", "settings/video-store/general", "video-store"],
+    "button.btn.btn-bg-unset.lf-close [page]": ["analytics"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame app-calendar-nav [page]", "controls": {
+    "button.disabled.lf-arrow-prev-outline [page]": ["schedule", "schedule/state-filters", "schedule/state-phone", "schedule/state-view-switch"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame h3 [page]", "controls": {
+    "button.btn.btn-bg-unset.lf-close [page]": ["analytics"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame input [page]", "controls": {
+    "button.lf-search [page]": ["audio-store", "public-profile/audio-store"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame mat-button-toggle-group.mat-button-toggle-group.mat-button-toggle-group-appearance-standard [page]", "controls": {
+    "button.mat-button-toggle-button.mat-focus-indicator [page]": ["analytics/calls", "analytics/lives", "analytics/timeline-posts"]
+  }},
+  {"kind": "covered", "reason": "its neighbour is drawn over it, as on the site", "covered_by": "frame span.user-handle [page]", "controls": {
+    "button.message.ng-star-inserted [page]": ["creators", "top"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.active.conversation-sidebar.messages-user [page]", "controls": {
+    "a [page]": ["messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.backdrop [page]", "controls": {
+    "a.active [page]": ["messages/thread/state-message-delete"],
+    "a.ng-star-inserted [page]": ["messages/thread/state-message-delete"],
+    "button.mat-mdc-tooltip-trigger [page]": ["messages/thread/state-message-delete"],
+    "div.inbox-row-wrap [page]": ["messages/thread/state-message-delete"],
+    "i.lf-sort-down.mat-mdc-menu-trigger [page]": ["messages/thread/state-message-delete"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.cdk-drop-list.ng-star-inserted.user-main-actions [page]", "controls": {
+    "div.action-group.cdk-drag.ng-star-inserted [page]": ["messages/thread/state-info-sidebar-edit"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.fan-dropdown.ng-star-inserted [page]", "controls": {
+    "button.ng-star-inserted [page]": ["messages/thread/state-message-delete", "messages/thread/state-message-edit"],
+    "div.cursor-pointer.list-item [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.cursor-pointer.list-item.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-gif [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-image-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-message-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-video-play-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-volume-low-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "mat-expansion-panel-header.mat-expanded.mat-expansion-panel-header.mat-focus-indicator [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "mat-expansion-panel-header.mat-expansion-panel-header.mat-focus-indicator [page]": ["messages/thread/state-info-sidebar-edit"],
+    "span.lf-fullscreen-outline.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.mat-mdc-dialog-actions.mdc-dialog__actions [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["messages/thread/state-individual-price"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.mat-mdc-dialog-surface.mdc-dialog__surface [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "a [div.cdk-overlay-container]": ["messages/thread/state-private-notes"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame div.messages-user-options-new [page]", "controls": {
+    "div.edit-menu-item.mat-mdc-menu-trigger.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.user-details [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "figure.avatar.cursor-pointer [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the chat column is narrow, so the fan panel and the message box lie over it", "covered_by": "frame input.mdc-checkbox__native-control [mat-dialog-container.mat-mdc-dialog-container]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-media-cloud-picker"]
+  }},
+  {"kind": "covered", "reason": "on a phone the message preview covers the form until it is closed, as on the site", "covered_by": "frame div.messages-theme.preview-content [page]", "controls": {
+    "a [page]": ["settings/messages/messages-automation/state-preview"],
+    "button.btn.btn-pill.btn-primary [page]": ["settings/messages/messages-automation/state-preview"],
+    "button.button.button-gray.preview-btn [page]": ["settings/messages/messages-automation/state-preview"],
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [page]": ["settings/messages/messages-automation/state-preview"],
+    "button.ng-star-inserted [page]": ["settings/messages/messages-automation/state-preview"],
+    "div.mat-mdc-text-field-wrapper.mdc-text-field.mdc-text-field--focused.mdc-text-field--outlined [page]": ["settings/messages/messages-automation/state-preview"],
+    "mat-select.mat-mdc-select.mat-select-override [page]": ["settings/messages/messages-automation/state-preview"]
+  }},
+  {"kind": "covered", "reason": "on a phone the message preview covers the form until it is closed, as on the site", "covered_by": "frame div.preview-wrapper [page]", "controls": {
+    "a [page]": ["settings/messages/messages-automation/state-preview"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame button.btn.btn-primary.btn-sm [page]", "controls": {
+    "div.inbox-row-wrap [page]": ["messages/thread/state-message-delete"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame div [page]", "controls": {
+    "button.btn.btn-primary.btn-sm.save-button [page]": ["messages/thread/state-info-sidebar-edit"],
+    "i.lf-sort-down.mat-mdc-menu-trigger [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame div.message [page]", "controls": {
+    "a.active [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame div.message-box [page]", "controls": {
+    "div.inbox-row-wrap [page]": ["messages/thread/state-message-delete"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame div.message-text.ng-star-inserted [page]", "controls": {
+    "div.inbox-row-wrap [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame span._message [page]", "controls": {
+    "a.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "button.mat-mdc-tooltip-trigger [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "on a phone the open chat lies over the inbox; the site itself shows only the inbox there", "covered_by": "frame span.user-display-name__elm [page]", "controls": {
+    "button.btn-mass-message [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "button.cursor-pointer.lf-more.mat-mdc-menu-trigger [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "past days take no clicks, as on the site", "covered_by": "frame div.cal-cell-row [page]", "controls": {
+    "mwl-calendar-month-cell.cal-cell.cal-day-cell.cal-in-month.cal-past [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "mwl-calendar-month-cell.cal-cell.cal-day-cell.cal-out-month.cal-past [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.custom-scrollbar.time-selector [page]", "controls": {
+    "a [page]": ["settings/earnings/summary"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.mat-expansion-panel-body [page]", "controls": {
+    "a [page]": ["messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.mat-mdc-tab-body-content.mat-tab-body-content-can-animate [page]", "controls": {
+    "a [page]": ["messages/thread/state-media-files"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.media-files.messages-user-wrapper.ng-star-inserted [page]", "controls": {
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.mdc-tab--active [page]": ["messages/thread/state-media-files"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.ng-star-inserted [page]": ["messages/thread/state-media-files"],
+    "i.lf-back [page]": ["messages/thread/state-media-files"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.messages-user-wrapper.ng-star-inserted [page]", "controls": {
+    "a [page]": ["messages/thread/state-info-sidebar-edit"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.ng-star-inserted.row [page]", "controls": {
+    "a [page]": ["settings/earnings/summary"],
+    "tr.clickable.ng-star-inserted [page]": ["settings/earnings/summary"]
+  }},
+  {"kind": "covered", "reason": "scrolled out of its own panel, whose neighbour lies there, as on the site", "covered_by": "frame div.ng-star-inserted.user-main-actions [page]", "controls": {
+    "div.action-group.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame a [app-header.ng-star-inserted]", "controls": {
+    "a.btn.btn-cancel.btn-full [page]": ["home/state-main-menu"],
+    "a.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-cancel.btn-full [page]": ["home/state-main-menu"],
+    "button.like-default.reaction-label.reaction-trigger [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.mat-mdc-menu-trigger.social-share [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.has-tooltip.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame a [aside.active]", "controls": {
+    "button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger.sort-button [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame app-sidenav-item.cdk-drag [aside.active]", "controls": {
+    "a [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-badge-discount.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-message.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-more.mat-mdc-menu-trigger.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-statistics.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame app-user-avatar.ng-star-inserted [aside.active]", "controls": {
+    "button [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame button.btn-action.lf-search.mat-mdc-tooltip-trigger [aside.active]", "controls": {
+    "button.btn-action.lf-search.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans", "fans/followers", "fans/followers/state-filter", "fans/state-empty", "fans/state-sort-lists"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger.without-styles [aside.active]", "controls": {
+    "button.btn-action.cdk-focused.lf-sort-down.mat-mdc-tooltip-trigger [page]": ["fans/followers/state-filter"],
+    "button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger.sort-button [page]": ["fans/followers"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.column [aside.active]", "controls": {
+    "a [page]": ["fans/followers", "fans/followers/state-filter"],
+    "a.user-info [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.active.ng-star-inserted [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn.check-btn [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn.copy-link [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn.create-a-post-btn [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.lf-badge-discount.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-message.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-more.mat-mdc-menu-trigger.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-statistics.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.ng-star-inserted [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.counter [aside.active]", "controls": {
+    "a [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.highlight.ng-star-inserted.video-call-area [app-header.ng-star-inserted]", "controls": {
+    "div.ng-star-inserted.timeline-addon-action [page]": ["home/state-main-menu", "home/state-phone-menu"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.images.ng-star-inserted [aside.active]", "controls": {
+    "a [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.user-avatar-wrapper [aside.active]", "controls": {
+    "button [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame div.wrapper [app-header.ng-star-inserted]", "controls": {
+    "a [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.active [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.btn.btn-cancel.btn-full [page]": ["home/state-phone-menu"],
+    "a.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.ng-star-inserted.profile-photo [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "app-share-button [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.action.lf-search.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-cancel.btn-full [page]": ["home/state-phone-menu"],
+    "button.btn.btn-dismiss [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-green2 [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-link.lf-more.mat-mdc-menu-trigger [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-primary [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.labels.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.post-do-social-action [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.scrollable-area [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "i.lf-close [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "i.lf-message [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "i.lf-pencil-edit [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "mat-expansion-panel-header.mat-expanded.mat-expansion-panel-header.mat-focus-indicator [page]": ["home/state-main-menu", "home/state-phone-menu"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame footer.footer [footer.footer]", "controls": {
+    "a [div.cdk-overlay-container]": ["home/state-mass-message", "home/state-mass-message-send-to"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame h1.ng-star-inserted [aside.active]", "controls": {
+    "button.back.lf-back [page]": ["fans", "fans/followers", "fans/followers/state-filter", "fans/state-empty", "fans/state-sort-lists"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame img.ng-star-inserted [aside.active]", "controls": {
+    "button [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame span.name [aside.active]", "controls": {
+    "a.user-info [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "covered", "reason": "scrolled under a fixed bar or panel, as on the site", "covered_by": "frame span.ng-star-inserted [aside.active]", "controls": {
+    "a.user-info [page]": ["fans/followers"]
+  }},
+  {"kind": "covered", "reason": "the back of a card, shown only on hover, as on the site", "covered_by": "frame a.a-curtain.ng-star-inserted [page]", "controls": {
+    "i.lf-play [page]": ["live-recorded-videos"]
+  }},
+  {"kind": "covered", "reason": "the back of a card, shown only on hover, as on the site", "covered_by": "frame a.creator-card-curtain.ng-star-inserted [page]", "controls": {
+    "a.view-profile [page]": ["creators"],
+    "button.message.ng-star-inserted [page]": ["creators"],
+    "div.back [page]": ["creators"]
+  }},
+  {"kind": "covered", "reason": "the back of a card, shown only on hover, as on the site", "covered_by": "frame img.front-image [page]", "controls": {
+    "a.view-profile [page]": ["creators", "top"],
+    "button.call.ng-star-inserted [page]": ["creators", "top"],
+    "button.message.ng-star-inserted [page]": ["creators", "top"],
+    "div.back [page]": ["creators", "top"]
+  }},
+  {"kind": "covered", "reason": "the back of a card, shown only on hover, as on the site", "covered_by": "frame span.name-row [page]", "controls": {
+    "button.message.ng-star-inserted [page]": ["creators", "top"]
+  }},
+  {"kind": "covered", "reason": "the day panel is a closed drawer on a phone, as on the site", "covered_by": "parked div.schedule__sidebar-wrapper [page]", "controls": {
+    "button [page]": ["schedule", "schedule/state-filters", "schedule/state-view-switch"],
+    "button.disabled.lf-arrow-prev-outline [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"]
+  }},
+  {"kind": "covered", "reason": "the filter sheet is closed, as on the site", "covered_by": "frame html [page]", "controls": {
+    "div.mdc-checkbox [page]": ["image-store"],
+    "label.mat-internal-form-field.mdc-form-field [page]": ["image-store"],
+    "label.mdc-label [page]": ["image-store"]
+  }},
+  {"kind": "covered", "reason": "the folded submenu lies over the last links of the side menu, as on the site", "covered_by": "frame ul.menu [nav.ng-star-inserted]", "controls": {
+    "a [nav.ng-star-inserted]": ["*"]
+  }},
+  {"kind": "covered", "reason": "the open header menu lies over the page, as on the site", "covered_by": "frame div.active.user-menu-backdrop [app-header.ng-star-inserted]", "controls": {
+    "a [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.active [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "a.ng-star-inserted.profile-photo [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.action.lf-search.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-dismiss [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-green2 [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.btn.btn-primary [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.like-default.reaction-label.reaction-trigger [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "button.mat-mdc-menu-trigger.social-share [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.has-tooltip.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.labels.ng-star-inserted [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.ng-star-inserted.timeline-addon-action [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.post-do-social-action [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "div.scrollable-area [page]": ["home/state-main-menu", "home/state-phone-menu"],
+    "mat-expansion-panel-header.mat-expanded.mat-expansion-panel-header.mat-focus-indicator [page]": ["home/state-main-menu", "home/state-phone-menu"]
+  }},
+  {"kind": "covered", "reason": "the open message menu dims the chat behind it, as on the site", "covered_by": "frame div.backdrop [page]", "controls": {
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [page]": ["messages/thread/state-message-delete"],
+    "button.lf-expiring.ng-star-inserted [page]": ["messages/thread/state-message-delete"],
+    "button.ng-star-inserted [page]": ["messages/thread/state-message-delete"],
+    "div.messages-prices.ng-star-inserted [page]": ["messages/thread/state-message-delete"],
+    "div.ng-star-inserted.send-message [page]": ["messages/thread/state-message-delete"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame app-media-cloud-filters [div.mat-mdc-menu-panel]", "controls": {
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "covered", "reason": "another part of the open dialog or menu lies over it (its label, its fixed bar or its scroll edge), as on the site", "covered_by": "frame span.mat-internal-form-field-label.mdc-label [div.mat-mdc-menu-panel]", "controls": {
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-file-type"]
+  }},
+  {"kind": "not-yet", "reason": "a settings switch: it saves on click, so it was never pressed during capture", "controls": {
+    "button.mdc-switch.mdc-switch--selected [page]": ["settings/messages/messages-settings", "settings/privacy/account-privacy", "settings/privacy/watermark", "settings/profile"],
+    "button.mdc-switch.mdc-switch--unselected [page]": ["settings/messages/messages-settings", "settings/privacy/account-privacy", "settings/profile", "settings/video-store/general"],
+    "label [page]": ["settings/messages/messages-settings", "settings/privacy/account-privacy", "settings/privacy/watermark", "settings/profile", "settings/video-store/general"]
+  }},
+  {"kind": "not-yet", "reason": "a settings switch: it saves on click, so it was never pressed during capture; the theme follows our own light and dark switch; the badge switch saves on click", "controls": {
+    "label [page]": ["settings/display"]
+  }},
+  {"kind": "not-yet", "reason": "account and security changes (email, password, two-step login, linked accounts); never pressed during capture", "controls": {
+    "button.btn.btn-grey [page]": ["settings/account/security/password"],
+    "button.btn.btn-grey.ng-star-inserted [page]": ["settings/account/security/2fa"],
+    "button.btn.email-action-btn.ng-star-inserted [page]": ["settings/account/settings"],
+    "button.connect-btn.ng-star-inserted [page]": ["settings/account/linked-accounts"]
+  }},
+  {"kind": "not-yet", "reason": "acts on the fan (mute, block, unread, group); never pressed during capture", "controls": {
+    "button.ng-star-inserted [page]": ["messages/thread/state-message-edit"],
+    "div.cursor-pointer.list-item.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "acts on the fan (mute, block, unread, group); never pressed during capture; drag and edit handles of the chat sidebar; nothing is moved in the copy", "controls": {
+    "div.action-group.cdk-drag.ng-star-inserted [page]": ["messages/thread/state-info-sidebar-edit"],
+    "div.action-group.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "acts on the fan (mute, block, unread, group); never pressed during capture; message box tools (send, timer, photo, voice, remove): they send or change a draft", "controls": {
+    "button.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "analytics widget tools (add, move, settings, filter, search, download, sort, gross or net): only the page as it opens is captured", "controls": {
+    "button.btn.btn-bg-unset.lf-download.mat-mdc-menu-trigger [page]": ["analytics/audio-store", "analytics/calls", "analytics/campaigns", "analytics/image-store", "analytics/lives", "analytics/referrals", "analytics/shoutouts", "analytics/subscriptions", "analytics/timeline-posts", "analytics/video-store"],
+    "button.btn.btn-bg-unset.lf-drag.ng-star-inserted [page]": ["analytics"],
+    "button.btn.btn-bg-unset.lf-filters.mat-mdc-menu-trigger [page]": ["analytics/audio-store", "analytics/calls", "analytics/campaigns", "analytics/image-store", "analytics/lives", "analytics/referrals", "analytics/shoutouts", "analytics/subscriptions", "analytics/timeline-posts", "analytics/video-store"],
+    "button.btn.btn-bg-unset.lf-more-vertical.mat-mdc-menu-trigger [page]": ["analytics/referrals"],
+    "button.btn.btn-bg-unset.lf-search.ng-star-inserted [page]": ["analytics/audio-store", "analytics/calls", "analytics/campaigns", "analytics/image-store", "analytics/referrals", "analytics/shoutouts", "analytics/subscriptions", "analytics/timeline-posts", "analytics/video-store"],
+    "button.btn.btn-bg-unset.lf-settings.mat-mdc-menu-trigger [page]": ["analytics"],
+    "button.btn.btn-cancel [page]": ["analytics"],
+    "button.btn.btn-grey.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "button.btn.close-button.lf-delete.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "button.mat-button-toggle-button.mat-focus-indicator [page]": ["analytics/audio-store", "analytics/image-store", "analytics/shoutouts", "analytics/video-store"],
+    "div.mat-focus-indicator.mat-sort-header-container.mat-sort-header-descending [page]": ["analytics/referrals"],
+    "div.mat-focus-indicator.mat-sort-header-container.mat-sort-header-descending.mat-sort-header-sorted [page]": ["analytics/referrals"],
+    "i.lf-info-outline.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["analytics"],
+    "mat-select.mat-mdc-select [mat-dialog-container.mat-mdc-dialog-container]": ["analytics/state-add-widget"],
+    "th.mat-mdc-header-cell.mat-mdc-table-sticky.mat-sort-header.mdc-data-table__header-cell [page]": ["analytics/referrals"]
+  }},
+  {"kind": "not-yet", "reason": "automation choices: only the open form and preview are captured", "controls": {
+    "a [page]": ["settings/messages/messages-automation", "settings/messages/messages-automation/state-preview"],
+    "mat-option.mat-mdc-option.mat-mdc-option-active.mdc-list-item.ng-star-inserted [div.cdk-overlay-pane]": ["settings/messages/messages-automation/state-add"],
+    "mat-option.mat-mdc-option.mdc-list-item.ng-star-inserted [div.cdk-overlay-pane]": ["settings/messages/messages-automation/state-add"]
+  }},
+  {"kind": "not-yet", "reason": "blocking a region saves on click; never pressed during capture", "controls": {
+    "button.btn.btn-primary [page]": ["settings/privacy/blocked-regions"],
+    "button.item.ng-star-inserted [page]": ["settings/privacy/blocked-regions"]
+  }},
+  {"kind": "not-yet", "reason": "breadcrumb of the page that is already open; its parent has no page of its own in the copy", "controls": {
+    "a [page]": ["settings/account/settings", "settings/privacy/account-privacy", "settings/privacy/release-forms"]
+  }},
+  {"kind": "not-yet", "reason": "breadcrumb of the page that is already open; its parent has no page of its own in the copy; payout details; never opened or changed during capture", "controls": {
+    "a [page]": ["settings/earnings/payout-method"]
+  }},
+  {"kind": "not-yet", "reason": "bundle form (files, hashtags, price): only the empty form is captured", "controls": {
+    "button.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"]
+  }},
+  {"kind": "not-yet", "reason": "bundle form (files, hashtags, price): only the empty form is captured; date and period picking: only the picker as it opens is captured", "controls": {
+    "input [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"]
+  }},
+  {"kind": "not-yet", "reason": "calendar tools (day, month, filter): only the month as it opens is captured", "controls": {
+    "button.active.ng-star-inserted [page]": ["schedule", "schedule/state-phone", "schedule/state-view-switch"],
+    "button.lf-arrow-next-outline [page]": ["schedule", "schedule/state-filters", "schedule/state-phone", "schedule/state-view-switch"],
+    "button.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone", "schedule/state-view-switch"],
+    "div.cal-cell.cal-past.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "div.cal-cell.cal-today.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "div.cal-cell.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "mwl-calendar-month-cell.cal-cell.cal-day-cell.cal-in-month.cal-open [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "mwl-calendar-month-cell.cal-cell.cal-day-cell.cal-in-month.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"],
+    "mwl-calendar-month-cell.cal-cell.cal-day-cell.cal-out-month.ng-star-inserted [page]": ["schedule", "schedule/state-filters", "schedule/state-phone"]
+  }},
+  {"kind": "not-yet", "reason": "campaign form fields: only the form as it opens is captured", "controls": {
+    "div.mat-mdc-text-field-wrapper.mdc-text-field.mdc-text-field--focused.mdc-text-field--outlined [mat-dialog-container.mat-mdc-dialog-container]": ["subscription-discounts/state-create"],
+    "div.mat-mdc-text-field-wrapper.mdc-text-field.mdc-text-field--outlined [mat-dialog-container.mat-mdc-dialog-container]": ["subscription-discounts/state-create"],
+    "mat-select.mat-custom-select.mat-mdc-select.preserve-default [mat-dialog-container.mat-mdc-dialog-container]": ["subscription-discounts/state-create"]
+  }},
+  {"kind": "not-yet", "reason": "campaign sorting is not captured", "controls": {
+    "button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger [page]": ["subscription-discounts", "subscription-discounts/state-empty"]
+  }},
+  {"kind": "not-yet", "reason": "chat themes save on click; only the open theme picker is captured", "controls": {
+    "button.btn.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_carla.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_cascading_white.ng-star-inserted.selected [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_distilled_moss.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_duck_egg_blue.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_fancy_flamingo.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_fresh_water.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_innocent_snowdrop.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_none.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.bg_sassy_pink.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.blood_orange.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.brilliant_lavender.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_bright_yellow_dark_orchid.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_indian_red_blue.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_indian_red_coral.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_lime.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_maximum_blue.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_persian_pink_dark_orchid.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_persian_pink_sorcerer.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.gradient_violet_indigo.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.lavender_blue.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.lavender_blue2.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.light_goldenrod_yellow.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.light_red.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.melon.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.orange_crayola [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.sacro_bosco [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.selected.tea_green [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.steel_pink [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.ultramarine_blue [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"],
+    "div.ng-star-inserted.violet_blue [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-theme"]
+  }},
+  {"kind": "not-yet", "reason": "date and period picking: only the picker as it opens is captured", "controls": {
+    "button [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "button.active [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "button.btn.btn-bg-unset.lf-arrow-down-solid.ng-star-inserted [page]": ["analytics", "analytics/audio-store", "analytics/campaigns", "analytics/image-store", "analytics/referrals", "analytics/shoutouts", "analytics/subscriptions", "analytics/video-store"],
+    "button.btn.btn-bg-unset.lf-arrow-next-outline [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "button.btn.btn-bg-unset.lf-arrow-prev-outline [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule"],
+    "button.mat-calendar-body-active.mat-calendar-body-cell [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "button.mat-calendar-body-cell [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "div.cdk-focused.cdk-program-focused.mat-focus-indicator.mat-mdc-tab [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "input.ng-star-inserted.summary [page]": ["settings/earnings/summary"],
+    "td.active.available.end-date.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "td.active.available.in-range.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "td.active.available.ng-star-inserted.off [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "td.available.in-range.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "td.available.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "td.available.ng-star-inserted.off [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "th.available.ng-star-inserted.prev [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "th.drp-animate.month [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "th.month [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"],
+    "th.ng-star-inserted [div.cdk-overlay-pane]": ["analytics/state-period", "settings/earnings/statements/state-period"]
+  }},
+  {"kind": "not-yet", "reason": "date and period picking: only the picker as it opens is captured; post editor choices (media, price, poll, expiry, audience): only the open editor and its captured dialogs are in the copy", "controls": {
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message"]
+  }},
+  {"kind": "not-yet", "reason": "date and period picking: only the picker as it opens is captured; switched off on the site itself until the form is filled in or something is picked", "controls": {
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-schedule"]
+  }},
+  {"kind": "not-yet", "reason": "deletes a message; only the choice before it is captured", "controls": {
+    "button.btn.btn-primary.btn-sm [page]": ["messages/thread/state-message-delete"],
+    "button.btn.btn-primary.btn-sm.ng-star-inserted [page]": ["messages/thread/state-message-delete"]
+  }},
+  {"kind": "not-yet", "reason": "deletes the conversation; only the question before it is captured", "controls": {
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-delete-confirm"]
+  }},
+  {"kind": "not-yet", "reason": "dismissing or accepting a site notice; never pressed during capture", "controls": {
+    "button.btn.btn-dismiss [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"],
+    "button.btn.btn-green2 [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/posts", "search", "tracking-links"],
+    "button.btn.btn-primary [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "drag and edit handles of the chat sidebar; nothing is moved in the copy", "controls": {
+    "div.edit-menu-item.mat-mdc-menu-trigger.ng-star-inserted [page]": ["messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "earnings filters and rows (type, month, category): only the page as it opens is captured", "controls": {
+    "div.ng-star-inserted.row [page]": ["settings/earnings/summary"],
+    "div.ng-star-inserted.row.selected [page]": ["settings/earnings/summary"],
+    "mat-select.mat-mdc-select.preserve-default [page]": ["settings/earnings/statements", "settings/earnings/statements/state-empty"],
+    "tr.clickable.ng-star-inserted [page]": ["settings/earnings/summary"]
+  }},
+  {"kind": "not-yet", "reason": "edits, messages or closes a subscription plan; those dialogs are not captured", "controls": {
+    "i.lf-close [page]": ["home", "home/state-dark", "home/state-messages-menu", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"],
+    "i.lf-message [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"],
+    "i.lf-pencil-edit [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "emoji and reactions: picking one writes to the site", "controls": {
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [footer.footer]": ["*"],
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"],
+    "button.emoji-mat-menu-button.mat-mdc-menu-trigger.ng-star-inserted [page]": ["settings/messages/messages-automation", "settings/messages/messages-automation/state-preview"],
+    "button.like-default.reaction-label.reaction-trigger [page]": ["home", "home/state-dark", "post", "profile/media", "profile/posts", "public-profile", "search", "tracking-links"],
+    "button.ng-star-inserted [div.mat-mdc-menu-panel]": ["messages/thread/state-reaction-picker"],
+    "button.plus-button [div.mat-mdc-menu-panel]": ["messages/thread/state-reaction-picker"],
+    "li.ng-star-inserted [div.mat-mdc-menu-panel]": ["messages/thread/state-emoji-picker"],
+    "li.spring [div.mat-mdc-menu-panel]": ["messages/thread/state-emoji-picker"]
+  }},
+  {"kind": "not-yet", "reason": "fan card tools (discount, statistics, group, more) and fan profiles are not captured", "controls": {
+    "a [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-badge-discount.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-more.mat-mdc-menu-trigger.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"],
+    "button.lf-statistics.mat-mdc-tooltip-trigger [page]": ["fans/followers", "fans/followers/state-filter"]
+  }},
+  {"kind": "not-yet", "reason": "fan profiles and the fan card are not captured", "controls": {
+    "a.user-info [page]": ["fans/followers", "fans/followers/state-filter"],
+    "div.user-details [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "figure [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "figure.avatar.cursor-pointer [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "p.no-hover [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "span.user-info [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "folding a section; only the section as it opens is captured", "controls": {
+    "mat-expansion-panel-header.mat-expanded.mat-expansion-panel-header.mat-focus-indicator [page]": ["home", "home/state-dark", "messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"],
+    "mat-expansion-panel-header.mat-expansion-panel-header.mat-focus-indicator [page]": ["settings/earnings/payout-method"]
+  }},
+  {"kind": "not-yet", "reason": "going live is not captured", "controls": {
+    "button.go-live.highlight.ng-star-inserted [app-header.ng-star-inserted]": ["*"]
+  }},
+  {"kind": "not-yet", "reason": "going live is not captured; stories and other creators' pages are not captured; stories and promotional campaigns are not captured", "controls": {
+    "div.ng-star-inserted.timeline-addon-action [page]": ["home", "home/state-dark", "home/state-messages-menu", "home/state-notifications-menu", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "header menu extras (support, legal, app download, search, avatar) are not captured", "controls": {
+    "button [app-header.ng-star-inserted]": ["*"],
+    "button.download-app-btn [app-header.ng-star-inserted]": ["*"],
+    "button.logout [app-header.ng-star-inserted]": ["*"]
+  }},
+  {"kind": "not-yet", "reason": "highlights are not captured", "controls": {
+    "div.scrollable-area [page]": ["home", "home/state-dark", "home/state-messages-menu", "home/state-notifications-menu", "post", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "public-profile", "public-profile/about", "public-profile/audio-store", "public-profile/gallery", "public-profile/photos", "public-profile/videos", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "inbox rows: only our own test fan's chat is captured, opened from its own page address", "controls": {
+    "div.inbox-row-wrap [page]": ["messages", "messages/state-dark", "messages/state-phone", "messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.inbox-row-wrap.ng-star-inserted [div.mat-mdc-menu-panel]": ["home/state-messages-menu"]
+  }},
+  {"kind": "not-yet", "reason": "label search, sort and picking are not captured", "controls": {
+    "button.action-btn.lf-search [aside.active]": ["*"],
+    "button.action-btn.lf-search [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"],
+    "button.action-btn.lf-sort-down.mat-mdc-menu-trigger [aside.active]": ["*"],
+    "button.action-btn.lf-sort-down.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"],
+    "button.btn.btn-bg-unset [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-labels"],
+    "div.labels.ng-star-inserted [page]": ["home", "home/state-dark", "post", "profile/media", "profile/posts", "public-profile", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "language choice; the copy is in English only", "controls": {
+    "section.lang-btn.lang-name-btn.mat-mdc-menu-trigger.ng-star-inserted [footer]": ["*"]
+  }},
+  {"kind": "not-yet", "reason": "list search and sort: only the list as it opens is captured", "controls": {
+    "app-sidenav-sort.sort-btn [mat-dialog-container.mat-mdc-dialog-container]": ["messages/state-lists-panel"],
+    "button.btn-action.lf-search.mat-mdc-tooltip-trigger [aside.active]": ["*"],
+    "button.btn-action.lf-search.mat-mdc-tooltip-trigger.ng-star-inserted [page]": ["fans", "fans/followers", "fans/followers/state-filter", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger.sort-button [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn-action.lf-sort-down.mat-mdc-tooltip-trigger.without-styles [aside.active]": ["*"],
+    "button.cdk-focused.cdk-program-focused.lf-sort-down.mat-mdc-tooltip-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["messages/state-lists-panel"]
+  }},
+  {"kind": "not-yet", "reason": "marks everything read; never pressed during capture", "controls": {
+    "button.btn.btn-link.ng-star-inserted [div.mat-mdc-menu-panel]": ["home/state-messages-menu"],
+    "div.messages-header [div.mat-mdc-menu-panel]": ["home/state-messages-menu"],
+    "div.notifications-header [div.mat-mdc-menu-panel]": ["home/state-notifications-menu"]
+  }},
+  {"kind": "not-yet", "reason": "marks everything read; never pressed during capture; the notifications page is not captured", "controls": {
+    "button.btn.btn-link [div.mat-mdc-menu-panel]": ["home/state-notifications-menu"]
+  }},
+  {"kind": "not-yet", "reason": "media kit tabs and cards: only the page as it opens is captured", "controls": {
+    "div.component.ng-star-inserted [page]": ["media-kit"],
+    "span.selected [page]": ["media-kit"]
+  }},
+  {"kind": "not-yet", "reason": "media kit tabs and cards: only the page as it opens is captured; post editor choices (media, price, poll, expiry, audience): only the open editor and its captured dialogs are in the copy", "controls": {
+    "span [page]": ["media-kit"]
+  }},
+  {"kind": "not-yet", "reason": "media library tools (search, sort, view, pick, rename, move, delete, sync): only the captured views are in the copy", "controls": {
+    "button.btn.btn-bg-unset.lf-align-left.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-list-view", "home/state-media-cloud-select", "messages/thread/state-media-cloud-picker"],
+    "button.btn.btn-bg-unset.lf-delete-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-select"],
+    "button.btn.btn-bg-unset.lf-message-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-select"],
+    "button.btn.btn-bg-unset.lf-move-folder-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-select"],
+    "button.btn.btn-bg-unset.lf-pencil-edit-outline.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-select"],
+    "button.btn.btn-bg-unset.lf-search.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-select", "messages/thread/state-media-cloud-picker"],
+    "button.btn.btn-bg-unset.lf-sort-down.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-media-cloud-picker"],
+    "button.btn.btn-grey.lf-info-minimal.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-select"],
+    "button.btn.btn-grey.ng-star-inserted.sync [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-select", "messages/thread/state-media-cloud-picker"],
+    "button.mat-focus-indicator.mat-mdc-menu-item.ng-star-inserted [div.mat-mdc-menu-panel]": ["home/state-media-cloud-item-menu"],
+    "label.cdk-drag.item.list-multi.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-media-cloud-picker"],
+    "label.cdk-drag.item.ng-star-inserted.row [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "home/state-media-cloud-select"],
+    "span [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "messages/thread/state-media-cloud-picker"]
+  }},
+  {"kind": "not-yet", "reason": "media type tabs; only All is captured", "controls": {
+    "div.icon-item.lf-gif [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-image-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-message-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-video-play-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.icon-item.lf-volume-low-outline [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-message-delete", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.mdc-tab--active [page]": ["messages/thread/state-media-files"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.ng-star-inserted [page]": ["messages/thread/state-media-files"]
+  }},
+  {"kind": "not-yet", "reason": "message box tools (send, timer, photo, voice, remove): they send or change a draft", "controls": {
+    "button.lf-expiring.ng-star-inserted [footer.footer]": ["*"],
+    "button.lf-expiring.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-reply"],
+    "button.ng-star-inserted [footer.footer]": ["*"],
+    "button.ng-star-inserted [page]": ["messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "settings/messages/messages-automation", "settings/messages/messages-automation/state-preview"],
+    "div.ng-star-inserted.send-message [footer.footer]": ["*"],
+    "div.ng-star-inserted.send-message [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"]
+  }},
+  {"kind": "not-yet", "reason": "message statistics tools: unsend, bump up and preview act on sent messages", "controls": {
+    "button.btn.btn-collapsed-mm-options.btn-grey.show-mobile [page]": ["mass-message-statistics"],
+    "button.btn.btn-grey.hide-mobile.mat-mdc-menu-trigger [page]": ["mass-message-statistics"],
+    "button.btn.btn-grey.ng-star-inserted [page]": ["mass-message-statistics"],
+    "button.btn.btn-red [page]": ["mass-message-statistics"],
+    "div.inner-box [page]": ["mass-message-statistics"],
+    "div.inner-box.ng-star-inserted [page]": ["mass-message-statistics"]
+  }},
+  {"kind": "not-yet", "reason": "opening a photo or album is not captured", "controls": {
+    "a [page]": ["photo-gallery", "public-profile/gallery"],
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [page]": ["photo-gallery"],
+    "div.ng-star-inserted.photo-wrapper [page]": ["profile/photos", "public-profile/photos"]
+  }},
+  {"kind": "not-yet", "reason": "payout details; never opened or changed during capture", "controls": {
+    "button.btn.btn-grey [page]": ["settings/earnings/payout-method"],
+    "button.btn.btn-text [page]": ["settings/earnings/payout-method"]
+  }},
+  {"kind": "not-yet", "reason": "picking or reordering lists saves on the site; only the open panel is captured", "controls": {
+    "app-item.cdk-drag.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["messages/state-lists-panel"],
+    "button.btn.btn-bg-unset [mat-dialog-container.mat-mdc-dialog-container]": ["messages/state-lists-panel"]
+  }},
+  {"kind": "not-yet", "reason": "picking or taking a photo changes the profile; only the open dialog is captured", "controls": {
+    "button.btn [mat-dialog-container.mat-mdc-dialog-container]": ["settings/profile/state-change-cover", "settings/profile/state-change-photo"],
+    "figure.wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["settings/profile/state-change-cover", "settings/profile/state-change-photo"]
+  }},
+  {"kind": "not-yet", "reason": "pin, edit and delete change the post; only the open menu is captured", "controls": {
+    "button.cdk-focused.mat-focus-indicator.mat-mdc-menu-item.ng-star-inserted [div.mat-mdc-menu-panel]": ["home/state-post-menu", "public-profile/state-post-menu"],
+    "button.mat-focus-indicator.mat-mdc-menu-item.ng-star-inserted [div.mat-mdc-menu-panel]": ["home/state-post-menu", "public-profile/state-post-menu"]
+  }},
+  {"kind": "not-yet", "reason": "post editor choices (media, price, poll, expiry, audience): only the open editor and its captured dialogs are in the copy", "controls": {
+    "button.add-standard-option.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-poll"],
+    "button.fill [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"],
+    "button.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create", "home/state-post-create-expiration", "home/state-post-create-poll", "home/state-post-create-pricing"],
+    "button.ng-star-inserted.post-options_body_content_btn [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create", "home/state-post-create-poll", "home/state-post-create-pricing"],
+    "div.input-wrapper [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-send-to"],
+    "i.lf-info.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-pricing"],
+    "input [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-pricing"],
+    "mat-select.mat-mdc-select.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create", "home/state-post-create-poll", "home/state-post-create-pricing"]
+  }},
+  {"kind": "not-yet", "reason": "post filters are not captured", "controls": {
+    "button.lf-filter-list.ng-star-inserted [page]": ["profile/photos", "profile/videos"]
+  }},
+  {"kind": "not-yet", "reason": "post search is not captured", "controls": {
+    "button.action.lf-search.ng-star-inserted [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "post tools (share, comment, author, media) are not captured", "controls": {
+    "a [page]": ["media-feed"],
+    "a.ng-star-inserted [page]": ["media-feed"],
+    "a.ng-star-inserted.profile-photo [page]": ["media-feed"],
+    "app-share-button [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/photos", "profile/posts", "profile/videos", "search", "tracking-links"],
+    "button.btn.btn-link.lf-more.mat-mdc-menu-trigger [page]": ["media-feed", "post", "profile/media", "profile/posts", "search", "tracking-links"],
+    "button.mat-mdc-menu-trigger [page]": ["post", "public-profile", "public-profile/about", "public-profile/audio-store", "public-profile/gallery", "public-profile/photos", "public-profile/videos"],
+    "button.mat-mdc-menu-trigger.social-share [page]": ["home", "home/state-dark", "media-feed", "post", "profile/media", "profile/posts", "public-profile", "search", "tracking-links"],
+    "div.has-tooltip.ng-star-inserted [page]": ["search"],
+    "div.post-do-social-action [page]": ["home", "home/state-dark", "post", "profile/media", "profile/posts", "public-profile", "search", "tracking-links"]
+  }},
+  {"kind": "not-yet", "reason": "price list tools (search, reset, delete, other rules, fan profiles): only the list and its first editor are captured", "controls": {
+    "a.user-link [page]": ["settings/messages/individual-prices"],
+    "button.icon-btn [page]": ["settings/messages/individual-prices", "settings/messages/message-price-rules"],
+    "button.icon-btn.icon-btn--large.icon-btn-search.ng-star-inserted [page]": ["settings/messages/individual-prices"],
+    "button.icon-btn.icon-btn--large.ng-star-inserted [page]": ["settings/messages/message-price-rules"]
+  }},
+  {"kind": "not-yet", "reason": "profile tools (follow, tip, share, search): only the page as it opens is captured", "controls": {
+    "div.profile-header_user_photo [page]": ["post", "public-profile", "public-profile/about", "public-profile/audio-store", "public-profile/gallery", "public-profile/photos", "public-profile/videos"],
+    "span.ng-star-inserted.view-more [page]": ["post", "public-profile", "public-profile/about", "public-profile/audio-store", "public-profile/gallery", "public-profile/photos", "public-profile/videos"]
+  }},
+  {"kind": "not-yet", "reason": "public profile tools (filter, search, more, outside links): only the page as it opens is captured", "controls": {
+    "a [page]": ["public-profile/about", "public-profile/photos", "public-profile/videos"],
+    "button.action.lf-search.ng-star-inserted [page]": ["public-profile", "public-profile/photos", "public-profile/videos"],
+    "button.btn.btn-link [page]": ["public-profile/about"],
+    "button.lf-filter-list.ng-star-inserted [page]": ["public-profile/photos", "public-profile/videos"]
+  }},
+  {"kind": "not-yet", "reason": "referral tools (generate, copy, QR code, other tab): only the page as it opens is captured", "controls": {
+    "button [page]": ["referrals"],
+    "button.btn.btn-grey [page]": ["referrals"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.mdc-tab--active [page]": ["referrals"],
+    "div.mat-focus-indicator.mat-mdc-tab.mdc-tab.ng-star-inserted [page]": ["referrals"],
+    "div.qr-wrap [page]": ["referrals"]
+  }},
+  {"kind": "not-yet", "reason": "saves a message price; only the price dialogs are captured", "controls": {
+    "a [page]": ["settings/messages/message-price-rules"],
+    "button.btn.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-price", "messages/thread/state-individual-price", "messages/thread/state-locked-media"],
+    "button.btn.btn-primary [page]": ["settings/messages/messages-prices"],
+    "button.btn.btn-primary.dialog-btn [mat-dialog-container.mat-mdc-dialog-container]": ["settings/messages/individual-prices/state-edit", "settings/messages/message-price-rules/state-add"],
+    "button.mdc-switch.mdc-switch--selected [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-individual-price"],
+    "div.messages-prices.ng-star-inserted [page]": ["messages/thread", "messages/thread/state-dark", "messages/thread/state-info-sidebar", "messages/thread/state-info-sidebar-edit", "messages/thread/state-media-files", "messages/thread/state-message-edit", "messages/thread/state-message-reply"],
+    "label [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-individual-price"]
+  }},
+  {"kind": "not-yet", "reason": "saves or edits a setting; only the form as it opens is captured", "controls": {
+    "button.action.btn.btn-primary.btn-sm [page]": ["settings/profile"],
+    "button.btn.btn-primary [page]": ["settings/profile"],
+    "button.btn.btn-primary.ng-star-inserted [page]": ["settings/video-store/general"],
+    "button.btn.btn-primary.save-button [page]": ["settings/profile"],
+    "span.ql-picker-label [page]": ["settings/profile"]
+  }},
+  {"kind": "not-yet", "reason": "saves or edits a setting; only the form as it opens is captured; switched off on the site itself until the form is filled in or something is picked", "controls": {
+    "button [page]": ["settings/profile"]
+  }},
+  {"kind": "not-yet", "reason": "security notice before going live; never confirmed during capture", "controls": {
+    "button.btn.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["broadcast"],
+    "button.btn.btn-text [mat-dialog-container.mat-mdc-dialog-container]": ["broadcast"]
+  }},
+  {"kind": "not-yet", "reason": "smart segment picking is not captured", "controls": {
+    "a [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"],
+    "div.mat-mdc-text-field-wrapper.mdc-text-field.mdc-text-field--outlined [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"],
+    "mat-select.mat-mdc-select.preserve-default [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-smart-segment"]
+  }},
+  {"kind": "not-yet", "reason": "sort and filter choices: only the open menu is captured, not the re-sorted list", "controls": {
+    "mat-radio-button.mat-accent.mat-mdc-radio-button [div.creator-users-lists-sort-menu]": ["fans/state-sort-lists"],
+    "mat-radio-button.mat-accent.mat-mdc-radio-button.mat-mdc-radio-checked [div.creator-list-content-sort-menu]": ["fans/followers/state-filter"],
+    "mat-radio-button.mat-accent.mat-mdc-radio-button.ng-star-inserted [div.creator-list-content-sort-menu]": ["fans/followers/state-filter"]
+  }},
+  {"kind": "not-yet", "reason": "store tools (add, search, sort, filter, layout, play, download): only the list as it opens is captured", "controls": {
+    "a.a-curtain.ng-star-inserted [page]": ["live-recorded-videos"],
+    "a.btn.btn-bg-unset [page]": ["live-recorded-videos"],
+    "button.btn-apply [page]": ["settings/audio-store"],
+    "button.btn.btn-bg-unset [page]": ["live-recorded-videos"],
+    "button.btn.btn-bg-unset.lf-sort-down.mat-mdc-menu-trigger [page]": ["live-recorded-videos"],
+    "button.btn.btn-primary [page]": ["audio-store"],
+    "button.btn.btn-primary.btn-sm.ng-star-inserted [page]": ["live-recorded-videos"],
+    "button.lf-search [page]": ["audio-store", "image-store", "public-profile/audio-store"],
+    "button.lf-sort-down.mat-mdc-menu-trigger [page]": ["image-store"],
+    "button.mdc-switch.mdc-switch--unselected [page]": ["settings/audio-store"],
+    "div.active.grid-view [page]": ["audio-store", "public-profile/audio-store"],
+    "div.list-view [page]": ["audio-store", "public-profile/audio-store"],
+    "label [page]": ["settings/audio-store"],
+    "mat-select.mat-mdc-select [page]": ["audio-store", "public-profile/audio-store"]
+  }},
+  {"kind": "not-yet", "reason": "store tools (new video, search, sort, layout): only the list as it opens is captured", "controls": {
+    "button.btn-filters.lf-sort-down.mat-mdc-menu-trigger [page]": ["store"],
+    "button.btn.btn-gray [page]": ["store"],
+    "button.lf-grid-small-outline [page]": ["store"],
+    "button.lf-search [page]": ["store"]
+  }},
+  {"kind": "not-yet", "reason": "stories and other creators' pages are not captured", "controls": {
+    "a [page]": ["creators", "top"],
+    "a.creator-card-curtain.ng-star-inserted [page]": ["creators"]
+  }},
+  {"kind": "not-yet", "reason": "the back arrow of the mass message steps; each step has its own page address", "controls": {
+    "button.lf-back [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message", "home/state-mass-message-send-to"]
+  }},
+  {"kind": "not-yet", "reason": "the commission examples and the start button: only the page as it opens is captured", "controls": {
+    "button [page]": ["payout"],
+    "button.btn.btn-black [page]": ["payout"],
+    "button.ng-star-inserted [page]": ["payout"]
+  }},
+  {"kind": "not-yet", "reason": "the creators, blocked, discounts and referrals lists are not captured", "controls": {
+    "a.ng-star-inserted [aside.active]": ["*"]
+  }},
+  {"kind": "not-yet", "reason": "the new event form as it opens is captured, not the other event types or its date picker", "controls": {
+    "button.active.send-at [mat-dialog-container.mat-mdc-dialog-container]": ["schedule/state-add"],
+    "button.audio [mat-dialog-container.mat-mdc-dialog-container]": ["schedule/state-add"],
+    "button.image-store.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["schedule/state-add"],
+    "button.ng-star-inserted.video [mat-dialog-container.mat-mdc-dialog-container]": ["schedule/state-add"]
+  }},
+  {"kind": "not-yet", "reason": "the new release form is not captured", "controls": {
+    "button.btn.btn-grey [page]": ["settings/privacy/release-forms"]
+  }},
+  {"kind": "not-yet", "reason": "the notifications page is not captured", "controls": {
+    "a [page]": ["settings/notifications/email"],
+    "button.mdc-switch.mdc-switch--selected [page]": ["settings/notifications/email", "settings/notifications/internal"],
+    "button.mdc-switch.mdc-switch--unselected [page]": ["settings/notifications/email", "settings/notifications/push"],
+    "label [page]": ["settings/notifications/email", "settings/notifications/internal", "settings/notifications/push"]
+  }},
+  {"kind": "not-yet", "reason": "the theme follows our own light and dark switch; the badge switch saves on click", "controls": {
+    "button.mdc-switch.mdc-switch--unselected [page]": ["settings/display"]
+  }},
+  {"kind": "not-yet", "reason": "the theme follows our own light and dark switch; video call switch: saves on click; never pressed during capture", "controls": {
+    "button.mdc-switch.mdc-switch--unselected [app-header.ng-star-inserted]": ["*"]
+  }},
+  {"kind": "not-yet", "reason": "tips for getting fans (connect X, copy link, events, slides): not captured", "controls": {
+    "button.active.ng-star-inserted [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn.check-btn [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.btn.copy-link [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.lf-arrow-next-outline.swiper-next [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"],
+    "button.lf-arrow-prev-outline.swiper-prev [page]": ["fans", "fans/state-empty"],
+    "button.ng-star-inserted [page]": ["fans", "fans/state-empty", "fans/state-sort-lists"]
+  }},
+  {"kind": "not-yet", "reason": "tube marketing tools (upload, profile, how it works, sort) are not captured", "controls": {
+    "button [page]": ["tube-marketing"],
+    "button.btn.btn-grey.upload-video [page]": ["tube-marketing"],
+    "button.btn.btn-transparent [page]": ["tube-marketing"],
+    "button.lf-sort-down.mat-mdc-menu-trigger [page]": ["tube-marketing"],
+    "button.td [page]": ["tube-marketing"]
+  }},
+  {"kind": "not-yet", "reason": "turns shout outs on; never pressed during capture", "controls": {
+    "button.button.button-gray [page]": ["my-shout-outs/requests", "my-shout-outs/reviews", "my-shout-outs/settings", "my-shout-outs/videos"]
+  }},
+  {"kind": "not-yet", "reason": "tutorial videos and categories are not captured", "controls": {
+    "a.ng-star-inserted.tile [page]": ["tutorials"],
+    "a.ng-star-inserted.view-all [page]": ["tutorials"],
+    "button.card [page]": ["tutorials"],
+    "button.chip.ng-star-inserted [page]": ["tutorials"]
+  }},
+  {"kind": "not-yet", "reason": "legal, help and social pages of the site are not captured", "controls": {
+    "a [footer]": ["*"],
+    "a.btn [page]": ["tutorials"],
+    "a.btn.btn-gray.ng-star-inserted [page]": ["tutorials"],
+    "a.ng-star-inserted [footer]": ["*"],
+    "a.ng-star-inserted [page]": ["home", "home/state-dark", "profile/audios", "profile/gifs", "profile/media", "profile/posts", "search", "tracking-links"]
+  }},
+  {"kind": "site-disabled", "reason": "switched off on the site itself until the form is filled in or something is picked", "controls": {
+    "button.btn.btn-bg-unset.lf-arrow-down-solid.ng-star-inserted [page]": ["analytics/calls", "analytics/lives", "analytics/timeline-posts"],
+    "button.btn.btn-bg-unset.lf-more.mat-mdc-menu-trigger [mat-dialog-container.mat-mdc-dialog-container]": ["messages/thread/state-media-cloud-picker"],
+    "button.btn.btn-big.btn-disabled.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["manage-labels/state-create"],
+    "button.btn.btn-disabled.btn-grey [mat-dialog-container.mat-mdc-dialog-container]": ["messages/state-lists-panel"],
+    "button.btn.btn-disabled.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["fans/state-create-list", "home/state-mass-message-smart-segment", "home/state-post-create-expiration", "subscription-discounts/state-create"],
+    "button.btn.btn-gray [mat-dialog-container.mat-mdc-dialog-container]": ["image-store/state-create-bundle"],
+    "button.btn.btn-grey.lf-info-minimal.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud", "home/state-media-cloud-list-view", "messages/thread/state-media-cloud-picker"],
+    "button.btn.btn-pill.btn-primary [page]": ["settings/messages/messages-automation", "settings/messages/messages-automation/state-preview"],
+    "button.btn.btn-primary [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-media-cloud-new-folder", "messages/thread/state-rename"],
+    "button.btn.btn-primary.ng-star-inserted [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create", "home/state-post-create-poll", "home/state-post-create-pricing"],
+    "button.btn.btn-primary.pull-right [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-post-create-fundraising"],
+    "button.btn.btn-red [page]": ["settings/forms/w8ben"],
+    "button.like-default.reaction-label.reaction-trigger [page]": ["media-feed"],
+    "button.mat-calendar-body-cell.mat-calendar-body-disabled [mat-dialog-container.mat-mdc-dialog-container]": ["home/state-mass-message-schedule", "home/state-post-create-schedule"],
+    "button.mat-mdc-button-base.mat-mdc-button-disabled.mat-mdc-button-disabled-interactive.mat-mdc-icon-button [page]": ["analytics/referrals"],
+    "button.mdc-switch.mdc-switch--disabled.mdc-switch--unselected [page]": ["settings/display", "settings/profile"],
+    "button.ng-star-inserted.price-save-btn [page]": ["settings/video-store/general"],
+    "mat-expansion-panel-header.mat-expansion-panel-header.mat-focus-indicator [page]": ["messages/thread/state-info-sidebar-edit"]
+  }},
+  {"kind": "site-disabled", "reason": "a badge that only shows its hint on hover (it does in the copy too); it has no click action", "controls": {
+    "div.has-tooltip.ng-star-inserted [page]": ["home", "home/state-dark", "media-feed", "post", "profile/media", "profile/posts", "public-profile", "tracking-links"]
+  }}
+]

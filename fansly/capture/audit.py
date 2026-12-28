@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import sites
-from policy import DECISIONS, SAFE_METHODS, waf_allowed
+from policy import DECISIONS, SAFE_METHODS, own_profile_row, own_thread_row, read_post_listed, session_refusal, waf_allowed
+from store import proved_creator, read_json, session_accounts
 
 
 @dataclass
@@ -59,6 +60,56 @@ def _next_saved_page(session: Path, after: float):
     return best[1] if best else None
 
 
+def swept_files(session: Path):
+    root = session.parent.parent
+    for f in (*root.glob("*"), *(root / "ports").glob("*"), *session.rglob("*"), *(root / "pages").rglob("*.meta.json")):
+        try:
+            yield f, f.read_text(errors="replace")
+        except (FileNotFoundError, IsADirectoryError):
+            continue
+
+
+def _at_or_after(ts, start: float) -> bool:
+    return type(ts) not in (int, float) or not round(ts, 3) < start
+
+
+def _late_rows(session: Path, start: float) -> int:
+    late = 0
+    for f, text in swept_files(session):
+        own = session in f.parents
+        if own and ("heartbeat" in f.name or f.name == "audit.json"):
+            continue
+        for ln in text.split("\n"):
+            try:
+                rows = json.loads(ln)
+            except ValueError:
+                continue
+            late += sum(_at_or_after(next((r[k] for k in ("ts", "at", "saved_at") if k in r), 0), start)
+                        for r in (rows if isinstance(rows, list) else [rows])
+                        if isinstance(r, dict) and (own or r.get("session") == session.name)
+                        and r.get("event") not in ("sweep", "stopped"))
+    return late
+
+
+def _strict_failures(session: Path, lines: list[dict]) -> list[str]:
+    out = []
+    if (n := len(read_json(session / "identities.json") or [])) != 1:
+        out.append(f"session saw {n} different identities" if n else "no proved identity")
+    sweeps = [ln for ln in lines if ln.get("event") == "sweep"]
+    if len(sweeps) != 1:
+        return [*out, f"{len(sweeps)} secret sweep(s) on record, not 1"]
+    sweep = sweeps[0]
+    if sweep.get("token_seen") is not True:
+        out.append("the gate never saw a session token to sweep for")
+    if sweep.get("hits") != 0:
+        out.append(f"session secret found {sweep.get('hits')} time(s) in {sweep.get('files')}")
+    if sweep.get("pending") != 0:
+        out.append(f"{sweep.get('pending')} gate task(s) still running at the secret sweep")
+    if late := _late_rows(session, sweep.get("start") or 0):
+        out.append(f"{late} row(s) written after the secret sweep")
+    return out
+
+
 def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditResult:
     site = site or sites.current()
     failures, warnings = [], []
@@ -86,6 +137,16 @@ def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditRes
             counts["unknown_decisions"] += 1
         if d == "continued" and method not in SAFE_METHODS:
             counts["continued_writes"] += 1
+        if d in ("continued", "read_post") and session_refusal(
+                site, f"https://{ln.get('host', '')}{ln.get('path', '')}", site.api_origin):
+            counts["passed_session_paths"] += 1
+        if d == "read_post" and not read_post_listed(ln.get("method", ""), ln.get("host", ""), ln.get("path", ""),
+                                                     site.read_posts):
+            counts["invalid_read_post"] += 1
+        if d == "own_thread" and not (own_thread_row(site, ln) and session_accounts(session).get("own_fan")):
+            counts["invalid_own_thread"] += 1
+        if d == "own_profile" and not (own_profile_row(site, ln) and proved_creator(session)):
+            counts["invalid_own_profile"] += 1
         if d == "waf" and not waf_allowed(ln.get("method", ""), ln.get("origin", ""), ln.get("path", "")):
             counts["invalid_waf"] += 1
         if d == "faked" and ln.get("provenance") == "unverified":
@@ -99,6 +160,14 @@ def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditRes
     counts.setdefault("waf", 0)
     if counts["invalid_waf"]:
         failures.append(f"{counts['invalid_waf']} POST(s) outside the WAF endpoint allowlist")
+    if counts["invalid_read_post"]:
+        failures.append(f"{counts['invalid_read_post']} POST(s) passed outside the site's read-POST list")
+    if counts["invalid_own_thread"]:
+        failures.append(f"{counts['invalid_own_thread']} thread read(s) passed that are not our own fan's")
+    if counts["invalid_own_profile"]:
+        failures.append(f"{counts['invalid_own_profile']} profile read(s) passed that are not our own creator's")
+    if counts["passed_session_paths"]:
+        failures.append(f"{counts['passed_session_paths']} passed request(s) the site's session_paths refuse")
     if counts["unknown_decisions"]:
         failures.append(f"{counts['unknown_decisions']} request line(s) with an unknown decision label")
     if counts["continued_writes"]:
@@ -121,23 +190,29 @@ def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditRes
     counts["groups_observations"] = len(obs)
     if bad_obs:
         failures.append(f"{bad_obs} malformed /messaging/groups observation line(s)")
-    if len(obs) < 2:
-        failures.append(f"{len(obs)} /messaging/groups observation(s); need at least 2")
+    whole = [o for o in obs if o.get("partial") is not True]
+    if len(whole) < 2:
+        failures.append(f"{len(whole)} /messaging/groups observation(s); need at least 2")
     else:
         initial, previous = {}, {}
         compared, dropped, rose = set(), set(), set()
         for observation in obs:
             groups = {g: n for g, n in (observation.get("groups") or {}).items() if type(n) is int and n >= 0}
+            partial = observation.get("partial") is True
             for group, count in groups.items():
-                initial.setdefault(group, count)
+                if not partial:
+                    if group in initial:
+                        compared.add(group)
+                    initial.setdefault(group, count)
                 if group in previous:
-                    compared.add(group)
                     if count < previous[group]:
                         dropped.add(group)
                     elif count > previous[group]:
                         rose.add(group)
                 previous[group] = count
-        missing = sum(count > 0 and group not in groups for group, count in initial.items())
+            if not partial:
+                closing = groups
+        missing = sum(count > 0 and group not in closing for group, count in initial.items())
         counts["groups_compared"] = len(compared)
         if not compared:
             failures.append("no thread was seen in two /messaging/groups observations")
@@ -145,8 +220,12 @@ def audit(session: Path, now: float, site: sites.Site | None = None) -> AuditRes
             failures.append(f"{missing} initially unread group(s) missing from closing observation")
         if dropped:
             failures.append(f"unread count dropped in {len(dropped)} group(s)")
+        if any(o.get("more") for o in obs):
+            warnings.append("the inbox has more pages; chats past its first page were not watched")
         if rose:
             warnings.append(f"unread count rose in {len(rose)} group(s) (fan activity)")
+    if site.strict:
+        failures += _strict_failures(session, lines)
     for path, ts in sorted(unverified.items()):
         page = _next_saved_page(session, ts)
         where = f"check the screenshot of page {page}" if page else "no page was saved after it"

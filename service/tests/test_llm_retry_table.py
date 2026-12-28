@@ -104,4 +104,38 @@ def case_non_object_200_body_fails_cleanly():
         llm_client.httpx.AsyncClient = orig
 
 
+def case_calls_share_one_verified_tls_context():
+    import asyncio
+    import ssl
+    from unittest import mock
+
+    import httpx
+
+    seen = []
+    init = httpx.AsyncClient.__init__
+
+    def record(self, *a, **k):
+        seen.append(k.get("verify"))
+        init(self, *a, **k)
+
+    async def post(self, url, **_k):
+        return httpx.Response(200, json={}, request=httpx.Request("POST", url))
+
+    async def fire_five():
+        for _ in range(5):
+            await llm_client._fire("https://llm.invalid", {}, {}, call_id=None, hold=None,
+                                   model=next(iter(llm_client.MODELS)), purpose="p", max_attempts=1)
+
+    llm_client._tls.cache_clear()
+    with mock.patch.object(llm_client.httpx, "create_ssl_context",
+                           wraps=llm_client.httpx.create_ssl_context) as built, \
+            mock.patch.object(httpx.AsyncClient, "__init__", record), \
+            mock.patch.object(httpx.AsyncClient, "post", post):
+        asyncio.run(fire_five())
+    assert built.call_count == 1, f"{built.call_count} TLS contexts for 5 calls"
+    assert len(seen) == 5 and all(c is seen[0] for c in seen), seen
+    assert isinstance(seen[0], ssl.SSLContext), seen[0]
+    assert seen[0].verify_mode == ssl.CERT_REQUIRED and seen[0].check_hostname
+
+
 _harness.run()

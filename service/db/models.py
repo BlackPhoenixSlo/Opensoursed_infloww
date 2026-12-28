@@ -1152,6 +1152,7 @@ class FanMediaSync(Base):
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
     pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    bought_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 # Claimed BEFORE the send, deleted only when OF provably created nothing; own table because fans.custom_fields is rewritten whole by other writers.

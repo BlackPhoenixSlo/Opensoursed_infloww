@@ -67,7 +67,7 @@ async def _saved_replies(account: str) -> Any:
 async def chat_screen(
     request: Request,
     response: Response,
-    account: str = Query(..., max_length=40),
+    account: str = Query(..., max_length=128),
     fan: int = Query(...),
     lacks: str | None = Query(None, max_length=200),
     deadline_ms: int = Query(DEADLINE_MS, ge=0, le=DEADLINE_MAX_MS),

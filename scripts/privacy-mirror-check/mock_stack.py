@@ -7,8 +7,13 @@ TREE="app/public/privacy-mirror"
 LIBS=("app/lib/privacy-mirror-pages.ts","app/lib/privacy-mirror-build.ts")
 KEEP=(*LIBS,"app/tsconfig.json")
 SCRATCH=".scratch/privacy-mirror-check"
+LOCK=".scratch/mirror-check.lock"
 FIXTURE=f"{SCRATCH}/fixture-capture"
+DIST=".next/privacy-mock-check"
 PORT=int(os.environ.get("PORT","3092"))
+WARM=("/privacy-manager/home","/privacy-manager","/privacy-manager/home")
+GENERATE=("node","scripts/privacy-mirror.mjs","--capture","{X}","--plan","{X}/mirror_plan.json","--out",TREE,"--lib","app/lib")
+CHECKS=("render.py --capture {X} --plan {X}/mirror_plan.json","navigate.py --strict","dark.py","clickall.py --capture {X} --plan {X}/mirror_plan.json --strict --strict-states")
 NICE=["nice","-n","10"]
 SIGNALS=(signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
@@ -44,9 +49,9 @@ def recover(root, bak):
 @contextmanager
 def preserved(root):
     root=Path(root); scratch=root/SCRATCH; scratch.mkdir(parents=True, exist_ok=True)
-    lock=open(scratch/"lock","w")
+    lock=open(root/LOCK,"w")
     try: fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError: lock.close(); sys.exit(f"busy: another mock_stack.py holds {SCRATCH}/lock")
+    except BlockingIOError: lock.close(); sys.exit(f"busy: another mirror check holds {LOCK}")
     try:
         bak=scratch/"bak"; tree=root/TREE
         if bak.exists(): recover(root, bak)
@@ -85,14 +90,14 @@ def run(*cmd, **kw):
 def next_dev():
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", PORT))==0: sys.exit(f"port {PORT} is taken; stop that server first")
-    log=open(REPO/".scratch/privacy-mirror-check/next.log","w")
-    env={**os.environ, "NEXT_DIST_DIR":".next/privacy-mock-check"}
+    log=open(REPO/SCRATCH/"next.log","w")
+    env={**os.environ, "NEXT_DIST_DIR":DIST}
     p=subprocess.Popen([*NICE,"pnpm","exec","next","dev","--webpack","-p",str(PORT)], cwd=REPO/"app", env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         for _ in range(180):
-            if p.poll() is not None: sys.exit(f"next dev exited {p.returncode}; see .scratch/privacy-mirror-check/next.log")
+            if p.poll() is not None: sys.exit(f"next dev exited {p.returncode}; see {SCRATCH}/next.log")
             try:
-                urllib.request.urlopen(f"http://localhost:{PORT}/privacy-manager/home", timeout=120); break
+                urllib.request.urlopen(f"http://localhost:{PORT}{WARM[0]}", timeout=120); break
             except Exception: time.sleep(1)
         else: sys.exit("next dev never answered")
         warm()
@@ -107,21 +112,21 @@ def next_dev():
 def warm():
     sys.path.insert(0, str(HERE))
     from playwright.sync_api import sync_playwright
-    from mocks import BASE, Relay, new_context
+    from mocks import BASE, LAUNCH, Relay, new_context
     with sync_playwright() as p:
-        b=p.chromium.launch(); pg=new_context(b, Relay(lambda *_: None)).new_page()
-        for path in ["/privacy-manager/home","/privacy-manager","/privacy-manager/home"]*2:
+        b=p.chromium.launch(args=LAUNCH); pg=new_context(b, Relay(lambda *_: None)).new_page()
+        for path in WARM*2:
             pg.goto(f"{BASE}{path}", wait_until="load", timeout=120000); pg.wait_for_timeout(3000)
         b.close()
 
 def main():
     py=str(REPO/"venv/bin/python"); X=FIXTURE; checks=HERE.relative_to(REPO)
     with preserved(REPO):
-        if run(py, f"{checks}/derive_fixture.py") or run("node","scripts/privacy-mirror.mjs","--capture",X,"--plan",f"{X}/mirror_plan.json","--out",TREE,"--lib","app/lib"):
+        if run(py, f"{checks}/derive_fixture.py") or run(*(a.replace("{X}", X) for a in GENERATE)):
             sys.exit("fixture tree not generated")
         with next_dev():
             env={**os.environ, "PORT":str(PORT)}
-            todo=sys.argv[1:] or ["render.py --capture {X} --plan {X}/mirror_plan.json","navigate.py --strict","dark.py","clickall.py --capture {X} --plan {X}/mirror_plan.json --strict --strict-states"]
+            todo=sys.argv[1:] or CHECKS
             codes={c: run(py, f"{checks}/{shlex.split(c)[0]}", *shlex.split(c.replace("{X}", X))[1:], env=env) for c in todo}
     print("mock stack:", ", ".join(f"{k} {'ok' if c==0 else f'exit {c}'}" for k,c in codes.items()))
     sys.exit(1 if any(codes.values()) else 0)

@@ -1256,6 +1256,12 @@ def available_targets(data: dict[str, Any], candidates: list[dict[str, Any]], ai
             and (identity, platform) not in unavailable]
 
 
+def unbound_pool(platform: str) -> list[dict[str, Any]]:
+    data = load()
+    held = {identity for identity, key, _ in _binding_rows(data, _pending_bindings.copy()) if key == platform}
+    return [p for p in data["proxies"] if is_pool(p) and (identity := proxy_identity(p)) and identity not in held]
+
+
 def _available_pool(data: dict[str, Any], aid: str) -> list[dict[str, Any]]:
     return available_targets(data, [p for p in data["proxies"] if is_pool(p)], aid)
 

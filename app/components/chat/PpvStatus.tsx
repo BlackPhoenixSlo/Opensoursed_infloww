@@ -21,6 +21,10 @@ export function PpvStatusLine({ price, paid, platform, row }: {
   );
 }
 
+export function tipLabel(amount: number | null | undefined, platform: AccountPlatform, row?: Priced): string {
+  return (amount ?? 0) > 0 ? `💰 Tip ${priceText(platform, Math.round(amount! * 100), row)}` : "💰 Tip";
+}
+
 export function ppvPriceLabel(price: number, platform: AccountPlatform, row?: Priced): string {
   return priceText(platform, Math.round(price * 100), row, () => `$${price % 1 === 0 ? price : price.toFixed(2)}`);
 }

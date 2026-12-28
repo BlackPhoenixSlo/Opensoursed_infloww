@@ -18,6 +18,7 @@ MAX_TRACER_PAGES = 5
 REQUIRED = {"routes": list(SITE.required_routes), "states": list(SITE.required_states)}
 
 OUT_ROUTES = SITE.out_routes
+FONT_EXTS = (".woff2", ".woff", ".ttf", ".otf")
 
 
 def load_plan(path: Path | None = None) -> list:
@@ -195,6 +196,13 @@ def _shared(values):
     return vals.pop() if len(vals) == 1 else None
 
 
+def asset_gaps(rows: list) -> list[str]:
+    paths = [urllib.parse.urlsplit(r["url"]).path.lower() for r in rows if r.get("file")]
+    failed = sum(bool(r.get("failed")) for r in {r["url"]: r for r in rows}.values())
+    return ([f"no {what}" for what, ext in (("stylesheet", ".css"), ("font", FONT_EXTS))
+             if not any(p.endswith(ext) for p in paths)] + ([f"{failed} failed asset(s)"] if failed else []))
+
+
 def passed_sessions(audits: dict) -> set:
     return {sid for sid, a in audits.items() if a.get("passed") is True and a.get("site") == SITE.key}
 
@@ -204,7 +212,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
     passed = passed_sessions(audits)
     entries, unaudited, not_in_plan, savers = [], [], [], set()
     pages = root / "pages"
-    audited_routes = set()
+    audited_routes, sheets, unlisted = set(), set(), 0
     for meta_path in sorted(pages.rglob("*.meta.json")) if pages.is_dir() else ():
         m = read_json(meta_path)
         if not isinstance(m, dict):
@@ -230,6 +238,10 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             continue
         if by_id[pid]["kind"] == "page" and SITE.harvests_links(pid):
             audited_routes.update(same_origin_paths(html.decode(errors="replace")))
+        if SITE.strict:
+            named = m.get("sheets")
+            unlisted += not isinstance(named, list)
+            sheets.update(named if isinstance(named, list) else ())
         entries.append({
             "id": pid, "kind": by_id[pid]["kind"],
             **{k: m.get(k) for k in ("url", "final_url", "state", "opener", "settled_selector", "reset",
@@ -252,11 +264,21 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             else:
                 skipped.append({"id": s["id"], "reason": reason, "tried": tried})
     skipped_ids = {s["id"] for s in skipped}
-    assets = [{"url": a["url"], "file": a["file"]} for a in read_json(root / "assets.json") or []
-              if isinstance(a, dict) and a.get("url") and a.get("session") in passed
-              and str(a.get("file", "")).startswith("static/")
+    rows = [a for a in read_json(root / "assets.json") or []
+            if isinstance(a, dict) and a.get("url") and a.get("session") in passed]
+    assets = [{"url": a["url"], "file": a["file"]} for a in rows if str(a.get("file", "")).startswith("static/")
               and _inside(root, a["file"]) and (root / a["file"]).is_file()]
     identities, identity_conflicts = _identities(root, passed)
+    gaps = []
+    if SITE.strict:
+        kept = {a["url"] for a in assets if (root / a["file"]).stat().st_size}
+        lost = sum(not a.get("failed") and a["url"] not in kept for a in rows)
+        builds = {e["bundle_hash"] for e in entries}
+        gaps = asset_gaps([a for a in rows if a.get("failed") or a["url"] in kept])
+        gaps += [f"{n} {what}" for n, what in ((lost, "asset file(s) missing or empty"), (len(sheets - kept), "stylesheet(s) not collected"),
+                                               (unlisted, "page(s) without a stylesheet list")) if n]
+        gaps += ["no build id"] if not all(builds) else ["mixed builds"] if len(builds) > 1 else []
+        gaps += ["creator and fan are the same account"] if len({i["accountId"] for i in identities}) < len(identities) else []
     creator = next((i for i in identities if i["role"] == "creator"), None)
     values = {"username": creator["username"]} if creator and creator["username"] else {}
 
@@ -274,7 +296,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             uncovered.add(path)
     roles = {i["role"] for i in identities if i["username"] and i["accountId"]}
     complete = (bool(entries) and not missing and not uncovered and not invalid_skips
-                and roles == {"creator", "fan"} and identity_conflicts == 0)
+                and roles == {"creator", "fan"} and identity_conflicts == 0 and not gaps)
     sessions = sorted(s for s in set(audits) | savers if s and not s.startswith(SELFTEST_SESSION_PREFIX))
     verdict = {s: "pass" if s in passed else "unaudited" if s not in audits else
                "re-audit: not audited under this site" if audits[s].get("passed") is True else "fail" for s in sessions}
@@ -292,6 +314,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
         "unaudited": sorted(unaudited),
         "not_in_plan": sorted(not_in_plan),
         "assets": assets,
+        **({"asset_gaps": gaps} if SITE.strict else {}),
         "missing": missing,
         "uncovered_links": sorted(uncovered),
     }
@@ -316,5 +339,6 @@ def cmd_manifest(args, root: Path) -> int:
           f"invalid skips {len(m['invalid_skips'])} "
           f"not in plan {len(m['not_in_plan'])} assets {len(m['assets'])} identities {len(m['identities'])} "
           f"identity conflicts {m['identity_conflicts']} missing {len(m['missing'])} "
-          f"uncovered links {len(m['uncovered_links'])}")
+          f"uncovered links {len(m['uncovered_links'])}"
+          + "".join(f", {g}" for g in m.get("asset_gaps", ())))
     return 0 if m["complete"] else 1

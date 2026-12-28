@@ -1,0 +1,1055 @@
+{
+ "success": true,
+ "httpCode": 200,
+ "block": false,
+ "blocked": false,
+ "mute": false,
+ "read": true,
+ "seen_at": {
+  "date": "2026-01-02 03:04:05",
+  "timestamp": "1767323045000",
+  "timezone_type": 3,
+  "timezone": "UTC"
+ },
+ "online_at": "synthetic online_at",
+ "user_lists": [],
+ "partner": {
+  "name": "synthetic-user",
+  "display_name": "Synthetic User",
+  "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+  "user_type": "member",
+  "slug": "synthetic-user",
+  "online_activity_at": "2026-01-02 03:04:05",
+  "sensitive_content": false,
+  "profile_photo": {
+   "images": {
+    "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+    "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+    "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+    "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+    "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+    "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+    "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+    "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+   },
+   "default": true
+  },
+  "created_at": {
+   "date": "2026-01-02 03:04:05",
+   "timezone_type": 3,
+   "timezone": "UTC"
+  },
+  "_membership": {
+   "label": "synthetic label",
+   "id": 0,
+   "bonus": 0,
+   "code": "synthetic code"
+  },
+  "is_online": false,
+  "friendship_status": {
+   "is_friend": false,
+   "has_friend_request": false,
+   "made_friend_request": false,
+   "is_follow": false,
+   "social_blocked": false,
+   "is_subscribed": false
+  },
+  "friend_groups": [],
+  "block_status": {
+   "social": false,
+   "message": false,
+   "general": false,
+   "cams": false
+  }
+ },
+ "message_pricing": {
+  "price": 0,
+  "message_text_price": 0,
+  "message_image_price": 0,
+  "message_video_price": 0,
+  "message_audio_price": 0,
+  "message_gif_price": 0,
+  "type": "individual",
+  "standard_price": {
+   "price": 1,
+   "message_text_price": 1,
+   "message_image_price": 1,
+   "message_video_price": 1,
+   "message_audio_price": 1,
+   "message_gif_price": 1,
+   "type": "global"
+  }
+ },
+ "messages": [
+  {
+   "uid": "695730f50000000000000f14",
+   "can_delete": false,
+   "created_at": {
+    "date": "2026-01-02 02:44:05",
+    "timestamp": "1767321845927",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "updated_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "has_images": false,
+   "has_videos": false,
+   "has_audios": false,
+   "has_gifs": false,
+   "has_tips": false,
+   "own": false,
+   "mid": "1001_2002",
+   "message": "synthetic message",
+   "is_lcm": false,
+   "is_locked": false,
+   "user": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+    "user_type": "member",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": false,
+    "profile_photo": {
+     "images": {
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+      "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+     },
+     "default": true
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "_membership": {
+     "label": "synthetic label",
+     "id": 0,
+     "bonus": 0,
+     "code": "synthetic code"
+    },
+    "is_online": false,
+    "friendship_status": {
+     "is_friend": false,
+     "has_friend_request": false,
+     "made_friend_request": false,
+     "is_follow": false,
+     "social_blocked": false,
+     "is_subscribed": false
+    }
+   },
+   "seen_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "is_expired": null,
+   "expiration_date": null,
+   "request_id": "00000000-0000-4000-8000-000000000021",
+   "has_addons": false,
+   "addons": []
+  },
+  {
+   "uid": "695730b90000000000000f15",
+   "can_delete": false,
+   "created_at": {
+    "date": "2026-01-02 02:43:05",
+    "timestamp": "1767321785964",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "updated_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "has_images": true,
+   "has_videos": false,
+   "has_audios": false,
+   "has_gifs": false,
+   "has_tips": false,
+   "own": false,
+   "mid": "1001_2002",
+   "message": "synthetic message",
+   "is_lcm": false,
+   "is_locked": false,
+   "user": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+    "user_type": "member",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": false,
+    "profile_photo": {
+     "images": {
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+      "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+     },
+     "default": true
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "_membership": {
+     "label": "synthetic label",
+     "id": 0,
+     "bonus": 0,
+     "code": "synthetic code"
+    },
+    "is_online": false,
+    "friendship_status": {
+     "is_friend": false,
+     "has_friend_request": false,
+     "made_friend_request": false,
+     "is_follow": false,
+     "social_blocked": false,
+     "is_subscribed": false
+    }
+   },
+   "seen_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "is_expired": null,
+   "expiration_date": null,
+   "request_id": "00000000-0000-4000-8000-000000000022",
+   "has_addons": false,
+   "addons": [],
+   "images_count": 0,
+   "images": [],
+   "media": [
+    {
+     "asset": "https://lcm-cdn2.loyalfans.com/synthetic/asset.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic",
+     "media_type": "image",
+     "media_info": {
+      "mime_type": "image/jpeg",
+      "width": 640,
+      "height": 640
+     },
+     "index": 0,
+     "is_locked": false,
+     "is_lcm": false,
+     "image_cover": "https://lcm-cdn2.loyalfans.com/synthetic/image_cover.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+    }
+   ],
+   "media_counters": {
+    "order": [
+     "synthetic order"
+    ],
+    "image": 1,
+    "indexes": {
+     "image": [
+      0
+     ]
+    }
+   }
+  },
+  {
+   "uid": "6957307d0000000000000f16",
+   "can_delete": false,
+   "created_at": {
+    "date": "2026-01-02 02:42:05",
+    "timestamp": "1767321725001",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "updated_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "has_images": true,
+   "has_videos": false,
+   "has_audios": false,
+   "has_gifs": false,
+   "has_tips": false,
+   "own": true,
+   "mid": "1001_2002",
+   "message": "synthetic message",
+   "is_lcm": false,
+   "is_locked": false,
+   "user": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+    "user_type": "model",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": true,
+    "profile_photo": {
+     "uid": "synthetic uid",
+     "created_at": {
+      "date": "2026-01-02 03:04:05",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "privacy": {
+      "privacy_rule": "public",
+      "privacy_coverage": "all"
+     },
+     "images": {
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+     },
+     "locked": false,
+     "blur_percentage": 0,
+     "blured_cover": null,
+     "locked_type": null,
+     "reacted": null,
+     "total_tips": 0,
+     "blocked": false
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "from_studio": false,
+    "category": "synthetic category",
+    "dashboard_widgets": [
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets"
+    ],
+    "is_porn_star": false,
+    "is_online": false
+   },
+   "seen_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "is_expired": null,
+   "expiration_date": null,
+   "request_id": "00000000-0000-4000-8000-000000000023",
+   "original_message": "synthetic message",
+   "has_addons": false,
+   "addons": [],
+   "images_count": 0,
+   "images": [],
+   "media": [
+    {
+     "asset": "https://lcm-cdn2.loyalfans.com/synthetic/asset.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic",
+     "media_type": "image",
+     "media_info": {
+      "mime_type": "image/jpeg",
+      "width": 640,
+      "height": 640
+     },
+     "index": 0,
+     "is_locked": false,
+     "is_lcm": false,
+     "image_cover": "https://lcm-cdn2.loyalfans.com/synthetic/image_cover.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+    }
+   ],
+   "media_counters": {
+    "order": [
+     "synthetic order"
+    ],
+    "image": 1,
+    "indexes": {
+     "image": [
+      0
+     ]
+    }
+   }
+  },
+  {
+   "uid": "695730410000000000000f17",
+   "can_delete": false,
+   "created_at": {
+    "date": "2026-01-02 02:41:05",
+    "timestamp": "1767321665038",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "updated_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "has_images": false,
+   "has_videos": false,
+   "has_audios": false,
+   "has_gifs": false,
+   "has_tips": false,
+   "own": true,
+   "mid": "1001_2002",
+   "message": "synthetic message",
+   "is_lcm": false,
+   "is_locked": false,
+   "user": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+    "user_type": "model",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": true,
+    "profile_photo": {
+     "uid": "synthetic uid",
+     "created_at": {
+      "date": "2026-01-02 03:04:05",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "privacy": {
+      "privacy_rule": "public",
+      "privacy_coverage": "all"
+     },
+     "images": {
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+     },
+     "locked": false,
+     "blur_percentage": 0,
+     "blured_cover": null,
+     "locked_type": null,
+     "reacted": null,
+     "total_tips": 0,
+     "blocked": false
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "from_studio": false,
+    "category": "synthetic category",
+    "dashboard_widgets": [
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets"
+    ],
+    "is_porn_star": false,
+    "is_online": false
+   },
+   "seen_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "is_expired": null,
+   "expiration_date": null,
+   "request_id": "00000000-0000-4000-8000-000000000024",
+   "original_message": "synthetic message",
+   "has_addons": false,
+   "addons": []
+  },
+  {
+   "uid": "695730050000000000000f18",
+   "can_delete": false,
+   "created_at": {
+    "date": "2026-01-02 02:40:05",
+    "timestamp": "1767321605075",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "updated_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "has_images": false,
+   "has_videos": false,
+   "has_audios": false,
+   "has_gifs": false,
+   "has_tips": false,
+   "own": true,
+   "mid": "1001_2002",
+   "message": "synthetic message",
+   "is_lcm": false,
+   "is_locked": false,
+   "user": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+    "user_type": "model",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": true,
+    "profile_photo": {
+     "uid": "synthetic uid",
+     "created_at": {
+      "date": "2026-01-02 03:04:05",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "privacy": {
+      "privacy_rule": "public",
+      "privacy_coverage": "all"
+     },
+     "images": {
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+     },
+     "locked": false,
+     "blur_percentage": 0,
+     "blured_cover": null,
+     "locked_type": null,
+     "reacted": null,
+     "total_tips": 0,
+     "blocked": false
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "from_studio": false,
+    "category": "synthetic category",
+    "dashboard_widgets": [
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets",
+     "synthetic dashboard_widgets"
+    ],
+    "is_porn_star": false,
+    "is_online": false
+   },
+   "seen_at": {
+    "timestamp": "1767323045402",
+    "date": "2026-01-02 03:04:05",
+    "timezone": "UTC",
+    "timezone_type": 3
+   },
+   "is_expired": null,
+   "expiration_date": null,
+   "request_id": "00000000-0000-4000-8000-000000000025",
+   "original_message": "synthetic message",
+   "has_addons": false,
+   "addons": []
+  }
+ ],
+ "grouped_messages": [
+  {
+   "dateKey": "2026-01-02",
+   "messages": [
+    {
+     "uid": "695730f50000000000000f14",
+     "can_delete": false,
+     "created_at": {
+      "date": "2026-01-02 02:44:05",
+      "timestamp": "1767321845927",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "updated_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "has_images": false,
+     "has_videos": false,
+     "has_audios": false,
+     "has_gifs": false,
+     "has_tips": false,
+     "own": false,
+     "mid": "1001_2002",
+     "message": "synthetic message",
+     "is_lcm": false,
+     "is_locked": false,
+     "user": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+      "user_type": "member",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": false,
+      "profile_photo": {
+       "images": {
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+        "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+       },
+       "default": true
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "_membership": {
+       "label": "synthetic label",
+       "id": 0,
+       "bonus": 0,
+       "code": "synthetic code"
+      },
+      "is_online": false,
+      "friendship_status": {
+       "is_friend": false,
+       "has_friend_request": false,
+       "made_friend_request": false,
+       "is_follow": false,
+       "social_blocked": false,
+       "is_subscribed": false
+      }
+     },
+     "seen_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "is_expired": null,
+     "expiration_date": null,
+     "request_id": "00000000-0000-4000-8000-000000000021",
+     "has_addons": false,
+     "addons": []
+    },
+    {
+     "uid": "695730b90000000000000f15",
+     "can_delete": false,
+     "created_at": {
+      "date": "2026-01-02 02:43:05",
+      "timestamp": "1767321785964",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "updated_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "has_images": true,
+     "has_videos": false,
+     "has_audios": false,
+     "has_gifs": false,
+     "has_tips": false,
+     "own": false,
+     "mid": "1001_2002",
+     "message": "synthetic message",
+     "is_lcm": false,
+     "is_locked": false,
+     "user": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+      "user_type": "member",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": false,
+      "profile_photo": {
+       "images": {
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+        "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+       },
+       "default": true
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "_membership": {
+       "label": "synthetic label",
+       "id": 0,
+       "bonus": 0,
+       "code": "synthetic code"
+      },
+      "is_online": false,
+      "friendship_status": {
+       "is_friend": false,
+       "has_friend_request": false,
+       "made_friend_request": false,
+       "is_follow": false,
+       "social_blocked": false,
+       "is_subscribed": false
+      }
+     },
+     "seen_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "is_expired": null,
+     "expiration_date": null,
+     "request_id": "00000000-0000-4000-8000-000000000022",
+     "has_addons": false,
+     "addons": [],
+     "images_count": 0,
+     "images": [],
+     "media": [
+      {
+       "asset": "https://lcm-cdn2.loyalfans.com/synthetic/asset.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic",
+       "media_type": "image",
+       "media_info": {
+        "mime_type": "image/jpeg",
+        "width": 640,
+        "height": 640
+       },
+       "index": 0,
+       "is_locked": false,
+       "is_lcm": false,
+       "image_cover": "https://lcm-cdn2.loyalfans.com/synthetic/image_cover.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+      }
+     ],
+     "media_counters": {
+      "order": [
+       "synthetic order"
+      ],
+      "image": 1,
+      "indexes": {
+       "image": [
+        0
+       ]
+      }
+     }
+    },
+    {
+     "uid": "6957307d0000000000000f16",
+     "can_delete": false,
+     "created_at": {
+      "date": "2026-01-02 02:42:05",
+      "timestamp": "1767321725001",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "updated_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "has_images": true,
+     "has_videos": false,
+     "has_audios": false,
+     "has_gifs": false,
+     "has_tips": false,
+     "own": true,
+     "mid": "1001_2002",
+     "message": "synthetic message",
+     "is_lcm": false,
+     "is_locked": false,
+     "user": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+      "user_type": "model",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": true,
+      "profile_photo": {
+       "uid": "synthetic uid",
+       "created_at": {
+        "date": "2026-01-02 03:04:05",
+        "timezone_type": 3,
+        "timezone": "UTC"
+       },
+       "privacy": {
+        "privacy_rule": "public",
+        "privacy_coverage": "all"
+       },
+       "images": {
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+       },
+       "locked": false,
+       "blur_percentage": 0,
+       "blured_cover": null,
+       "locked_type": null,
+       "reacted": null,
+       "total_tips": 0,
+       "blocked": false
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "from_studio": false,
+      "category": "synthetic category",
+      "dashboard_widgets": [
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets"
+      ],
+      "is_porn_star": false,
+      "is_online": false
+     },
+     "seen_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "is_expired": null,
+     "expiration_date": null,
+     "request_id": "00000000-0000-4000-8000-000000000023",
+     "original_message": "synthetic message",
+     "has_addons": false,
+     "addons": [],
+     "images_count": 0,
+     "images": [],
+     "media": [
+      {
+       "asset": "https://lcm-cdn2.loyalfans.com/synthetic/asset.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic",
+       "media_type": "image",
+       "media_info": {
+        "mime_type": "image/jpeg",
+        "width": 640,
+        "height": 640
+       },
+       "index": 0,
+       "is_locked": false,
+       "is_lcm": false,
+       "image_cover": "https://lcm-cdn2.loyalfans.com/synthetic/image_cover.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+      }
+     ],
+     "media_counters": {
+      "order": [
+       "synthetic order"
+      ],
+      "image": 1,
+      "indexes": {
+       "image": [
+        0
+       ]
+      }
+     }
+    },
+    {
+     "uid": "695730410000000000000f17",
+     "can_delete": false,
+     "created_at": {
+      "date": "2026-01-02 02:41:05",
+      "timestamp": "1767321665038",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "updated_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "has_images": false,
+     "has_videos": false,
+     "has_audios": false,
+     "has_gifs": false,
+     "has_tips": false,
+     "own": true,
+     "mid": "1001_2002",
+     "message": "synthetic message",
+     "is_lcm": false,
+     "is_locked": false,
+     "user": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+      "user_type": "model",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": true,
+      "profile_photo": {
+       "uid": "synthetic uid",
+       "created_at": {
+        "date": "2026-01-02 03:04:05",
+        "timezone_type": 3,
+        "timezone": "UTC"
+       },
+       "privacy": {
+        "privacy_rule": "public",
+        "privacy_coverage": "all"
+       },
+       "images": {
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+       },
+       "locked": false,
+       "blur_percentage": 0,
+       "blured_cover": null,
+       "locked_type": null,
+       "reacted": null,
+       "total_tips": 0,
+       "blocked": false
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "from_studio": false,
+      "category": "synthetic category",
+      "dashboard_widgets": [
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets"
+      ],
+      "is_porn_star": false,
+      "is_online": false
+     },
+     "seen_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "is_expired": null,
+     "expiration_date": null,
+     "request_id": "00000000-0000-4000-8000-000000000024",
+     "original_message": "synthetic message",
+     "has_addons": false,
+     "addons": []
+    },
+    {
+     "uid": "695730050000000000000f18",
+     "can_delete": false,
+     "created_at": {
+      "date": "2026-01-02 02:40:05",
+      "timestamp": "1767321605075",
+      "timezone_type": 3,
+      "timezone": "UTC"
+     },
+     "updated_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "has_images": false,
+     "has_videos": false,
+     "has_audios": false,
+     "has_gifs": false,
+     "has_tips": false,
+     "own": true,
+     "mid": "1001_2002",
+     "message": "synthetic message",
+     "is_lcm": false,
+     "is_locked": false,
+     "user": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+      "user_type": "model",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": true,
+      "profile_photo": {
+       "uid": "synthetic uid",
+       "created_at": {
+        "date": "2026-01-02 03:04:05",
+        "timezone_type": 3,
+        "timezone": "UTC"
+       },
+       "privacy": {
+        "privacy_rule": "public",
+        "privacy_coverage": "all"
+       },
+       "images": {
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "portrait-medium": "https://public-cdn2.loyalfans.com/synthetic/portrait-medium.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg"
+       },
+       "locked": false,
+       "blur_percentage": 0,
+       "blured_cover": null,
+       "locked_type": null,
+       "reacted": null,
+       "total_tips": 0,
+       "blocked": false
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "from_studio": false,
+      "category": "synthetic category",
+      "dashboard_widgets": [
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets",
+       "synthetic dashboard_widgets"
+      ],
+      "is_porn_star": false,
+      "is_online": false
+     },
+     "seen_at": {
+      "timestamp": "1767323045402",
+      "date": "2026-01-02 03:04:05",
+      "timezone": "UTC",
+      "timezone_type": 3
+     },
+     "is_expired": null,
+     "expiration_date": null,
+     "request_id": "00000000-0000-4000-8000-000000000025",
+     "original_message": "synthetic message",
+     "has_addons": false,
+     "addons": []
+    }
+   ]
+  }
+ ],
+ "mid": "1001_2002"
+}

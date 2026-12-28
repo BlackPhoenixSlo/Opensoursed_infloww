@@ -69,6 +69,7 @@ export const JSDOM_TS = [
   "lib/inlineBoot.etag.nrt.test.ts",
   "lib/inlineBoot.test.ts",
   "lib/lazyModule.test.ts",
+  "lib/loyalfansMirrorDoc.test.ts",
   "lib/mirrorFrame.test.ts",
   "lib/moneyRailStorage.test.ts",
   "lib/nativeShell.test.ts",

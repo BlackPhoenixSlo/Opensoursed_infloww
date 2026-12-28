@@ -76,7 +76,8 @@ describe("initialWizard", () => {
     [["fansly"], "onlyfans"],
     [["onlyfans", "fansly"], "fanvue"],
     [["onlyfans", "fansly", "fanvue"], "privacy"],
-    [["onlyfans", "fansly", "fanvue", "privacy"], PLATFORMS[0].key],
+    [["onlyfans", "fansly", "fanvue", "privacy"], "loyalfans"],
+    [["onlyfans", "fansly", "fanvue", "privacy", "loyalfans"], PLATFORMS[0].key],
   ])("Link another with %j linked defaults to the first unlinked table key, %s", (linked, plat) => {
     expect(initialWizard({ linkAnother: { creator: BELLA, linked } }).platform).toBe(plat);
   });
@@ -85,6 +86,7 @@ describe("initialWizard", () => {
     ["fansly", "extension"],
     ["fanvue", "consent"],
     ["privacy", "extension"],
+    ["loyalfans", "browser"],
   ])("%s defaults to its row's loginDefault, %s, on entry and on pick", (key, expected) => {
     expect(platformRow(key)?.loginDefault).toBe(expected);
     expect(initialWizard({ recovery: key }).method).toBe(expected);
@@ -163,6 +165,7 @@ describe("method (the two choices)", () => {
     ["Fansly: Browser login back to the paste session", on(LOGIN, { platform: "fansly", method: "browser" }), "extension", "extension"],
     ["off the sign-in: refused", on(ACC, { method: "browser" }), "extension", "browser"],
     ["Fanvue: consent to Browser login refused", on(LOGIN, { platform: "fanvue", method: "consent" }), "browser", "consent"],
+    ["LoyalFans: Browser login to Extension refused", on(LOGIN, { platform: "loyalfans" }), "extension", "browser"],
     ["OnlyFans: Browser login to consent refused", on(LOGIN), "consent", "browser"],
   ])("%s", (_, s, value, expected) => {
     expect(run(s, method(value)).method).toBe(expected);
@@ -171,6 +174,8 @@ describe("method (the two choices)", () => {
     ["onlyfans", ["browser", "extension"]],
     ["fansly", ["browser", "extension"]],
     ["fanvue", ["consent"]],
+    ["privacy", ["browser", "extension"]],
+    ["loyalfans", ["browser"]],
   ])("%s offers %j", (key, want) => {
     expect(methodChoices(key)).toEqual(want);
   });

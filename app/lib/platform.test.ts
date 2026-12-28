@@ -21,6 +21,7 @@ describe("can", () => {
     ...CAPABILITIES.map((c) => ["fansly", c, FANSLY_CAN.includes(c)] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["fanvue", c, FANVUE_CAN.includes(c)] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["privacy", c, c === "send"] as [Platform, Capability, boolean]),
+    ...CAPABILITIES.map((c) => ["loyalfans", c, c === "fan_profile" || c === "send"] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => [null, c, false] as [null, Capability, boolean]),
   ];
   it.each(rows)("%s can %s → %s", (p, cap, want) => {
@@ -29,7 +30,7 @@ describe("can", () => {
 
   it("lists the expected capability and refusal totals", () => {
     expect(CAPABILITIES).toHaveLength(38);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 26], ["fanvue", 29], ["privacy", 37]]);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 26], ["fanvue", 29], ["privacy", 37], ["loyalfans", 36]]);
   });
 
   it("every row's Unproven capabilities are a subset of its lacks", () => {
@@ -49,6 +50,12 @@ describe("can", () => {
       "scheduled_mass", "mass_history", "discount", "native_templates", "notifications_read", "subscriber_chart",
       "fan_activity", "native_welcome", "like_message", "delete_chat", "gif_search", "ready_made_mass", "posts", "stories",
       "notifications", "mark_read", "fan_profile",
+    ]],
+    ["loyalfans", [
+      "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
+      "scheduled_mass", "mass_history", "discount", "native_templates", "notifications_read", "subscriber_chart",
+      "fan_activity", "native_welcome", "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass",
+      "posts", "stories", "notifications", "mark_read",
     ]],
   ])("%s Unproven capabilities", (key, want) => {
     expect([...platformRow(key).unproven]).toEqual(want);
@@ -98,7 +105,7 @@ describe("accountCan", () => {
 describe("Platform names and keys read from the table", () => {
   it("PLATFORM_NAME is each row's label, and the unregistered key is Unknown platform", () => {
     expect(PLATFORM_NAME).toEqual({
-      onlyfans: "OnlyFans", fansly: "Fansly", fanvue: "Fanvue", privacy: "privacy.com.br", unknown: "Unknown platform",
+      onlyfans: "OnlyFans", fansly: "Fansly", fanvue: "Fanvue", privacy: "privacy.com.br", loyalfans: "LoyalFans", unknown: "Unknown platform",
     });
   });
 
@@ -121,7 +128,7 @@ describe("Platform names and keys read from the table", () => {
     expect(PLATFORM_NAME[p]).toBe("Unknown platform");
     expect(CAPABILITIES.filter((c) => can(p, c))).toEqual([]);
     expect(platformRow(p)).toBeUndefined();
-    expect(PLATFORMS.map((r) => r.key)).toEqual(["onlyfans", "fansly", "fanvue", "privacy"]);
+    expect(PLATFORMS.map((r) => r.key)).toEqual(["onlyfans", "fansly", "fanvue", "privacy", "loyalfans"]);
   });
 
   it("an account with an unregistered key is refused every Capability", () => {
@@ -314,7 +321,7 @@ it.each([
 
 describe("copyPlatformName", () => {
   it.each<[AccountPlatform | null | undefined, string]>([
-    ["onlyfans", "OnlyFans"], ["fansly", "Fansly"], ["fanvue", "Fanvue"], ["privacy", "privacy.com.br"], ["unknown", "OnlyFans"],
+    ["onlyfans", "OnlyFans"], ["fansly", "Fansly"], ["fanvue", "Fanvue"], ["privacy", "privacy.com.br"], ["loyalfans", "LoyalFans"], ["unknown", "OnlyFans"],
     [null, "OnlyFans"], [undefined, "OnlyFans"],
   ])("%s → %s", (p, want) => {
     expect(copyPlatformName(p)).toBe(want);

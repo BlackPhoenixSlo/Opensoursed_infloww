@@ -18,13 +18,14 @@ ONLYFANS = PlatformMetadata("onlyfans", "latest.json", True)
 FANSLY = PlatformMetadata("fansly", "fansly_session.json", True, pasted_session=True)
 FANVUE = PlatformMetadata("fanvue", "fanvue_session.json", False)
 PRIVACY = PlatformMetadata("privacy", "privacy_session.json", True, pasted_session=True)
+LOYALFANS = PlatformMetadata("loyalfans", "loyalfans_session.json", True)
 
-METADATA = {platform.key: platform for platform in (ONLYFANS, FANSLY, FANVUE, PRIVACY)}
+METADATA = {platform.key: platform for platform in (ONLYFANS, FANSLY, FANVUE, PRIVACY, LOYALFANS)}
 PLATFORM_KEYS = tuple(METADATA)
 ADMITTED_PLATFORMS = frozenset(METADATA)
 USERS_COPY_ENV = "OI_USERS_COPY"
 LOCAL_USERS = frozenset({"last_seen_at"})
-MANAGER_PLATFORMS = ("fansly", "fanvue", "privacy")
+MANAGER_PLATFORMS = ("fansly", "fanvue", "loyalfans", "privacy")
 PASTED_SESSION_PLATFORMS = {
     f"POST /admin/session/{platform.key}": platform.key for platform in METADATA.values() if platform.pasted_session
 }

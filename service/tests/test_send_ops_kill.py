@@ -264,6 +264,7 @@ async def case_scheduled_resubmit_uses_one_wire_op():
             if fallback:
                 platform = SimpleNamespace(
                     mass_fan_ids=False,
+                    open_kinds=None,
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
                     backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
@@ -322,6 +323,7 @@ async def case_cancelled_schedule_resubmit_cannot_deliver():
             if fallback:
                 platform = SimpleNamespace(
                     mass_fan_ids=False,
+                    open_kinds=None,
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
                     backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):

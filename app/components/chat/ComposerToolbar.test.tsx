@@ -513,6 +513,24 @@ describe('Composer toolbar: "Scripts"', () => {
       expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync")).toHaveLength(1));
   });
 
+  it.each(["Vault", "Scripts"])("resting on the %s button starts one fan-history/sync; passing over it starts none", async (name) => {
+    await renderComposer({ fanId: 501 });
+    const syncs = () => relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync").length;
+    const button = screen.getByRole("button", { name });
+    vi.useFakeTimers();
+    fireEvent.pointerEnter(button);
+    await act(() => vi.advanceTimersByTimeAsync(60));
+    fireEvent.pointerLeave(button);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(syncs()).toBe(0);
+    fireEvent.pointerEnter(button);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(syncs()).toBe(1);
+    fireEvent.pointerDown(button);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(syncs()).toBe(1);
+  });
+
   it("inserts without sending with sensitive words", async () => {
     serveQuickScript();
     const wordRead = vi.fn(() => ({ words: ["QUICK SCRIPT"] }));

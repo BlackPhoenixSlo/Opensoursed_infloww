@@ -48,14 +48,8 @@ export type WizardAction =
 const defaultMethod = (p: Platform): Method => platformRow(p).loginDefault;
 
 export function methodChoices(p: Platform): readonly Method[] {
-  const login = platformRow(p).loginDefault;
-  switch (login) {
-    case "browser":
-    case "extension":
-      return ["browser", "extension"];
-    case "consent":
-      return ["consent"];
-  }
+  const { loginDefault, extensionFormId } = platformRow(p);
+  return extensionFormId ? ["browser", "extension"] : [loginDefault];
 }
 
 export function addCreatorKey(a: {

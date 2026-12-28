@@ -2,13 +2,13 @@ import base64, io, json, os, sys
 from urllib.parse import urlsplit
 from PIL import Image, ImageStat
 from playwright.sync_api import sync_playwright
-from mocks import BASE, CREATOR, LIGHT_BLOCKS, LIGHT_PLACEHOLDERS, M, MIRROR, Relay, deep, frame_src, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in, watch
+from mocks import BASE, CREATOR, LAUNCH, LIGHT_BLOCKS, LIGHT_PLACEHOLDERS, DARK_FRAME, DARK_FRAME_EARLY, DARK_KEYS, HOME_KEY, M, MIRROR, SCRATCH, Relay, deep, fetched, frame_src, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in, watch
 HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.dirname(HERE))
-SHOTS=os.path.join(REPO,".scratch/privacy-mirror-check/dark")
+SHOTS=os.path.join(REPO,SCRATCH,"dark")
 os.makedirs(SHOTS, exist_ok=True)
 FORCE_LIGHT="--force-light-paint" in sys.argv[1:]
 ALL=mirror_pages()
-KEYS=[k for k in ("home/index","profile/index","chat/index") if k in ALL]+[k for k in ALL if is_state(k)][:2]
+KEYS=[k for k in DARK_KEYS if k in ALL]+[k for k in ALL if is_state(k)][:2]
 PAGES={href_of(k): k for k in KEYS}
 LIGHT=0.4
 FLASH=0.1
@@ -19,11 +19,10 @@ def fail(where, msg):
 def check(label, got, want):
     print(json.dumps({"check":label,"want":want,"got":got}))
     if got!=want: fail(label, f"got {got!r}, expected {want!r}")
-THEME="() => { const h = document.documentElement; return h.getAttribute('data-theme') === 'dark' && h.classList.contains('dark-mode') && !document.body?.classList.contains('light-mode'); }"
-BOOT="<script>document.addEventListener('readystatechange', () => { if (document.readyState === 'interactive') window.__oiInteractiveDark = (" + THEME + ")(); });</script>"
+BOOT="<script>document.addEventListener('readystatechange', () => { if (document.readyState === 'interactive') window.__oiInteractiveDark = (" + DARK_FRAME_EARLY + ")(); });</script>"
 def boot(route, entry):
     if not urlsplit(route.request.url).path.startswith(MIRROR+"pages/"): return False
-    r=route.fetch(); html=r.text(); entry["boot"]=True
+    r=fetched(route); html=r.text(); entry["boot"]=True
     if FORCE_LIGHT: html=html.replace('if(parent!==window)', 'if(false)', 1)
     route.fulfill(response=r, body=html.replace("<head>", "<head>"+BOOT, 1)); return True
 IFRAME_SEEN=f"""if (window.top === window) new MutationObserver((_, o) => {{
@@ -58,9 +57,9 @@ def first_paint(pg, ctx, theme, path, key):
     elif theme=="dark" and (bad:=[l for l in lums if l>=LIGHT or l>steady+FLASH]): fail(f"dark {key}", f"a light paint in the frame's box (max luminance {max(lums):.3f}, steady state {steady:.3f}, {len(bad)} of {len(lums)} frames)")
     elif theme=="light" and (bad:=[l for l in lums if l<steady-FLASH]): fail(f"light {key}", f"a dark paint in the frame's box (min luminance {min(lums):.3f}, steady state {steady:.3f}, {len(bad)} of {len(lums)} frames)")
     return fr
-def dark(fr): return fr.evaluate(THEME)
+def dark(fr): return fr.evaluate(DARK_FRAME)
 with sync_playwright() as p:
-    b=p.chromium.launch()
+    b=p.chromium.launch(args=LAUNCH)
     for theme in ["dark","light"]:
         relay=Relay(fail); relay.extra=boot; ctx=new_context(b, relay, theme); ctx.add_init_script(IFRAME_SEEN)
         pg=ctx.new_page(); watch(pg, relay)
@@ -79,7 +78,7 @@ with sync_playwright() as p:
     relay=Relay(fail); relay.current="toggle"; relay.extra=boot; ctx=new_context(b, relay, "light"); pg=ctx.new_page(); watch(pg, relay)
     sign_in(pg, f"{M}/home?creator={CREATOR}")
     pg.goto(f"{BASE}{M}/home?creator={CREATOR}", wait_until="load", timeout=90000)
-    fr=mirror_frame(pg, "home/index")
+    fr=mirror_frame(pg, HOME_KEY)
     if not fr: fail("toggle", "no frame")
     else:
         check("toggle: light at start", [pg.evaluate("document.documentElement.dataset.theme"), dark(fr)], ["light", False])
@@ -88,7 +87,7 @@ with sync_playwright() as p:
             item=pg.get_by_role("button", name=f"{want.title()} mode")
             if not item.is_visible(): pg.get_by_role("button", name="Account menu").click()
             item.click(); pg.wait_for_timeout(800)
-            fr=mirror_frame(pg, "home/index")
+            fr=mirror_frame(pg, HOME_KEY)
             check(f"toggle: after switching to {want}", [pg.evaluate("document.documentElement.dataset.theme"), dark(fr) if fr else None, fr.evaluate("window.__oiSame === 1") if fr else None], [want, want=="dark", True])
             pg.screenshot(path=f"{SHOTS}/toggle-{want}.png")
     ctx.close(); b.close()

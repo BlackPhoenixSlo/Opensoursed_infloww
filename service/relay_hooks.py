@@ -45,8 +45,7 @@ _outbound_fired: dict[str, dict[Any, None]] = {}
 
 def first_per_message(fired: dict[str, dict[Any, None]], account_id: Any, message_id: Any) -> bool:
     import platforms
-    from accounts import UUID_SHAPE
-    if not UUID_SHAPE.fullmatch(str(account_id)) or not platforms.for_account(str(account_id)).hooks_once_per_message:
+    if str(account_id).isdigit() or not platforms.for_account(str(account_id)).hooks_once_per_message:
         return True
     seen = fired.setdefault(str(account_id), {})
     if message_id in seen:

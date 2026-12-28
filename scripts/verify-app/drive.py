@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the real app (relay + Next) for verification. Usage: see .claude/skills/verify-app/SKILL.md.
 
-    drive.py up [--fansly|--fanvue-fixtures|--privacy] [--fanvue]
+    drive.py up [--fansly|--fanvue-fixtures|--privacy|--loyalfans] [--fanvue]
                                      start a throwaway stack (scripts/demo-shots/run.sh serve), seed
                                      Northstar Studio, start the browser daemon; prints the run id
                                      --fansly: a 21st Creator, Nova Reyes on Fansly (demo-shots/fansly_nova.py)
@@ -13,6 +13,8 @@
                                      --privacy: refuse without app/public/privacy-mirror/pages, print the
                                      Privacy Manager URLs; seed one privacy.com.br Creator answered by the
                                      real Shim over privacy/fixtures (demo-shots/privacy_creator.py)
+                                     --loyalfans: the same for LoyalFans; seeds one synthetic Creator, Luna Vale
+                                     (demo-shots/loyalfans_creator.py)
     drive.py doctor                  read-only health check of the run
     drive.py login --as owner|manager|chatter|anon
     drive.py goto /growth/scripts
@@ -32,7 +34,7 @@
     drive.py screenshot --path name.png [--phone [--tap BUTTON]...] [--theme light|dark]
                                                         --phone: same URL, same session, 390x844
                                                         --theme dark: fresh context, dark theme, same URL
-                                                        JSON carries frame_theme (the Privacy Manager frame's,
+                                                        JSON carries frame_theme (the Privacy or LoyalFans Manager frame's,
                                                         else null)
     drive.py first-paint ROUTE [--theme dark] [--path f.json]
                                                         screencast ROUTE in a fresh context (Playwright pipe, no
@@ -86,6 +88,9 @@ FLASH = 0.1
 PRIVACY_TREE = ROOT / "app/public/privacy-mirror/pages"
 PRIVACY_PAGES = ROOT / "app/lib/privacy-mirror-pages.ts"
 PRIVACY_FRAME = "/privacy-mirror/pages/"
+LOYALFANS_FRAME = "/loyalfans-mirror/pages/"
+LOYALFANS_TREE = ROOT / "app/public/loyalfans-mirror/pages"
+LOYALFANS_PAGES = ROOT / "app/lib/loyalfans-mirror-pages.ts"
 FRAME_THEME_JS = """() => { const h = document.documentElement;
     const t = h.getAttribute('data-theme');
     if (t === 'dark' || t === 'light') return t;
@@ -159,10 +164,27 @@ def privacy_urls(app: str) -> list[str]:
                                          for k in re.findall(r'^  "([^"]+)": \{', table, re.MULTILINE)]
 
 
+def loyalfans_urls(app: str) -> list[str]:
+    return [f"{app}/loyalfans-manager"] + [f"{app}/loyalfans-manager/{k}" for k in loyalfans_ids() if "/state-" not in k]
+
+
+def loyalfans_ids() -> list[str]:
+    return re.findall(r'^  "([^"]+)":', LOYALFANS_PAGES.read_text(), re.MULTILINE) if LOYALFANS_PAGES.is_file() else []
+
+
 def cmd_up(a):
     if a.privacy and not (PRIVACY_TREE.is_dir() and any(PRIVACY_TREE.rglob("*.html"))):
         fail(f"--privacy needs the generated tree app/public/privacy-mirror/pages ({PRIVACY_TREE} has no pages); "
              "regenerate it with scripts/privacy-mirror.mjs")
+    if a.loyalfans:
+        files = {p.relative_to(LOYALFANS_TREE).as_posix().removesuffix(".html") for p in LOYALFANS_TREE.rglob("*.html")}
+        ids = set(loyalfans_ids())
+        if not files or files != ids:
+            fail(f"--loyalfans needs the generated tree app/public/loyalfans-mirror/pages to hold the pages of {LOYALFANS_PAGES.name} "
+                 f"({len(files)} files, {len(ids)} table rows, {len(files ^ ids)} on one side only); "
+                 "regenerate it with scripts/loyalfans-mirror.mjs")
+    if a.loyalfans and a.fanvue:
+        fail("--loyalfans and --fanvue are separate platform modes; start one per run")
     rid = a.run or datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9_-]+", rid):
         fail("run id must contain only letters, digits, underscores or hyphens")
@@ -190,6 +212,10 @@ def cmd_up(a):
         env["VERIFY_APP_PRIVACY"] = "1"
     else:
         env.pop("VERIFY_APP_PRIVACY", None)
+    if a.loyalfans:
+        env["VERIFY_APP_LOYALFANS"] = "1"
+    else:
+        env.pop("VERIFY_APP_LOYALFANS", None)
     save_state(run, run_id=rid, started=time.time())
     children = {}
     interrupted = False
@@ -250,6 +276,7 @@ def cmd_up(a):
          **({"fanvue_creator": s["fanvue_creator"]} if "fanvue_creator" in s else {}),
          **({"privacy_thread": s["privacy_thread"]} if "privacy_thread" in s else {}),
          **({"privacy": privacy_urls(s["app"])} if a.privacy else {}),
+         **({"loyalfans": loyalfans_urls(s["app"])} if a.loyalfans else {}),
          "next": f"export VERIFY_APP_RUN={rid}; scripts/verify-app/drive.py doctor"}, run)
 
 
@@ -515,6 +542,10 @@ def daemon(rid: str):
         fx = privacy_creator.PrivacyFixtures(d)
         relay_accounts |= {privacy_creator.ACCOUNT}
         save_state(run, privacy_thread=privacy_creator.THREAD)
+    elif os.environ.get("VERIFY_APP_LOYALFANS"):
+        import loyalfans_creator
+        loyalfans_creator.add(d)
+        fx = loyalfans_creator.LoyalfansFixtures(d)
     else:
         fx = Fixtures(d)
     of_writes: list[dict] = []
@@ -588,6 +619,9 @@ def daemon(rid: str):
     if os.environ.get("VERIFY_APP_PRIVACY"):
         privacy_creator.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
                                 d.employees[ROLES["chatter"]]["username"])
+    if os.environ.get("VERIFY_APP_LOYALFANS"):
+        loyalfans_creator.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
+                                  d.employees[ROLES["chatter"]]["username"])
     states = {"owner": boot.storage_state(), "anon": None}
     boot.close()
     logins = {"owner": {"username": dataset.OWNER_USERNAME, "password": PASSWORD, "form": "/login"}}
@@ -659,12 +693,16 @@ def daemon(rid: str):
 
     def frame_theme(p):
         f = next((f for f in p.frames if f is not p.main_frame
-                  and urlsplit(f.url).path.startswith(PRIVACY_FRAME)), None)
+                  and urlsplit(f.url).path.startswith((PRIVACY_FRAME, LOYALFANS_FRAME))), None)
         return f.evaluate(FRAME_THEME_JS) if f else None
 
     def wait_mirror(p):
         if p.locator(f'iframe[src*="{PRIVACY_FRAME}"]').count():
             p.get_by_test_id("privacy-mirror-ready").wait_for(state="visible")
+        if p.locator(f'iframe[src*="{LOYALFANS_FRAME}"]').count():
+            p.wait_for_function("""s => { const d = document.querySelector(s)?.contentDocument;
+                return d?.readyState === 'complete' && d.documentElement.hasAttribute('data-theme') }""",
+                                arg=f'iframe[src*="{LOYALFANS_FRAME}"]')
 
     def apply_theme(p, theme: str | None):
         wait_mirror(p)
@@ -974,6 +1012,8 @@ def main():
                           help="seed a 21st Creator on Fanvue answered from shared samples (fanvue_creator.py)")
     platform.add_argument("--privacy", action="store_true",
                           help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
+    platform.add_argument("--loyalfans", action="store_true",
+                          help="refuse without the generated LoyalFans tree; print the LoyalFans Manager URLs and seed one synthetic Creator")
     p.add_argument("--fanvue", action="store_true", help="add a Fanvue Creator served by the Fanvue fake")
     sp("down", cmd_down, "stop this run's processes; evidence stays")
     sp("doctor", cmd_doctor, "read-only health check")

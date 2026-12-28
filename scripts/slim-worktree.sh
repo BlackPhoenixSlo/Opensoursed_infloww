@@ -38,9 +38,10 @@ else
     '!/app/public/of-mirror/' \
     '!/app/public/fansly-mirror/' \
     '!/app/public/privacy-mirror/' \
+    '!/app/public/loyalfans-mirror/' \
     '!/web/public/' \
     '!/docs/screenshots/'
-  echo "slim: skipped app/public/{of,fansly,privacy}-mirror, web/public, docs/screenshots; app builds and mirror tests need --full (undo: slim-worktree.sh --full)" >&2
+  echo "slim: skipped app/public/{of,fansly,privacy,loyalfans}-mirror, web/public, docs/screenshots; app builds and mirror tests need --full (undo: slim-worktree.sh --full)" >&2
 fi
 
 if [ "$LINK_DEPS" = "1" ]; then

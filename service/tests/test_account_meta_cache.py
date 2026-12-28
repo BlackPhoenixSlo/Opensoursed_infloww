@@ -84,6 +84,28 @@ def case_deleted_and_broken_files_are_not_served_from_memory():
     assert accounts.load_meta(AID) is None
 
 
+def case_the_all_read_mark_outlives_an_account_save_and_a_failed_relink():
+    _fresh()
+    (accounts.account_dir(AID) / accounts.READ_BEFORE_FILE).unlink(missing_ok=True)
+    accounts.keep_read_before(AID, 5000)
+    accounts.upsert_account(AID, nickname="Bea")
+    try:
+        with accounts.session_metadata(AID, platform="onlyfans", name=None, nickname="Cy"):
+            accounts.keep_read_before(AID, 6000)
+            raise RuntimeError("disk full")
+    except RuntimeError:
+        pass
+    accounts.keep_read_before(AID, 4000)
+    assert accounts.load_meta(AID)["nickname"] == "Bea"
+    assert accounts.read_before(AID) == accounts.datetime(1970, 1, 1, 0, 0, 6)
+
+
+def case_no_mark_for_an_account_that_is_not_there():
+    accounts.keep_read_before("700199", 5000)
+    assert not accounts.account_dir("700199").exists()
+    assert accounts.read_before("700199") is None
+
+
 Path.read_text = _counting
 
 if __name__ == "__main__":

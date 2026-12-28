@@ -631,7 +631,7 @@ def _bought(c: TestClient, fan: int) -> dict:
     return r.json()
 
 
-def case_bought_check_reads_one_purchased_page_and_never_stamps_a_sync() -> None:
+def case_bought_check_reads_one_purchased_page_and_never_counts_as_a_sync() -> None:
     c, fan = _login(), 601
     c.post("/admin/vault/sends", json={
         "account_id": ACC, "fan_id": fan, "media_ids": [1101], "message_id": 110, "price_cents": 900})
@@ -647,7 +647,7 @@ def case_bought_check_reads_one_purchased_page_and_never_stamps_a_sync() -> None
     hist = body["history"]["by_media"]
     assert {k for k, v in hist.items() if v["was_purchased"]} == {"1101", "1102"} and "1103" not in hist, hist
     assert again["history"] == body["history"]
-    assert _sync_row(fan) is None, "a purchases-only read was stamped as a full sync"
+    assert _sync_row(fan)[:2] == (None, None), "a purchases-only read was stamped as a full sync"
     full = _Gallery()
     with _Using(full):
         assert _sync(c, fan).json()["synced"] is True
@@ -670,13 +670,55 @@ def case_bought_check_failure_cools_down() -> None:
     c, fan = _login(), 603
     fake = _Gallery(error=RuntimeError("OF said no"))
     with _Using(fake):
-        assert _bought(c, fan)["synced"] is False
+        failed = _bought(c, fan)
+        assert (failed["synced"], failed["cached"], failed["busy"]) == (False, False, False), failed
         _bought(c, fan)
         assert len(fake.calls) == 1, fake.calls
-        vault_sends_api._BOUGHT_NEXT[(ACC, fan)] = 0.0
+        assert _sync_row(fan) is None
+        vault_sends_api._BOUGHT_FAILED[(ACC, fan)] = 0.0
         fake.error = None
         assert _bought(c, fan)["synced"] is True
-    assert _sync_row(fan) is None
+
+
+def case_bought_check_with_no_parseable_row_fails_without_a_stamp() -> None:
+    import time
+
+    import vault_sends_api
+
+    c, fan = _login(), 608
+    fake = _Gallery([{"list": [{"id": 120, "price": 5, "media": []}, {"price": 5, "media": [{"id": 1201}]}],
+                      "hasMore": False}])
+    with _Using(fake):
+        body = _bought(c, fan)
+        assert (body["synced"], body["cached"]) == (False, False), body
+        assert _sync_row(fan) is None
+        assert time.monotonic() < vault_sends_api._BOUGHT_FAILED[(ACC, fan)]
+        assert _bought(c, fan)["cached"] is True and len(fake.calls) == 1, fake.calls
+
+
+def case_bought_check_without_a_session_user_fails() -> None:
+    c, fan = _login(), 609
+    fake = _Gallery()
+    fake.user_id = ""
+    with _Using(fake):
+        body = _bought(c, fan)
+    assert (body["synced"], body["cached"], body["busy"]) == (False, False, False), body
+    assert fake.calls == [] and _sync_row(fan) is None
+
+
+def case_bought_check_is_remembered_after_a_restart_even_with_nothing_bought() -> None:
+    import vault_sends_api
+
+    c, fan = _login(), 607
+    fake = _Gallery()
+    with _Using(fake):
+        assert _bought(c, fan)["synced"] is True
+        vault_sends_api._BOUGHT_FAILED.clear()
+        again = _bought(c, fan)
+        assert (again["cached"], again["busy"], len(fake.calls)) == (True, False, 1), (again, fake.calls)
+        asyncio.run(vault_sends_api._stamp_sync(
+            ACC, fan, bought_checked_at=datetime.utcnow() - vault_sends_api.SYNC_FRESH))
+        assert _bought(c, fan)["synced"] is True and len(fake.calls) == 2
 
 
 def case_bought_check_never_queues() -> None:
@@ -695,12 +737,14 @@ def case_bought_check_never_queues() -> None:
             if fake.calls:
                 break
             threading.Event().wait(0.05)
-        assert _bought(c, 605)["cached"] is True, "a second check on the same Creator waited or ran"
+        second = _bought(c, 605)
+        assert second["cached"] and second["busy"], "a second check on the same Creator waited or ran"
+        assert _sync_row(605) is None
         gate.set()
         t.join(15)
         assert first[0]["synced"] is True and len(fake.calls) == 1, (first, fake.calls)
         with patch.object(of_pacing, "cooling", lambda _aid: True):
-            assert _bought(c, 605)["cached"] is True
+            assert _bought(c, 605)["busy"] is True
         assert len(fake.calls) == 1, fake.calls
         assert _bought(c, 605)["synced"] is True, "a skipped Fan must be checked later"
 

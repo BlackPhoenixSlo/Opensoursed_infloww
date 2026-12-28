@@ -66,7 +66,7 @@ const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
 
 async function lazilyPersisted() {
-  const queryClient = new QueryClient();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   const dehydrateOptions = vi.fn(() => ({}));
   const [unsubscribe, restored] = persistQueryClientLazily({
     queryClient, persister: createIdbPersister(), buster: "test", dehydrateOptions,
@@ -101,7 +101,7 @@ describe("rqPersister", () => {
     unsubscribe();
   });
 
-  it("hiding the tab saves at most once a minute", async () => {
+  it("hiding the tab saves at most once in 10 minutes", async () => {
     const { queryClient, unsubscribe } = await lazilyPersisted();
     queryClient.setQueryData(["a"], 1);
     setVisibility("hidden");
@@ -115,7 +115,7 @@ describe("rqPersister", () => {
     expect(puts).toHaveLength(1);
 
     setVisibility("visible");
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(600_000);
     setVisibility("hidden");
     await vi.advanceTimersByTimeAsync(0);
     expect(puts).toHaveLength(2);

@@ -119,4 +119,13 @@ privacy/*
 !privacy/privacy_ws.py
 !privacy/fixture_guard.py
 !privacy/secret_mask.py
+loyalfans/*
+!loyalfans/loyalfans_client.py
+!loyalfans/loyalfans_ids.py
+!loyalfans/loyalfans_poll.py
+!loyalfans/loyalfans_refused.py
+!loyalfans/loyalfans_session.py
+!loyalfans/loyalfans_shim.py
+!loyalfans/loyalfans_socket.py
+!loyalfans/loyalfans_thread.py
 **/*.har

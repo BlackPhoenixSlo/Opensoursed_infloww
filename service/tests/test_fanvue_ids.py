@@ -6,6 +6,7 @@ import _harness
 _harness.bootstrap()
 
 import sys  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 sys.path.insert(0, str(_harness._REPO_ROOT / "fanvue"))
 
@@ -65,6 +66,7 @@ def case_full_message_bucket_raises_and_never_spills_into_the_next_ms():
     assert fanvue_ids.message_aliases(A, [(_u(0x7000), ms + 1)]) == [base + 1500]
 
 
+@patch.object(fanvue_ids, "_clock", lambda: 0)
 def case_non_message_kinds_share_one_counter_per_creator():
     c, d = _u(0xc1), _u(0xd1)
     fan = fanvue_ids.to_alias(c, "fan", _u(0x101))
@@ -77,6 +79,20 @@ def case_non_message_kinds_share_one_counter_per_creator():
     assert fanvue_ids.to_alias(d, "post", _u(0x104)) == 100_000_000_000_000
     assert fanvue_ids.to_uuid(c, "media", media) == _u(0x102)
     assert fanvue_ids.to_uuid(d, "post", 100_000_000_000_000) == _u(0x104)
+
+
+def case_a_creator_with_counter_aliases_counts_on_from_her_top_whatever_the_clock_says():
+    c = _u(0xc7)
+    with patch.object(fanvue_ids, "_clock", lambda: 1_800_000_000.9):
+        first = fanvue_ids.to_alias(c, "fan", _u(0x171))
+    assert first == 101_800_000_000_000, first
+    for n, now in enumerate((0, 1_700_000_000, 1_900_000_000), 1):
+        with patch.object(fanvue_ids, "_clock", lambda: now):
+            assert fanvue_ids.to_alias(c, "post", _u(0x171 + n)) == first + n
+    year_9999 = 253_402_300_799
+    with patch.object(fanvue_ids, "_clock", lambda: year_9999):
+        last = fanvue_ids.to_alias(_u(0xc8), "fan", _u(0x171))
+    assert first < last < min(fanvue_ids.COUNTER_HI, 2 ** 53), last
 
 
 def case_unknown_and_wrong_kind_alias_raise():

@@ -282,6 +282,8 @@ async def _scrape_after_blast(account_id: str, fan_id: int, *, blasted: bool | N
 
 
 async def enqueue_fan_scrape(account_id: str, fan_id: int, source: str, *, peek_only: bool = False) -> bool:
+    if platforms.early_kind_refusal(account_id, "scrape_fan"):
+        return False
     key = (str(account_id), int(fan_id))
     clicked_at = _fan_scrape_claims.get((*key, "click"))
     if clicked_at is not None and time.monotonic() - clicked_at < _FAN_SCRAPE_DEDUP_S:
@@ -403,7 +405,7 @@ async def _dispatch_inbound(account_id: str, fan_id: int, message_id: int) -> No
         log.debug("w7_skip_dedup account=%s kind=%s fan=%s", account_id, kind, fan_id)
         ax.wake_supervisor()
         return
-    if refused := burst_refusal(account_id, fan_id):
+    if refused := platforms.early_kind_refusal(account_id, kind) or burst_refusal(account_id, fan_id):
         log.info("w7_skip_refused account=%s fan=%s kind=%s reason=%s", account_id, fan_id, kind, refused)
         return
 
@@ -423,6 +425,8 @@ _FULL_AI_PENDING_S = 86400.0
 
 
 async def _full_ai_hook(account_id: str, fan_id: int, message_id: int) -> None:
+    if platforms.early_kind_refusal(account_id, "full_ai_chat"):
+        return
     try:
         rule_id = await ax.enabled_rule_id(account_id, "full_ai_chat")
         if rule_id is None:

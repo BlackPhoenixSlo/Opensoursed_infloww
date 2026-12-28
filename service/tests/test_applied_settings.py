@@ -52,10 +52,12 @@ PROMPT = "Fixture translator prompt, never shown to a chatter"
 ALL_OPT_IN = ["/growth/auto-funnel", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-reply",
               "/growth/auto-story", "/growth/gen-info"]
 
-FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True}
+FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "loyalfans_manager": True,
+                 "privacy_manager": True}
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
 FANVUE_OFF = {**FLAGS_DEFAULT, "fanvue_manager": False}
 PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}
+LOYALFANS_OFF = {**FLAGS_DEFAULT, "loyalfans_manager": False}
 NOTE = {"default_fan_note": DEFAULT_FAN_NOTE, "fan_note_ai_labels": dict(NOTE_LABEL_FACTS)}
 NO_LAYOUT = {"creator_cols": None}
 
@@ -367,9 +369,24 @@ def case_privacy_manager_is_on_unless_the_agency_stored_it_false():
         _put(OWNER_A, "flags", {})
 
 
+def case_loyalfans_manager_is_on_unless_the_agency_stored_it_false():
+    _put(OWNER_A, "flags", {"loyalfans_manager": False})
+    try:
+        assert _applied(OWNER_A)["flags"] == LOYALFANS_OFF
+        assert _applied(CHATTER_A)["flags"] == LOYALFANS_OFF
+        assert _applied(OWNER_B)["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB, "creator_b")["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB)["flags"] == LOYALFANS_OFF
+        _put(OWNER_A, "flags", {"loyalfans_manager": True})
+        assert _applied(OWNER_A)["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB)["flags"] == FLAGS_DEFAULT
+    finally:
+        _put(OWNER_A, "flags", {})
+
+
 def case_a_stored_invalid_flag_reads_as_missing():
     fx.store_blob(IDS["agency_a_owner"], "flags", {"fansly_manager": "yes", "fanvue_manager": "no", "leak_tracker": "no",
-                                                   "privacy_manager": "no"})
+                                                   "loyalfans_manager": "no", "privacy_manager": "no"})
     try:
         assert _applied(OWNER_A)["flags"] == FLAGS_DEFAULT
     finally:

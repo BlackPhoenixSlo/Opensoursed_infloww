@@ -84,6 +84,8 @@ COPY fanvue/fanvue_chats.py fanvue/fanvue_client.py fanvue/fanvue_dm.py fanvue/f
      fanvue/fanvue_shim.py fanvue/fanvue_subscribers.py fanvue/fanvue_vault.py fanvue/fanvue_webhook.py fanvue/
 COPY privacy/privacy_client.py privacy/privacy_shim.py privacy/privacy_ws.py \
      privacy/fixture_guard.py privacy/secret_mask.py privacy/
+COPY loyalfans/loyalfans_client.py loyalfans/loyalfans_ids.py loyalfans/loyalfans_poll.py loyalfans/loyalfans_refused.py \
+     loyalfans/loyalfans_session.py loyalfans/loyalfans_shim.py loyalfans/loyalfans_socket.py loyalfans/loyalfans_thread.py loyalfans/
 # After the last .py COPY, for the same reason.
 RUN python -m compileall -q .
 

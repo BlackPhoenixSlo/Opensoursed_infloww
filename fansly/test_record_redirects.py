@@ -520,6 +520,93 @@ def saved_secret_table(fails):
     check(time.perf_counter() - t0 < 5, f"masking long runs stays linear: {time.perf_counter() - t0:.1f}s", fails)
 
 
+def cookie_and_adt_table(fails):
+    cookie, pk, sk = "cookie-value-000000001", "PKsynthetic/0003+Zq", "SKsynthetic/0004+Zq"
+    rec = record.Recorder(Path(tempfile.mkdtemp(dir=TMP.name)), verbose=False, gate_ports=NO_GATE)
+    rec.write(rec.f_http, {"url": HOME, "headers": {"Cookie": f"session_id={cookie}"},
+                           "body": json.dumps({"user": {"adt": {"pk": pk, "sk": sk}}})})
+    rec.write(rec.f_http, {"url": HOME, "body": f"copies {cookie} {pk} {sk}"})
+    rec.close()
+    raw = (rec.out / "http.jsonl").read_text()
+    left = [n for n, v in {"cookie": cookie, "pk": pk, "sk": sk}.items() if v in raw]
+    check(not left, f"one row teaches its cookie and its adt values, left in clear: {left}", fails)
+
+
+def loyalfans_secret_table(fails):
+    tok, pk, sk = "lfTok-0123456789_abcdefghijklmnopqrstuvwxyzABCDEF", "PKsynthetic/0001+Zq", "SKsynthetic/0002+Zq"
+    me = {"response": {"user": {"uid": "u1", "user_type": "model"}, "appliance_status": 1,
+                       "adt": {"region": {"n": {"m": 1}}, "pk": pk, "sk": sk}}}
+    flat = json.dumps(me)
+    slashed = flat.replace("/", "\\/")
+    ws = f"wss://interact.loyalfans.com/socket.io/?EIO=4&transport=websocket&token={tok}"
+    api = f"https://{record.API_HOST}/api/v1/auth/user/me"
+    bodies = {"flat": flat, "slashed": slashed, "nested": json.dumps({"n": flat}),
+              "twice": json.dumps({"n": json.dumps({"n": slashed})})}
+    out = Path(tempfile.mkdtemp(dir=TMP.name))
+    rec = record.Recorder(out, verbose=True, gate_ports=NO_GATE)
+
+    class BodyCDP(FakeCDP):
+        async def send(self, method, params=None, session_id=None, timeout=10.0):
+            rid = (params or {}).get("requestId")
+            if rid == "b64":
+                return {"body": base64.b64encode(flat.encode()).decode(), "base64Encoded": True}
+            return {"body": bodies.get(rid, "{}"), "base64Encoded": False}
+
+    def request(rid, headers=None, post=None):
+        return [("Network.requestWillBeSent", {"requestId": rid, "type": "XHR", "request": {
+                    "url": api, "method": "POST", "headers": headers or {}, "postData": post}}),
+                ("Network.responseReceived", {"requestId": rid, "type": "XHR", "hasExtraInfo": False, "response": {
+                    "status": 200, "headers": {}, "mimeType": "application/json"}}),
+                ("Network.loadingFinished", {"requestId": rid})]
+    events = [
+        *request("EARLY", post=f"copy {pk} " + sk.replace("/", "\\/")),
+        *[e for rid in (*bodies, "b64") for e in request(rid)],
+        *request("BEAR", {"authorization": f"Bearer {tok}", "cookie": f"NEXOSESSION={tok}; lang=en"}),
+        *request("LATE", post=json.dumps({"copy": sk, "q": urllib.parse.quote(pk, safe="")})),
+        ("Target.attachedToTarget", {"targetInfo": {"type": "page", "url": ws}}),
+        ("Network.webSocketCreated", {"requestId": "W1", "url": ws}),
+        rws(ws), rws(ws, redirect={"status": 302, "headers": {"location": ws}}, redirect_extra=False),
+        resp(200, has_extra=False), FINISHED]
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        async def go():
+            for method, params in events:
+                await record.handle(BodyCDP(), rec, method, params, SID)
+        asyncio.run(go())
+        rec.close()
+        record.summarize(out)
+    files = {p.name: p.read_text() for p in out.iterdir()}
+    creds = files.pop("credentials.jsonl")
+    everywhere = {**files, "stdout": buf.getvalue()}
+    for name, v in {"token": tok, "pk": pk, "sk": sk}.items():
+        forms = {v, v.replace("/", "\\/"), v.replace("/", "\\\\/"), urllib.parse.quote(v, safe="")}
+        bad = [f for f, text in everywhere.items() if any(x in text for x in forms)]
+        check(not bad, f"loyalfans {name} absent from every output, found in {bad}", fails)
+    check(tok in creds and "synthetic" not in creds, f"loyalfans credentials hold the bearer and no adt: {creds}", fails)
+    rows = [json.loads(ln) for ln in files["http.jsonl"].splitlines()]
+    saved = [r["body"] for r in rows if "adt" in (r.get("body") or "")]
+    blank = json.loads(flat.replace(pk, "***").replace(sk, "***"))
+    check(len(saved) == 4 and json.loads(saved[0]) == blank and json.loads(json.loads(saved[2])["n"]) == blank,
+          f"loyalfans me body keeps the rest: {saved}", fails)
+    check("***" in [r["body"] for r in rows if r.get("bodyBase64")], "loyalfans base64 me body dropped whole", fails)
+    for label, text in {"assign": "NEXOSESSION=s3cr-t; a=b", "json": '{"NEXOSESSION": "s3cr-t", "a": 1}',
+                        "nested": json.dumps({"n": '{"NEXOSESSION": "s3cr-t"}'}), "encoded": "c=NEXOSESSION%3Ds3cr-t%3B",
+                        "pair": '{"name": "NEXOSESSION", "value": "s3cr-t"}',
+                        "quoted": 'NEXOSESSION="s3cr-t"; a=b', "single quoted": "NEXOSESSION='s3cr-t'; a=b",
+                        "nested quoted": json.dumps({"n": json.dumps({"c": 'NEXOSESSION="s3cr-t"; a=b'})}),
+                        "adt after an object": '{"adt":{"region":{"n":1},"pk":"s3cr-t","sk":"s3cr-t"}}',
+                        "nested adt after an object": json.dumps({"n": '{"adt":{"region":{"n":1},"pk":"s3cr-t"}}'}),
+                        "short adt": '{"adt": {"sk": "s3cr-t", "pk": null}}', "cut adt": '{"adt":{"pk":"s3cr-t'}.items():
+        got = record.mask_text(text)
+        check("s3cr-t" not in got and "***" in got, f"loyalfans {label} masked: {got}", fails)
+    check(record.mask_text('{"pk": "plain", "adt": {"sk": "x"}}') == '{"pk": "plain", "adt": {"sk": "***"}}',
+          "a pk outside adt stays", fails)
+    t0 = time.perf_counter()
+    for unit in ('"adt":{', '"adt":', "NEXOSESSION", 'NEXOSESSION="', 'NEXOSESSION=\\', '"adt":{"pk":"', '"adt":{"pk":"x",', "\\"):
+        record.mask_text(unit * 20000)
+    check(time.perf_counter() - t0 < 5, f"loyalfans masking stays linear: {time.perf_counter() - t0:.1f}s", fails)
+
+
 FORM_SECRETS = {"code": "Code=otp-code-0001", "otp": "otp=otp-code-0002", "2fa": "2fa_code=otp-code-0003",
                 "url code": "code=oauth-code-0004", "meta": "csrf-meta-0005", "meta reversed": "csrf-meta-0006",
                 "input": "csrf-input-0007", "js": "csrf-js-0008", "escaped meta": "csrf-esc-0009",
@@ -700,6 +787,8 @@ def main() -> int:
     header_mask_table(fails)
     stdout_table(fails)
     saved_secret_table(fails)
+    cookie_and_adt_table(fails)
+    loyalfans_secret_table(fails)
     redirect_extra_after(fails)
     redirect_extra_before(fails)
     redirect_extra_late(fails)

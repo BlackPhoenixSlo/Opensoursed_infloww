@@ -284,6 +284,20 @@ describe("a live event in the money rail", () => {
   });
 });
 
+describe("a tip without words", () => {
+  const tip = { text: "", isTip: true, price: undefined, media: [] };
+
+  it.each([[1, "💰 Tip $1"], [12.5, "💰 Tip $12.50"], [undefined, "💰 Tip"]] as const)("of %s says %s", (tipAmount, want) => {
+    renderOn("loyalfans", bubble({ ...tip, tipAmount }));
+    expect(screen.getByText(want)).toBeTruthy();
+  });
+
+  it("with words shows only the words", () => {
+    renderOn("loyalfans", bubble({ ...tip, text: "for you", tipAmount: 1 }));
+    expect(screen.queryByText(/💰 Tip/)).toBeNull();
+  });
+});
+
 describe("unsend title", () => {
   it.each(PLATFORMS.map((p) => p.key as string).concat(UNKNOWN_PLATFORM))("%s names OF's window only where it applies", (platform) => {
     renderOn(platform, (

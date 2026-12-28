@@ -25,6 +25,8 @@ def test_slim_worktree_excludes_heavy_dirs_and_links_deps(tmp_path: Path):
     (main / "app/public/privacy-mirror/big.html").write_bytes(b"b" * 50_000)
     (main / "app/public/fansly-mirror").mkdir(parents=True)
     (main / "app/public/fansly-mirror/big.html").write_bytes(b"c" * 50_000)
+    (main / "app/public/loyalfans-mirror").mkdir(parents=True)
+    (main / "app/public/loyalfans-mirror/big.html").write_bytes(b"e" * 50_000)
     (main / "web/public").mkdir(parents=True)
     (main / "web/public/img.webp").write_bytes(b"d" * 50_000)
     (main / "docs/screenshots").mkdir(parents=True)
@@ -55,6 +57,7 @@ def test_slim_worktree_excludes_heavy_dirs_and_links_deps(tmp_path: Path):
     assert not (wt / "app/public/of-mirror/big.html").exists()
     assert not (wt / "app/public/privacy-mirror/big.html").exists()
     assert not (wt / "app/public/fansly-mirror/big.html").exists()
+    assert not (wt / "app/public/loyalfans-mirror/big.html").exists()
     assert not (wt / "web/public/img.webp").exists()
     assert not (wt / "docs/screenshots/shot.png").exists()
 

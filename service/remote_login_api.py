@@ -31,7 +31,7 @@ class _StartBody(BaseModel):
         '"infloww" (Inflowwww proxy), "none" (server IP) or "custom" (proxy_label); bound to the account after the '
         'login. Default: "custom" when proxy_label is given, else the Inflowwww proxy when the relay has one, else none; '
         'either default leaves a custom proxy the account is on bound, and the job reports that proxy. '
-        'Fansly and Privacy accept proxy selection during Cell intake'))
+        'Fansly, Privacy and LoyalFans accept proxy selection during Cell intake'))
     proxy_label: str = Field("", description="Registry label of a custom proxy")
     nickname: str | None = None
     make_active: bool = True

@@ -167,7 +167,7 @@ describe("nativeAutomationNotice", () => {
   it("only Fanvue lists native triggers, the four its Relay skips on", () => {
     expect(Object.fromEntries(PLATFORMS.map((p) => [p.key, [...p.nativeTriggers]]))).toEqual({
       onlyfans: [], fansly: [], fanvue: ["send_welcome", "expiry_message", "resubscribe_message", "purchase_followup"],
-      privacy: [],
+      privacy: [], loyalfans: [],
     });
   });
 

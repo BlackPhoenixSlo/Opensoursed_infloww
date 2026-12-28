@@ -53,6 +53,7 @@ describe("Front door", () => {
 
 const h = (o: Record<string, string> = {}) => new Headers(o);
 const FANVUE = "12345678-9abc-def0-1234-56789abcdef0";
+const LOYALFANS = "Made_UP-creatorUid00000000000000000000000001";
 
 describe("routeOf", () => {
   it.each([
@@ -115,6 +116,15 @@ describe("routeOf", () => {
     expect(accountOf("/admin/accounts/1", h())).toBe("1");
   });
 
+  it("finds a LoyalFans uid in the path with its case kept, never a sub-path word", () => {
+    for (const path of [`/admin/accounts/${LOYALFANS}`, `/admin/messages/${LOYALFANS}/1500000000000001`,
+      `/admin/ingest/transactions/${LOYALFANS}/run`]) {
+      expect([path, routeOf(path, h()), accountOf(path, h())]).toEqual([path, "account", LOYALFANS]);
+    }
+    expect(accountOf("/admin/accounts/made-up-sub-path", h())).toBeNull();
+    expect(routeOf("/api/of/v2/chats", h({ "X-Account-Id": LOYALFANS }))).toBe("account");
+  });
+
   it("keeps ids above 2^53 as strings", () => {
     expect(accountOf("/admin/messages/900539700124344321/x", h())).toBe("900539700124344321");
   });
@@ -139,6 +149,7 @@ describe("extra OI_ACCOUNT_PATHS", () => {
     expect(routeOf("/admin/handoffs/80000112", h())).toBe("account");
     expect(accountOf("/admin/handoffs/80000112/h1/seen", h())).toBe("80000112");
     expect(accountOf(`/admin/x/notes/${FANVUE}/`, h())).toBe(FANVUE);
+    expect(accountOf(`/admin/x/notes/${LOYALFANS}/`, h())).toBe(LOYALFANS);
     expect(routeOf("/admin/handoffsx/80000112", h())).toBeNull();
     expect(routeOf("/admin/Bad/80000112", h())).toBeNull();
     expect(routeOf("/admin/handab/80000112", h())).toBeNull();

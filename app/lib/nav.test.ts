@@ -2,12 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Users } from "lucide-react";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
+const plan = vi.hoisted(() => ({ rows: [] as { id: string; via?: string }[] }));
+vi.mock("@/lib/loyalfans-mirror-pages", async () => {
+  const fs = await import("node:fs");
+  plan.rows = JSON.parse(fs.readFileSync(`${__dirname}/../../fansly/capture/mirror_plan.loyalfans.json`, "utf8"));
+  return { LOYALFANS_MIRROR_PAGES: Object.fromEntries(plan.rows.map((r) => [r.id, r.id])) };
+});
 
 import {
   AUTOMATION_PAGES,
   CHATTER_OPT_IN_PAGES,
   FANSLY_NAV,
   FANVUE_NAV,
+  LOYALFANS_NAV,
   PERMISSION_PAGES,
   MANAGER_GROUP,
   PLATFORM_NAV,
@@ -518,7 +525,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     }
     for (const href of ["/full-ai-chatter", "/ai-rules"]) {
       for (const p of Object.keys(PLATFORM_NAV) as (keyof typeof PLATFORM_NAV)[]) {
-        expect(isPlatformPage(p, href), `${p} ${href}`).toBe(p !== "fanvue");
+        expect(isPlatformPage(p, href), `${p} ${href}`).toBe(p !== "fanvue" && p !== "loyalfans");
       }
     }
   });
@@ -546,6 +553,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
   it("firstPage: the first built page that is not a window", () => {
     expect(firstPage("onlyfans")).toBe("/");
     expect(firstPage("fansly")).toBe("/growth/scripts");
+    expect(firstPage("loyalfans")).toBe("/creators");
   });
 
   it("privacy.com.br draws its Manager group, Fansly's built pages and Full AI Chat over the common nav; a switch lands on the first unflagged page", () => {
@@ -555,6 +563,13 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     ]);
     expect(sidebarFor("privacy")[0]).toBe(PRIVACY_NAV[0]);
     expect(firstPage("privacy")).toBe("/growth/scripts");
+  });
+
+  it("LoyalFans draws its Manager group and Messages Pro over the common nav: scripts, vault and Full AI Chat are not built for it", () => {
+    expect(sidebarFor("loyalfans")[0]).toBe(LOYALFANS_NAV[0]);
+    expect(outline(sidebarFor("loyalfans")).slice(1)).toEqual([
+      "Messages Pro", "—", "Creators: Manage creators / Custom proxy / Leak tracker", "Employees: Manage employees / Shift schedule",
+    ]);
   });
 
   it("a built page privacy.com.br shares with another Platform belongs to neither, so opening it keeps privacy.com.br", () => {
@@ -652,6 +667,111 @@ describe("Privacy Manager nav (PRIVACY_NAV)", () => {
     expect(outline(visibleSidebar(sidebarFor("privacy"), { ...OWNER, flags: on }))[0]).toBe(
       `Privacy Manager: ${PRIVACY_MANAGER.map(([label]) => label).join(" / ")}`,
     );
+  });
+});
+
+describe("LoyalFans Manager nav (LOYALFANS_NAV)", () => {
+  const LOYALFANS_MANAGER: [string, string, string][] = [
+    ["Home", "home", "/of-manager/home"],
+    ["Messages", "messages", "/of-manager/messages"],
+    ["Media Cloud", "home/state-media-cloud", "/of-manager/vault"],
+    ["Mass message statistics", "mass-message-statistics", "/of-manager/statistics"],
+    ["Schedule", "schedule", "/of-manager/queue"],
+    ["Fans", "fans", "/of-manager/collections"],
+    ["Manage labels", "manage-labels", "/of-manager/profile"],
+    ["Analytics", "analytics", "/of-manager/statistics"],
+    ["Promotional campaigns", "subscription-discounts", "/growth/profile-promotion"],
+    ["Video store", "store", "/of-manager/vault"],
+    ["Image store", "image-store", "/of-manager/vault"],
+    ["Audio store", "audio-store", "/of-manager/vault"],
+    ["Referrals", "referrals", "/of-manager/statements"],
+    ["Settings", "settings", "/of-manager/settings"],
+    ["Earnings", "settings/earnings", "/of-manager/statements"],
+  ];
+  const LABELS = LOYALFANS_MANAGER.map(([label]) => label);
+  const PLAN = plan.rows;
+  const on = { ...NO_FLAGS, loyalfans_manager: true };
+  const entries = (f: Parameters<typeof visibleSidebar>[1]) =>
+    visibleSidebar(LOYALFANS_NAV, f).flatMap((n) => (isGroup(n) ? n.children.map((c) => c.label) : []));
+
+  it("is one group in LoyalFans' menu order, every entry a page of the Mirror plan, then Messages Pro", () => {
+    expect(outline(LOYALFANS_NAV)).toEqual([`LoyalFans Manager: ${LABELS.join(" / ")}`, "Messages Pro"]);
+    const ids = new Set(PLAN.map((r) => r.id));
+    expect(LOYALFANS_MANAGER.map(([, id]) => id).filter((id) => !ids.has(id))).toEqual(["settings"]);
+  });
+
+  it("each entry is flagged loyalfans_manager and answers to its OnlyFans counterpart's Permission page, on its route and below it", () => {
+    for (const [label, id, permission] of LOYALFANS_MANAGER) {
+      const href = `/loyalfans-manager/${id}`;
+      expect(findNavLink(href)).toMatchObject({ label, flag: "loyalfans_manager", permission });
+      expect(PERMISSION_PAGES.has(permission)).toBe(true);
+      const others = new Set([...PERMISSION_PAGES].filter((p) => p !== permission));
+      expect(entries({ chatterOnly: true, grantedPages: others, flags: on })).not.toContain(label);
+      for (const path of [href, `${href}/state-x`]) {
+        expect(deniedPage(path, others)).toBe(permission);
+        expect(deniedPage(path, new Set([permission]))).toBeNull();
+        expect(deniedPage(path, null)).toBeNull();
+      }
+    }
+  });
+
+  it("flag off hides every entry; flag on with Role enforcement off shows them all", () => {
+    expect(entries({ ...OWNER, flags: NO_FLAGS })).toEqual([]);
+    expect(entries({ ...OWNER, flags: on })).toEqual(LABELS);
+  });
+
+  it("Promotional campaigns is hidden from a Chatter, granted or not, like OnlyFans' Profile promotion", () => {
+    const labels = LABELS.filter((l) => l !== "Promotional campaigns");
+    expect(entries({ chatterOnly: true, grantedPages: null, flags: on })).toEqual(labels);
+    expect(entries({ chatterOnly: true, grantedPages: new Set(PERMISSION_PAGES), flags: on })).toEqual(labels);
+  });
+
+  it("a state reached through another plan row answers to that row's Permission page", () => {
+    const ids = new Set(PLAN.map((r) => r.id));
+    const answers = (id: string) => deniedPage(`/loyalfans-manager/${id}`, new Set());
+    const rows = PLAN.flatMap((r) => (r.via && ids.has(r.via) ? [[r.id, r.via] as const] : []));
+    expect(rows.length).toBeGreaterThan(15);
+    expect(rows.filter(([id, via]) => answers(id) !== answers(via))).toEqual([]);
+    expect(answers("home/state-media-cloud-folder")).toBe("/of-manager/vault");
+    expect(answers("home/state-mass-message-price")).toBe("/of-manager/messages");
+    expect(answers("home/state-mass-message")).toBe("/of-manager/messages");
+    expect(answers("home/state-story-viewer")).toBe("/of-manager/home");
+  });
+
+  it("every page of the Mirror plan answers to a real Permission page, so a link inside the frame opens for a role that has it", () => {
+    const denied = PLAN.map((r) => deniedPage(`/loyalfans-manager/${r.id}`, new Set()));
+    expect(denied.filter((p) => !p || !PERMISSION_PAGES.has(p))).toEqual([]);
+  });
+
+  it.each([
+    ["notifications", "/of-manager/notifications"],
+    ["settings/earnings/payout-method", "/of-manager/bank"],
+    ["settings/earnings/statements", "/of-manager/statements"],
+    ["settings/forms/w8ben", "/of-manager/bank"],
+    ["analytics/referrals", "/of-manager/statements"],
+    ["%70ayout", "/of-manager/statements"],
+  ])("%s, outside the menu, answers to %s", (id, permission) => {
+    expect(deniedPage(`/loyalfans-manager/${id}`, new Set(["/of-manager/home", "/of-manager/settings", "/of-manager/statistics"]))).toBe(permission);
+  });
+
+  it("an unknown page is denied to an enforced role; the bare address is not", () => {
+    for (const id of ["nope", "__proto__", "%E0%A4%A"]) expect(deniedPage(`/loyalfans-manager/${id}`, new Set(PERMISSION_PAGES))).toBe("/loyalfans-manager");
+    expect(deniedPage("/loyalfans-manager", new Set())).toBeNull();
+  });
+
+  it("flag off leaves Messages Pro alone; no other Platform's menu holds a LoyalFans entry", () => {
+    expect(outline(visibleSidebar(LOYALFANS_NAV, { ...OWNER, flags: NO_FLAGS }))).toEqual(["Messages Pro"]);
+    for (const [p, nodes] of Object.entries(PLATFORM_NAV)) {
+      expect(outline(nodes).join().includes("LoyalFans"), p).toBe(p === "loyalfans");
+    }
+  });
+
+  it("every Mirror page belongs to LoyalFans alone, in the menu or not", () => {
+    for (const path of ["/loyalfans-manager", ...PLAN.map((r) => `/loyalfans-manager/${r.id}`)]) {
+      expect(platformOfPath(path), path).toBe("loyalfans");
+      expect(isPlatformPage("onlyfans", path), path).toBe(false);
+    }
+    expect(platformOfPath("/loyalfans-manager-x")).toBeNull();
   });
 });
 

@@ -24,6 +24,7 @@ import { notifyWarmer } from "@/hooks/notifyWarmer";
 import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
+import { DRAWER_MEDIA, fanChatMediaQuery } from "@/hooks/fanChatMediaQuery";
 import { useFan } from "@/hooks/useFan";
 import { boughtTargets, useIdleFanBought } from "@/hooks/useIdleFanBought";
 import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
@@ -110,6 +111,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     [arrival, profileQ.data, arrivalFanQ.data],
   );
 
+  const warmDrawer = useCallback((accountId: string, fanId: FanId) => {
+    const row = accountRows(accountId);
+    if (rowCan(row, "fan_profile")) void qc.prefetchQuery({ ...ofUserQuery(accountId, fanId, "background"), staleTime: Infinity });
+    if (rowCan(row, "chat_media")) void qc.prefetchInfiniteQuery(fanChatMediaQuery(accountId, fanId, DRAWER_MEDIA));
+  }, [accountRows, qc]);
   const handleSelect = useCallback((sel: FanListSelection, start: OpenStart | null = "click") => {
     const msg = new URL(window.location.href).searchParams.get("msg");
     if (deepLink && !(sel.accountId === deepLink.accountId && sameUserId(sel.fanId, deepLink.fanId))) {
@@ -118,10 +124,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     }
     if (start && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
       chatOpenStart(sel.accountId, sel.fanId, start, threadCached(qc.getQueryData(["messages", sel.accountId, sel.fanId])));
+      if (desktop) warmDrawer(sel.accountId, sel.fanId);
     }
     if (start === "press") pressHold.set(true);
     dispatchSelection(start === "press" ? { type: "press", sel, msg } : { type: "select", sel });
-  }, [deepLink, selected, qc, pressHold]);
+  }, [deepLink, selected, qc, pressHold, desktop, warmDrawer]);
   useEffect(() => {
     if (deepLink) chatOpenStart(deepLink.accountId, deepLink.fanId, "link", threadCached(qc.getQueryData(["messages", deepLink.accountId, deepLink.fanId])));
     return chatOpenAbandon;
@@ -149,7 +156,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { tabs: fanTabs, open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
-  useIdleFanBought(boughtTargets(selected, fanTabs, (id) => {
+  useIdleFanBought(selected, boughtTargets(selected, fanTabs, (id) => {
     const row = accountRows(id);
     return !!row && accountPlatform(row) === "onlyfans" && rowCan(row, "media_files") === true;
   }));

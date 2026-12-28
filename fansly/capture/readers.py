@@ -5,7 +5,8 @@ import re
 import time
 import urllib.parse
 
-from store import write_json
+from policy import proved_fan
+from store import UID_RE, write_json
 
 
 def unread_from_groups(body: dict):
@@ -177,8 +178,8 @@ def write_unread(g, obs) -> None:
     g.counts["groups_observations"] += 1
 
 
-def _set_identity(g, role: str, ident: dict) -> None:
-    g.found[role] = ident
+def _set_identity(g, key: str, ident: dict) -> None:
+    g.found[key] = ident
     g._write_identities()
 
 
@@ -234,6 +235,88 @@ def privacy_stale(g, body, url) -> None:
         write_unread(g, obs)
 
 
+def loyalfans_identity(body):
+    outer = body.get("response") if isinstance(body, dict) else None
+    user = outer.get("user") if isinstance(outer, dict) else None
+    if not isinstance(user, dict):
+        return None
+    status, uid, slug, name = outer.get("appliance_status"), user.get("uid"), user.get("slug"), user.get("name")
+    kind = user.get("user_type")
+    role = "fan" if kind == "member" else "creator" if kind == "model" and type(status) is int and status == 1 else None
+    if not role or not all(isinstance(v, str) and v for v in (uid, slug)):
+        return None
+    return {"role": role, "username": slug, "displayName": name if isinstance(name, str) else "", "accountId": uid}
+
+
+def _loyalfans_me(g, body, url) -> None:
+    outer = body.get("response") if isinstance(body, dict) else None
+    adt = outer.get("adt") if isinstance(outer, dict) else None
+    if isinstance(adt, dict):
+        g.secrets["adt"].update(v for v in (adt.get("pk"), adt.get("sk")) if isinstance(v, str))
+    ident = loyalfans_identity(body)
+    if (expect := g.accounts.get("expect")) and isinstance(outer, dict) and isinstance(user := outer.get("user"), dict):
+        if user.get("uid") != expect["uid"] or ident and ident["role"] != expect["role"]:
+            g.wrong_account, g.denying = "the browser is signed in to another account than the session expects", True
+            return
+    if ident:
+        key = f"{ident['role']} {ident['accountId']} {ident['username']}"
+        if key not in g.found:
+            print(f"identity: {ident['role']}{', as expected' if expect else ''}", flush=True)
+        _set_identity(g, key, ident)
+
+
+def _loyalfans_unread(row):
+    partner, last = (row.get(k) if isinstance(row, dict) else None for k in ("partner", "last_message"))
+    uid = partner.get("uid") if isinstance(partner, dict) else None
+    if not isinstance(uid, str) or not UID_RE.fullmatch(uid) or not isinstance(last, dict) \
+            or type(row.get("read")) is not bool:
+        return None
+    seen_at_is_the_fans = last.get("own") is True
+    if seen_at_is_the_fans:
+        return uid, int(not row["read"])
+    if "seen_at" not in last or not isinstance(last["seen_at"], (dict, type(None))):
+        return None
+    return uid, int(not row["read"] or last["seen_at"] is None)
+
+
+def _whole_inbox(sent) -> bool:
+    try:
+        q = json.loads(sent)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(q, dict) and not any(v for k, v in q.items() if k not in ("limit", "all"))
+
+
+def _own_fan_row(rows, own_fan) -> bool | None:
+    pairs = [(p.get("uid"), p.get("slug")) for r in rows if isinstance(r, dict) and isinstance(p := r.get("partner"), dict)]
+    ours = [p for p in pairs if p[0] == own_fan["uid"] or str(p[1]).casefold() == own_fan["slug"].casefold()]
+    return all(p == (own_fan["uid"], own_fan["slug"]) for p in ours) if ours else None
+
+
+def loyalfans_inbox(body, sent, own_fan=None) -> dict:
+    rows = body.get("conversations") if isinstance(body, dict) and body.get("success") is True else None
+    if not isinstance(rows, list):
+        return {"groups": {}, "dropped": 1, "partial": True, "more": False}
+    groups, dropped = {}, 0
+    for uid, unread in filter(None, seen := [_loyalfans_unread(r) for r in rows]):
+        dropped += uid in groups
+        groups[uid] = max(unread, groups.get(uid, 0))
+    dropped += seen.count(None)
+    proof = _own_fan_row(rows, own_fan) if own_fan else None
+    return {"groups": groups, "dropped": dropped, "partial": dropped > 0 or not _whole_inbox(sent),
+            "more": bool(body.get("page_token")), **({} if proof is None else {"own_fan": proof})}
+
+
+def _loyalfans_inbox(g, body, url, sent) -> None:
+    fan = g.accounts.get("own_fan")
+    obs = loyalfans_inbox(body, sent, fan)
+    write_unread(g, obs)
+    if obs.get("own_fan") is False:
+        g.wrong_account, g.denying = "the inbox gives our own fan's handle or uid to another account", True
+    elif obs.get("own_fan"):
+        g.own_fan = proved_fan(fan, [obs])
+
+
 FANSLY_READERS = (
     ("/api/v1/account/me", "/api/v1/account/me*", _fansly_me),
     ("/api/v1/account", "/api/v1/account?ids=*", _fansly_accounts),
@@ -245,18 +328,23 @@ PRIVACY_READERS = (
     ("/chat/rooms", "/chat/rooms*", _privacy_rooms),
     ("/chat/rooms/unread-count", None, _privacy_unread_total),
 )
+LOYALFANS_READERS = (("/api/v1/auth/user/me", "/api/v1/auth/user/me*", _loyalfans_me),)
+LOYALFANS_POST_READERS = (("/api/v2/messages", "/api/v2/messages*", _loyalfans_inbox),)
 FRAME_READERS = {"privacy": privacy_stale}
 FENCE_READERS = {_privacy_rooms, _privacy_unread_total, privacy_stale}
 POLL_READER = _privacy_unread_total
-READERS = {"fansly": FANSLY_READERS, "fanvue": FANSLY_READERS, "mym": FANSLY_READERS, "privacy": PRIVACY_READERS}
+READERS = {"fansly": FANSLY_READERS, "fanvue": FANSLY_READERS, "mym": FANSLY_READERS, "privacy": PRIVACY_READERS,
+           "loyalfans": LOYALFANS_READERS}
+POST_READERS = {"loyalfans": LOYALFANS_POST_READERS}
 
 
 def response_patterns(site: str) -> list[str]:
-    return [pattern for _, pattern, _ in READERS.get(site, ()) if pattern]
+    return [pattern for _, pattern, _ in (*READERS.get(site, ()), *POST_READERS.get(site, ())) if pattern]
 
 
-def reader_for(site: str, path: str):
-    return next((read for p, _, read in READERS.get(site, ()) if p == path), None)
+def reader_for(site: str, path: str, method: str = "GET"):
+    rows = {"GET": READERS, "POST": POST_READERS}.get(method, {}).get(site, ())
+    return next((read for p, _, read in rows if p == path), None)
 
 
 def value_shape(v):

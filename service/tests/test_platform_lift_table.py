@@ -15,7 +15,8 @@ from side_effect_gate import (BROADCAST_CALLER_REFUSALS, BROADCAST_REFUSALS, LIV
 
 ROOT = Path(__file__).resolve().parents[2]
 PARITY_DOCS = {"fansly": ROOT / "fansly" / "FANSLY_PARITY_STATUS.md",
-               "privacy": ROOT / "privacy" / "PRIVACY_PARITY_STATUS.md"}
+               "privacy": ROOT / "privacy" / "PRIVACY_PARITY_STATUS.md",
+               "loyalfans": ROOT / "loyalfans" / "LOYALFANS_PARITY_STATUS.md"}
 DOC_HOST = {"fanvue": "fansly"}
 PARITY = PARITY_DOCS["fansly"]
 VERDICTS = Path(__file__).resolve().parent / "test_platform_kind_verdicts.py"

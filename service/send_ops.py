@@ -521,6 +521,14 @@ def pin_mass_proof(account: str, op: str, recipients: frozenset[str] | None) -> 
     return recipients if proof is not None and first == proof else None
 
 
+def pin_request_id(account: str, op: str, target: str, request_id: str) -> bool:
+    with contextlib.closing(_connect()) as db:
+        return db.execute("UPDATE send_ops SET result=json_set(coalesce(result, '{}'), '$.request_id', ?)"
+                          " WHERE account=? AND op_id=? AND target=? AND state='claimed'"
+                          " AND json_extract(result, '$.request_id') IS NULL",
+                          (request_id, str(account), op, str(target))).rowcount == 1
+
+
 def _digits(x: Any) -> bool:
     return isinstance(x, str) and x.isascii() and x.isdigit()
 
@@ -876,14 +884,17 @@ def _landed_message(db: sqlite3.Connection, account: str, op: str, target: str, 
 
 def heal_landed() -> int:
     # A synced row can't rebuild the composer digest (whole request body), so window + uniqueness is the evidence.
+    import platforms
+
     if _path is None:
         return 0
     healed = 0
     with contextlib.closing(_connect()) as db:
         ops = db.execute("SELECT account, op_id, target, coalesce(claimed_at, created_at), updated_at FROM send_ops"
-                         f" WHERE {_HELD} AND state='uncertain' AND kind='composer' AND upstream_id IS NULL").fetchall()
+                         f" WHERE {_HELD} AND state='uncertain' AND kind='composer' AND upstream_id IS NULL"
+                         " AND CASE WHEN json_valid(result) THEN json_extract(result, '$.request_id') END IS NULL").fetchall()
         for account, op, target, at, updated in ops:
-            if not (target.isascii() and target.isdigit()):
+            if not (target.isascii() and target.isdigit()) or not platforms.for_account(account).heals_sends_by_time:
                 continue
             if _landed_message(db, account, op, target, at) is None:
                 continue

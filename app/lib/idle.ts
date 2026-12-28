@@ -1,4 +1,7 @@
 export const USER_INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+export const IDLE_INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
+export const PREFETCH_QUIET_MS = 2_500;
+export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
 const MOVE_THROTTLE_MS = 250;
 const OPTS = { capture: true, passive: true } as const;
 
@@ -59,7 +62,7 @@ export function onIdle(cb: () => void, timeout: number): () => void {
 
 export function afterDelayThenIdle(ms: number, run: () => void): () => void {
   let cancelIdle: (() => void) | null = null;
-  const t = window.setTimeout(() => { cancelIdle = onIdle(run, 2000); }, ms);
+  const t = window.setTimeout(() => { cancelIdle = onIdle(run, PREFETCH_IDLE_TIMEOUT_MS); }, ms);
   return () => {
     window.clearTimeout(t);
     cancelIdle?.();

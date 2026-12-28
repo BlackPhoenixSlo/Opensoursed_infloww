@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from clickall import COLLECT, INERT, INERT_REAL, MODAL, PROBE, classify, exit_code, inert_for, signature, strict_state_failures, summarize
+from clickall import COLLECT, INERT, INERT_REAL, MODAL, PROBE, classify, exit_code, inert_for, signature, strict_state_failures, summarize, sweep, unjudged
 from mocks import mirror_pages
 
 
@@ -354,6 +354,70 @@ def test_modal_save_requires_successful_destination(monkeypatch, status, expecte
     row, = results.get_nowait()["rows"]
     assert row["label"] == "Save" and row["result"] == expected, row
     assert bool(strict_state_failures([row], ["desktop"])) == (status == 404)
+
+
+def test_a_slow_failed_answer_of_a_control_that_reacts_at_once_is_reported(monkeypatch):
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from queue import Queue
+    from threading import Lock, Thread
+
+    import clickall
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            missing = self.path == "/missing"
+            if missing: time.sleep(1)
+            self.send_response(404 if missing else 200); self.send_header("content-type", "text/html"); self.end_headers()
+            try: self.wfile.write(b"""<button onclick="this.style.width='99px'; fetch('/missing')">Go</button>""")
+            except OSError: pass
+
+        def log_message(self, *_): pass
+
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site); Thread(target=site.serve_forever, daemon=True).start()
+    monkeypatch.setattr(clickall, "BASE", f"http://127.0.0.1:{site.server_port}")
+    monkeypatch.setattr(clickall, "sign_in", lambda *_: None)
+    monkeypatch.setattr(clickall, "mirror_frame", lambda page, *_: page.main_frame)
+    monkeypatch.setattr(clickall, "new_context", lambda browser, _relay, **viewport: browser.new_context(**viewport))
+    jobs, results = Queue(), Queue(); jobs.put(("desktop", "home/index")); jobs.put(None)
+    clickall.worker(jobs, results, {}, Lock()); site.shutdown()
+    out = results.get_nowait()
+    assert [r["result"] for r in out["rows"]] == ["alive"]
+    assert any("404" in f and "/missing" in f for f in out["failures"]), out["failures"]
+
+
+@pytest.mark.parametrize(("error", "times", "want"), [
+    ('Navigation to "x" is interrupted by another navigation to "y"', 3, "opened"),
+    ("net::ERR_ABORTED at x", 1, "opened"),
+    ('Navigation to "x" is interrupted by another navigation to "y"', 4, "raised"),
+    ("net::ERR_CONNECTION_REFUSED at x", 1, "raised"),
+])
+def test_a_late_navigation_of_the_last_click_does_not_fail_the_next_controls(error, times, want):
+    import clickall
+
+    class Page:
+        left = times
+
+        def goto(self, *_a, **_k):
+            if self.left:
+                self.left -= 1
+                raise RuntimeError(error)
+            return "opened"
+
+        def wait_for_load_state(self, *_a, **_k): pass
+        def wait_for_timeout(self, _ms): pass
+
+    if want == "opened":
+        assert clickall.go(Page(), "x") == "opened"
+    else:
+        with pytest.raises(RuntimeError, match="interrupted|REFUSED"):
+            clickall.go(Page(), "x")
+
+
+def test_no_worker_and_no_judged_control_are_not_a_pass():
+    with pytest.raises(SystemExit) as e: sweep([("desktop", "home/index")], 0, None)
+    assert "--jobs" in str(e.value.code)
+    assert unjudged([row("alive"), {**row("unreachable"), "viewport": "phone"}], ["desktop", "phone"]) == ["phone: no control was judged"]
 
 
 def test_real_tree_flag_selects_the_real_inert_list_and_the_fixture_list_stays_the_default():

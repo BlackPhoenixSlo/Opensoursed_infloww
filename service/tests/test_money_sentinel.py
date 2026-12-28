@@ -395,6 +395,7 @@ NOT_MONEY = {
     "smart_lists_api.py": "one Creator's fans; spend rules refuse non-USD Creators (rules_refusal)",
     "audiences.py": "spend thresholds refuse non-USD Creators (usd_ledger)",
     "automations/nudge_online.py": "spend gates refuse non-USD Creators (usd_ledger)",
+    "revenue_tick.py": "one Creator's receipts that are not counted; only LoyalFans fills the amounts, always USD",
     "sales_amend.py": "moves one sale's credit; no money total",
     "sub_cohort.py": "one Creator's new subs' spend; per_model nulls usd for non-USD Creators (without_money)",
     "sales_archive.py": "single Creator's own sales archive, grouped by native currency (never sums across currencies or Creators)",
@@ -420,7 +421,7 @@ SUM_COUNTS = {
 PY_SUM_COUNTS = {
     "automations/full_ai_owned.py": 1, "automations/gen_info.py": 1,
     "fans.py": 3, "full_ai_revenue.py": 2, "lifecycle_message_config_api.py": 1, "link_metrics.py": 7,
-    "of_tracking_api.py": 6, "sales_archive.py": 2, "stats.py": 6, "stats_employees.py": 7, "stats_ops.py": 1, "stats_per_model.py": 13,
+    "of_tracking_api.py": 6, "revenue_tick.py": 1, "sales_archive.py": 2, "stats.py": 6, "stats_employees.py": 7, "stats_ops.py": 1, "stats_per_model.py": 13,
     "sub_cohort.py": 1, "vault_sends_api.py": 1,
 }
 _SUM = re.compile(r"func\.sum\(|SUM\(")

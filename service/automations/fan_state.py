@@ -10,6 +10,9 @@ from jsonsafe import load_dict
 
 
 def fan_state(fan: Fan | None, key: str) -> dict:
+    raw = fan.custom_fields if fan else None
+    if isinstance(raw, str) and key not in raw and "\\u" not in raw:
+        return {}
     value = _fan_state_all(fan).get(key)
     return value if isinstance(value, dict) else {}
 

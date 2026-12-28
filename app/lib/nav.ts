@@ -9,6 +9,7 @@ import {
   FileCheck,
   PenLine,
   Heart,
+  HeartHandshake,
   History,
   Images,
   Info,
@@ -38,7 +39,9 @@ import {
 } from "@/components/shell/inflowwIcons";
 import { MANAGER_PLATFORMS, type ManagerPlatform } from "@/lib/featureFlags";
 import { fanvueControl, greyOf, type ControlId, type ControlStatus } from "@/lib/fanvueControls";
+import { loyalfansMenu } from "@/lib/loyalfans-mirror-nav";
 import { DEFAULT_PLATFORM, PLATFORMS, platformRow, type Platform } from "@/lib/platformTable";
+import { isLoyalfansPath } from "@/lib/popoutRoute";
 import {
   AUTOMATION_PAGES,
   BUILT_PAGES_DATA,
@@ -88,7 +91,7 @@ export {
 };
 
 export {
-  fanDeepLinkHref, hasCreatorColumn, isFanvuePath, isPopoutRoute, onPopoutClick, openPopout,
+  fanDeepLinkHref, hasCreatorColumn, isFanvuePath, isLoyalfansPath, isPopoutRoute, onPopoutClick, openPopout,
   POPOUT_FEATURES, POPOUT_WINDOW, rendersAlone,
 } from "@/lib/popoutRoute";
 
@@ -171,27 +174,29 @@ export function withControls(links: NavLink[], resolve: (id: ControlId) => Contr
   });
 }
 
-const MANAGER_ICON: Record<ManagerPlatform, LucideIcon> = { fansly: Heart, fanvue: Leaf, privacy: ShieldCheck };
+const MANAGER_ICON: Record<ManagerPlatform, LucideIcon> = { fansly: Heart, fanvue: Leaf, loyalfans: HeartHandshake, privacy: ShieldCheck };
+
+const MANAGER_LINKS: Partial<Record<ManagerPlatform, NavLinkData[]>> = { loyalfans: loyalfansMenu() };
 
 const managerGroup = (p: ManagerPlatform): NavGroup => {
   const { group, links }: ManagerNavData = MANAGER_NAV_DATA[p];
-  return { label: group, icon: MANAGER_ICON[p], children: withControls(links) };
+  return { label: group, icon: MANAGER_ICON[p], children: withControls(MANAGER_LINKS[p] ?? links) };
 };
 
 export const MANAGER_GROUP = Object.fromEntries(MANAGER_PLATFORMS.map((p) => [p, managerGroup(p)])) as Record<ManagerPlatform, NavGroup>;
 
 const managerNav = (p: ManagerPlatform): NavNode[] => {
-  const { fullAi }: ManagerNavData = MANAGER_NAV_DATA[p];
-  return [MANAGER_GROUP[p], ...BUILT_PAGES, ...(fullAi ? [FULL_AI_GROUP] : [])];
+  const { fullAi, builtPages }: ManagerNavData = MANAGER_NAV_DATA[p];
+  const built = BUILT_PAGES.filter((n) => !builtPages || ("href" in n && builtPages.includes(n.href)));
+  return [MANAGER_GROUP[p], ...built, ...(fullAi ? [FULL_AI_GROUP] : [])];
 };
 
-export const PLATFORM_NAV = {
-  [DEFAULT_PLATFORM]: ONLYFANS_NAV,
-  ...Object.fromEntries(MANAGER_PLATFORMS.map((p) => [p, managerNav(p)])),
-} as Record<Platform, NavNode[]>;
+export const PLATFORM_NAV = Object.fromEntries(
+  PLATFORMS.map((p) => [p.key, p.key === DEFAULT_PLATFORM ? ONLYFANS_NAV : managerNav(p.key as ManagerPlatform)])) as Record<Platform, NavNode[]>;
 
 export const FANSLY_NAV = PLATFORM_NAV.fansly;
 export const FANVUE_NAV = PLATFORM_NAV.fanvue;
+export const LOYALFANS_NAV = PLATFORM_NAV.loyalfans;
 export const PRIVACY_NAV = PLATFORM_NAV.privacy;
 
 export const SIDEBAR: NavNode[] = [...ONLYFANS_NAV, { divider: true }, ...COMMON_NAV];
@@ -208,6 +213,7 @@ export function sidebarFor(platform: Platform, pathname = ""): NavNode[] {
 }
 
 export function isPlatformPage(platform: Platform, pathname: string): boolean {
+  if (isLoyalfansPath(pathname)) return PLATFORM_NAV[platform] === LOYALFANS_NAV;
   return navHrefs(PLATFORM_NAV[platform]).some((h) => under(pathname, h));
 }
 

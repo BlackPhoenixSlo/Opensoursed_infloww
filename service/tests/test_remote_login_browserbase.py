@@ -1126,6 +1126,93 @@ def case_enter_otp_one_attempt_cancel_and_form_scope():
     assert page.log == [("fill", "otp")], page.log
 
 
+_MOVED = ("https://phish.example/", "https://login.onlyfans.com/", "https://onlyfans.com.phish.example/",
+          "http://onlyfans.com/", "https://onlyfans.com:8443/", "about:blank")
+
+
+def case_otp_page_moved_before_typing_ends_the_job():
+    for moved in _MOVED:
+        page = _OtpPage()
+        page.url = ofl.HOME
+
+        def _steps(jid, page, statuses):
+            page.url = moved
+            assert client.post(f"/admin/login/remote/{jid}/otp", json={"code": GOOD_OTP}).status_code == 200
+
+        job, page, lines, statuses = _otp_login(_steps, page)
+        assert not [e for e in page.log if e[1].startswith("otp")], (moved, page.log)
+        assert page.otp_tries == [] and page.fields[ofl.OTP_FIELD].value == "", moved
+        assert job.state == rl.STATE_ERROR, (moved, job.state)
+        assert "refused to enter credentials outside OnlyFans" in job.error, (moved, job.error)
+        assert GOOD_OTP not in json.dumps(statuses) + "\n".join(lines), moved
+
+
+def case_otp_page_moved_after_typing_is_not_submitted():
+    for moved in _MOVED:
+        for kw, sent in (({"on_fill": True}, []), ({"on_click": True, "click_fails": True}, ["click"])):
+            page = _FormPage()
+            page.url = ofl.HOME
+
+            def _move():
+                page.url = moved
+
+            field = _OtpFormField(page.log, **{k: _move if k.startswith("on_") else v for k, v in kw.items()})
+            page.fields[ofl.OTP_FIELD] = field
+            err = _raises(rl.LoginFormError, rl._enter_otp, _job(state=rl.STATE_OTP), page, GOOD_OTP)
+            assert err.kind == "untrusted_origin", (moved, err.kind)
+            assert [e[0] for e in page.log if e[0] in ("click", "press")] == sent, (moved, page.log)
+
+
+def case_otp_page_moved_while_finding_the_button_is_not_clicked():
+    page = _FormPage()
+    page.url = ofl.HOME
+    field = _OtpFormField(page.log)
+    find = field.locator
+
+    def _locator(sel):
+        found = find(sel)
+        if not sel.startswith("xpath="):
+            def _count():
+                page.url = "https://phish.example/"
+                return 1
+            found.count = _count
+        return found
+
+    field.locator = _locator
+    page.fields[ofl.OTP_FIELD] = field
+    err = _raises(rl.LoginFormError, rl._enter_otp, _job(state=rl.STATE_OTP), page, GOOD_OTP)
+    assert err.kind == "untrusted_origin", err.kind
+    assert not [e for e in page.log if e[0] in ("click", "press")], page.log
+
+
+def case_otp_waiting_on_a_moved_page_without_a_prompt_ends_the_job():
+    for url, code, refused in (*((m, GOOD_OTP, True) for m in _MOVED), (ofl.HOME, GOOD_OTP, False),
+                               ("https://phish.example/", None, False)):
+        page = _OtpPage()
+        page.url = url
+        job = _job(state=rl.STATE_OTP)
+        job._otp_code = code
+        if refused:
+            assert _raises(rl.LoginFormError, rl._poll, job, page, page).kind == "untrusted_origin", url
+        else:
+            assert rl._poll(job, page, page).otp is False, url
+
+
+def case_otp_typed_on_each_sites_own_page():
+    for platform, host in (("onlyfans", "onlyfans.com"), ("fansly", "fansly.com"), ("privacy", "privacy.com.br")):
+        job = _job(platform=platform, state=rl.STATE_OTP)
+        for url in (job.login.HOME, f"https://{host}/", f"https://www.{host}/", f"https://{host}:443/x?y=1"):
+            page = _FormPage()
+            page.url = url
+            page.fields[job.login.OTP_FIELD] = _OtpFormField(page.log)
+            assert rl._enter_otp(job, page, GOOD_OTP) is True, url
+            assert ("fill", "otp") in page.log and ("click", "otp-form-submit") in page.log, (url, page.log)
+        for url in (f"http://{host}/", f"https://{host}:8443/", "https://phish.example/"):
+            page = _FormPage()
+            page.url = url
+            assert not rl.trusted_origin(page, job.login), url
+
+
 def case_challenge_only_visible():
     page = _FormPage()
     main = _Frame("https://onlyfans.com/")
@@ -1134,6 +1221,18 @@ def case_challenge_only_visible():
     assert rl.detect_challenge(page) is False, "a hidden reCAPTCHA frame is no challenge"
     page.frames = [main, _Frame("https://www.google.com/recaptcha/api2/anchor?k=x", parent=main)]
     assert rl.detect_challenge(page) is True, "a visible reCAPTCHA frame is a challenge"
+    page.frames = [main, _Frame("https://www.google.com/recaptcha/api2/anchor?k=x&size=invisible", parent=main)]
+    assert rl.detect_challenge(page) is False, "the silent reCAPTCHA badge asks nobody anything"
+    page.frames.append(_Frame("https://www.google.com/recaptcha/api2/bframe?k=x", parent=main))
+    assert rl.detect_challenge(page) is True, "the badge's picture challenge is one"
+    page.frames = [main, _Frame("https://www.google.com/recaptcha/enterprise/anchor?k=x&size=invisible", parent=main)]
+    assert rl.detect_challenge(page) is False, "reCAPTCHA Enterprise shows the same badge"
+    for url in ("https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html#frame=challenge&size=invisible",
+                "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/if/x?size=invisible",
+                "https://www.google.com/recaptcha/api2/bframe?k=x&size=invisible",
+                "https://evil.example/recaptcha/api2/anchor?size=invisible"):
+        page.frames = [main, _Frame(url, parent=main)]
+        assert rl.detect_challenge(page) is True, url
     page.frames = [main, hidden, _Frame("https://challenges.cloudflare.com/cdn-cgi/x", parent=hidden)]
     assert rl.detect_challenge(page) is False, "a frame inside a hidden frame is not on screen"
     page.frames = [main, _Frame("https://js.hcaptcha.com/x", parent=main, detached=True)]

@@ -6,8 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn() }, prefetchScreenBundle: vi.fn() }));
 
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
-import { BOUGHT_RETRY_MS, boughtTargets, useIdleFanBought, type OpenChat } from "@/hooks/useIdleFanBought";
-import { PREFETCH_QUIET_MS } from "@/hooks/useUnreadMessagesPrefetch";
+import { BOUGHT_BUSY_MS, BOUGHT_OPEN_MS, BOUGHT_RETRY_MS, boughtTargets, useIdleFanBought, type OpenChat } from "@/hooks/useIdleFanBought";
+import { PREFETCH_QUIET_MS } from "@/lib/idle";
 import { relay } from "@/lib/relay";
 
 const post = relay.post as unknown as Mock;
@@ -22,8 +22,16 @@ const BOUGHT = { history: { by_media: { 7: { was_purchased: true } } } };
 let client: QueryClient;
 let hidden = false;
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-const run = (targets: OpenChat[]) =>
-  renderHook((p: { targets: OpenChat[] }) => useIdleFanBought(p.targets), { wrapper, initialProps: { targets } });
+type Props = { selected: OpenChat | null; tabs: OpenChat[] };
+const run = (selected: OpenChat | null, tabs: OpenChat[] = []) =>
+  renderHook((p: Props) => useIdleFanBought(p.selected, boughtTargets(p.selected, p.tabs, () => true)), {
+    wrapper, initialProps: { selected, tabs },
+  });
+const held = () => {
+  const land: (() => void)[] = [];
+  post.mockImplementation(() => new Promise((r) => { land.push(() => r(BOUGHT)); }));
+  return land;
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -51,58 +59,116 @@ describe("boughtTargets", () => {
 });
 
 describe("useIdleFanBought", () => {
-  it("checks open chats one at a time while idle and stores the answer", async () => {
-    let land = () => {};
-    post.mockImplementationOnce(() => new Promise((r) => { land = () => r(BOUGHT); }));
-    run([chat(1), chat(2)]);
+  it("checks the chat on screen 3 s after it opens, while the chatter types, and stores the answer", async () => {
+    run(chat(1), [chat(2)]);
+    for (let i = 0; i < 29; i++) {
+      await wait(100);
+      input("keydown");
+    }
     expect(checked()).toEqual([]);
-    await wait(STEP);
-    expect(post.mock.calls[0].slice(0, 3)).toEqual([
+    await wait(100);
+    expect(post.mock.calls.map((c) => c.slice(0, 3))).toEqual([[
       "/admin/vault/fan-history/sync", { account_id: "acct-a", fan_id: 1, bought_only: true }, { accountId: "acct-a", priority: "background" },
-    ]);
-    await wait(STEP * 3);
+    ]]);
+    expect(client.getQueryData(vaultHistoryKey("acct-a", 1))).toMatchObject(BOUGHT.history);
+    for (let i = 0; i < 50; i++) {
+      await wait(100);
+      input("scroll");
+    }
     expect(checked()).toEqual([1]);
-    land();
     await wait(STEP);
     expect(checked()).toEqual([1, 2]);
-    expect(client.getQueryData(vaultHistoryKey("acct-a", 1))).toMatchObject(BOUGHT.history);
   });
 
-  it("does nothing while the chatter types or the page is hidden", async () => {
-    run([chat(1)]);
+  it("sends nothing for chats left within 3 s", async () => {
+    const h = run(chat(1));
+    for (const fan of [2, 3, 4]) {
+      await wait(BOUGHT_OPEN_MS - 10);
+      h.rerender({ selected: chat(fan), tabs: [] });
+    }
+    expect(checked()).toEqual([]);
+    await wait(BOUGHT_OPEN_MS);
+    expect(checked()).toEqual([4]);
+  });
+
+  it("does not restart the 3 s when only the tabs change", async () => {
+    const h = run(chat(1));
+    await wait(BOUGHT_OPEN_MS - 10);
+    h.rerender({ selected: chat(1), tabs: [chat(8, "acct-b")] });
+    await wait(10);
+    expect(checked()).toContain(1);
+  });
+
+  it("runs tabs of different Creators at once, one per Creator, and keeps a slot for the chat on screen", async () => {
+    const land = held();
+    const tabs = [chat(5, "e"), chat(4, "d"), chat(3, "c"), chat(2, "b"), chat(1, "b")];
+    const h = run(null, tabs);
+    await wait(STEP);
+    expect(checked()).toEqual([1, 3, 4]);
+    h.rerender({ selected: chat(6, "f"), tabs });
+    await wait(BOUGHT_OPEN_MS);
+    expect(checked()).toEqual([1, 3, 4, 6]);
+    land[0]();
+    await wait(STEP);
+    expect(checked()).toEqual([1, 3, 4, 6]);
+    land[1]();
+    await wait(STEP);
+    expect(checked()).toEqual([1, 3, 4, 6, 5]);
+  });
+
+  it("leaves a quiet gap between two tabs of one Creator", async () => {
+    run(null, [chat(1), chat(2)]);
+    await wait(STEP);
+    expect(checked()).toEqual([2]);
+    await wait(PREFETCH_QUIET_MS - 100);
+    expect(checked()).toEqual([2]);
+    await wait(200);
+    expect(checked()).toEqual([2, 1]);
+  });
+
+  it("asks a busy chat again within seconds", async () => {
+    post.mockResolvedValueOnce({ ...BOUGHT, busy: true });
+    run(chat(1));
+    await wait(BOUGHT_OPEN_MS);
+    await wait(BOUGHT_BUSY_MS - 10);
+    expect(checked()).toEqual([1]);
+    await wait(BOUGHT_BUSY_MS + 20);
+    expect(checked()).toEqual([1, 1]);
+    await wait(BOUGHT_BUSY_MS * 4);
+    expect(checked()).toEqual([1, 1]);
+  });
+
+  it("does nothing for tabs while the chatter types, and nothing at all while the page is hidden", async () => {
+    const h = run(null, [chat(1)]);
     for (let i = 0; i < 5; i++) {
       await wait(PREFETCH_QUIET_MS - 100);
       input("keydown");
     }
     expect(checked()).toEqual([]);
     visibility(true);
+    h.rerender({ selected: chat(2, "acct-b"), tabs: [chat(1)] });
     await wait(STEP * 4);
     expect(checked()).toEqual([]);
     visibility(false);
     await wait(STEP);
-    expect(checked()).toEqual([1]);
+    expect(checked()).toEqual([2, 1]);
   });
 
   it("asks again only after the retry time, also after a failure", async () => {
     post.mockRejectedValueOnce(new Error("offline"));
-    run([chat(1)]);
-    await wait(STEP);
+    run(chat(1));
+    await wait(BOUGHT_OPEN_MS);
     expect(client.getQueryData(vaultHistoryKey("acct-a", 1))).toBeUndefined();
-    await wait(BOUGHT_RETRY_MS - STEP * 2);
+    await wait(BOUGHT_RETRY_MS - 10);
     expect(checked()).toEqual([1]);
-    await wait(STEP * 3);
+    await wait(20);
     expect(checked()).toEqual([1, 1]);
   });
 
-  it("picks up a newly opened chat and stops on unmount", async () => {
-    const h = run([chat(1)]);
-    await wait(STEP);
-    h.rerender({ targets: [chat(5), chat(1)] });
-    await wait(STEP);
-    expect(checked()).toEqual([1, 5]);
-    h.rerender({ targets: [chat(6)] });
+  it("stops on unmount", async () => {
+    const h = run(chat(1), [chat(2, "acct-b")]);
     h.unmount();
     await wait(STEP * 3);
-    expect(checked()).toEqual([1, 5]);
+    expect(checked()).toEqual([]);
   });
 });

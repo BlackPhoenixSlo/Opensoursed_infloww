@@ -129,6 +129,22 @@ describe("useInboxRealtime cross-model injection guard", () => {
     expect(ids(all)).toEqual([FAN_AB, FAN_B]);
     expect(all.pages[0].rows[0].lastMessage?.text).toBe("back again");
   });
+
+  it("keeps a wordless tip a tip, in the list and in the open chat", () => {
+    client.setQueryData(KEY_ALL, infinite([chatRow(FAN_AB, MODEL_A)]));
+    client.setQueryData(["messages", MODEL_A, FAN_AB], []);
+    renderHook(() => useInboxRealtime(), { wrapper });
+
+    fire({
+      __account_id: MODEL_A,
+      api2_chat_message: { id: 9200, text: "", isTip: true, tipAmount: 1, isOpened: true,
+        fromUser: { id: FAN_AB, name: "fan222" }, createdAt: "2026-06-21T18:00:00.000Z" },
+    });
+
+    expect(client.getQueryData<Infinite>(KEY_ALL)!.pages[0].rows[0].lastMessage?.isTip).toBe(true);
+    expect(client.getQueryData<unknown[]>(["messages", MODEL_A, FAN_AB])).toMatchObject([
+      { id: 9200, isTip: true, tipAmount: 1, isOpened: true }]);
+  });
 });
 
 describe("useInboxRealtime writes only the chat lists a message changes", () => {

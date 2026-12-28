@@ -6,7 +6,7 @@ import time
 import weakref
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any, Callable, Literal, Sequence
 
 from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -595,10 +595,9 @@ SYNC_RECENT_WINDOW_PAGES = 10
 SYNC_PAGE_LIMIT = 50
 SYNC_WALK_KIND = "fan_media_sync"
 BOUGHT_WALK_KIND = "fan_bought_check"
-BOUGHT_FRESH_S = 7 * 86400.0
 BOUGHT_FAIL_S = 3600.0
 BOUGHT_REMEMBERED = 20_000
-_BOUGHT_NEXT: dict[tuple[str, int], float] = {}
+_BOUGHT_FAILED: dict[tuple[str, int], float] = {}
 _BOUGHT_BUSY: set[str] = set()
 _SYNC_LOCKS: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = weakref.WeakValueDictionary()
 
@@ -672,20 +671,24 @@ async def _walk_fan_media(account_id: str, fan_id: int, client: Any,
     return await of_pacing.walk(account_id, SYNC_WALK_KIND, run)
 
 
-async def _check_bought(account_id: str, fan_id: int, synced_at: datetime | None) -> bool:
+async def _check_bought(account_id: str, fan_id: int, read_at: Sequence[datetime | None]) -> Literal["checked", "skipped", "busy", "failed"]:
     key = (account_id, fan_id)
-    if (platforms.for_account(account_id) is not platforms.ONLYFANS or account_id in _BOUGHT_BUSY
-            or time.monotonic() < _BOUGHT_NEXT.get(key, 0.0)
-            or (synced_at is not None and datetime.utcnow() - synced_at < SYNC_FRESH)
-            or _sync_lock(account_id, fan_id).locked() or of_pacing.cooling(account_id)):
-        return False
+    now = datetime.utcnow()
+    if (platforms.for_account(account_id) is not platforms.ONLYFANS
+            or time.monotonic() < _BOUGHT_FAILED.get(key, 0.0)
+            or any(at is not None and now - at < SYNC_FRESH for at in read_at)):
+        return "skipped"
+    if account_id in _BOUGHT_BUSY or _sync_lock(account_id, fan_id).locked() or of_pacing.cooling(account_id):
+        return "busy"
     _BOUGHT_BUSY.add(account_id)
-    wait = BOUGHT_FAIL_S
+    if len(_BOUGHT_FAILED) >= BOUGHT_REMEMBERED:
+        _BOUGHT_FAILED.clear()
+    _BOUGHT_FAILED[key] = time.monotonic() + BOUGHT_FAIL_S
     try:
         client = _load_client(account_id)
         creator_id = _session_user_id(account_id, client)
         if creator_id is None:
-            return False
+            return "failed"
 
         async def run() -> Any:
             return await asyncio.to_thread(client.chat_media, fan_id, limit=SYNC_PAGE_LIMIT,
@@ -695,20 +698,20 @@ async def _check_bought(account_id: str, fan_id: int, synced_at: datetime | None
         rows = resp.get("list") if isinstance(resp, dict) else None
         if not isinstance(rows, list):
             raise ValueError("purchased chat media: no list")
-        items = [it.model_copy(update={"was_purchased": True}) for m in rows
-                 if (it := _sync_item(m, str(creator_id))) is not None and it.price_cents > 0]
+        parsed = [it for it in (_sync_item(m, str(creator_id)) for m in rows) if it is not None]
+        if rows and not parsed:
+            raise ValueError("purchased chat media: no row parsed")
+        items = [it.model_copy(update={"was_purchased": True}) for it in parsed if it.price_cents > 0]
         if items:
             await _upsert_sends(account_id, fan_id, items)
-        wait = BOUGHT_FRESH_S
-        return True
+        await _stamp_sync(account_id, fan_id, bought_checked_at=datetime.utcnow())
+        _BOUGHT_FAILED.pop(key, None)
+        return "checked"
     except Exception as e:  # noqa: BLE001
         log.info("fan_bought_check_failed account=%s fan=%s err=%s", account_id, fan_id, type(e).__name__)
-        return False
+        return "failed"
     finally:
         _BOUGHT_BUSY.discard(account_id)
-        if len(_BOUGHT_NEXT) >= BOUGHT_REMEMBERED:
-            _BOUGHT_NEXT.clear()
-        _BOUGHT_NEXT[key] = time.monotonic() + wait
 
 
 async def ingest_chat_media_page(
@@ -743,13 +746,17 @@ async def ingest_route_page(account_id: str, fan_id: int, payload: Any, client: 
 
 async def _write_sync(account_id: str, fan_id: int, now: datetime, *, pages: int | None = None,
                       complete: bool | None = None) -> None:
+    vals: dict[str, Any] = {"last_attempt_at": now}
+    if pages is not None:
+        vals.update(synced_at=now, pages=pages, complete=bool(complete))
+    await _stamp_sync(account_id, fan_id, **vals)
+
+
+async def _stamp_sync(account_id: str, fan_id: int, **vals: Any) -> None:
     from db.engine import get_session
     from db.models import FanMediaSync
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-    vals: dict[str, Any] = {"last_attempt_at": now}
-    if pages is not None:
-        vals.update(synced_at=now, pages=pages, complete=bool(complete))
     async with get_session() as s:
         await s.execute(
             sqlite_insert(FanMediaSync)
@@ -764,7 +771,9 @@ async def admin_vault_fan_history_sync(body: _FanHistorySyncBody = Body(...)) ->
     """GET /admin/vault/fan-history's body (`history`), after first filling `vault_sends` from OF's chat
     gallery when this Fan was not synced in 7 days (`synced: true`). Synced recently, or a failed walk
     within the hour: no OF call (`cached: true`). A failed walk returns the local history (`synced: false`).
-    `bought_only`: reads one page of the Fan's purchases instead, and skips (`cached: true`) when it would wait."""
+    `bought_only`: reads one page of the Fan's purchases instead, and skips (`cached: true`) when it would wait
+    (a failed read: `cached: false`);
+    `busy: true` = skipped only because something else is running, ask again soon."""
     assert_account_owned(body.account_id)
     from db.engine import get_session
     from db.models import FanMediaSync
@@ -772,10 +781,11 @@ async def admin_vault_fan_history_sync(body: _FanHistorySyncBody = Body(...)) ->
 
     if body.bought_only:
         async with get_session() as s:
-            synced_at = await s.scalar(select(FanMediaSync.synced_at).where(
-                FanMediaSync.account_id == body.account_id, FanMediaSync.fan_id == body.fan_id))
-        checked = await _check_bought(body.account_id, body.fan_id, synced_at)
-        return {"history": await _fan_history(body.account_id, body.fan_id), "synced": checked, "cached": not checked}
+            row = (await s.execute(select(FanMediaSync.synced_at, FanMediaSync.bought_checked_at).where(
+                FanMediaSync.account_id == body.account_id, FanMediaSync.fan_id == body.fan_id))).first()
+        result = await _check_bought(body.account_id, body.fan_id, row or ())
+        return {"history": await _fan_history(body.account_id, body.fan_id),
+                "synced": result == "checked", "cached": result in ("skipped", "busy"), "busy": result == "busy"}
 
     async with _sync_lock(body.account_id, body.fan_id):
         async with get_session() as s:

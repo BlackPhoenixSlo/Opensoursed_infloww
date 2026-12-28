@@ -686,6 +686,7 @@ async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
                  dead: set[str]) -> dict[str, dict[str, Any]] | None:
     import badge_reads
     import events
+    import read_flip
     owned = cell_mode.owned_ids() if _CELLS else None
     ids = [a for a in ids if a not in dead and (owned is None or a in owned)]
     try:
@@ -698,6 +699,8 @@ async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
             resp = held_window(aid)
             if resp is None:
                 continue
+            if read_flip.unread_is_ours(aid):
+                resp = await read_flip.mirror_unread(aid, resp)
             rows = unread_total_decide.window_rows(resp)
             keep = await split_inbox.filter_for(chatter_id, aid)
             if keep is not None:

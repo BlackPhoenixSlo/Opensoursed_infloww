@@ -84,6 +84,29 @@ export const PLATFORMS = [
       { d: "M12 2a10 10 0 110 20 10 10 0 010-20z", fill: "#F2683C" },
       { d: "M9 7h4a3.5 3.5 0 010 7h-2v3H9V7zm2 2v3h2a1.5 1.5 0 000-3h-2z", fill: "#FFFFFF" },
     ] },
+  { key: "loyalfans", label: "LoyalFans", shortLabel: "LoyalFans",
+    copiesBotNickname: false, unsendWithinDay: false, reportsNativeChatFlags: false, creatorIdIsUuid: false,
+    nicknameMax: undefined, managerPath: null, lacks: [
+    "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
+    "scheduled_mass", "mass_history", "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders",
+    "rich_text", "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "locked_text",
+    "tagged_users", "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass", "posts", "stories",
+    "online_subscribers", "notifications", "mark_read", "accept_consent", "renewal_state",
+    "reply_to_message_id", "media_files",
+  ],
+    unproven: [
+      "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
+      "scheduled_mass", "mass_history", "discount", "native_templates", "notifications_read", "subscriber_chart",
+      "fan_activity", "native_welcome", "like_message", "delete_chat", "gif_search", "follow", "ready_made_mass",
+      "posts", "stories", "notifications", "mark_read",
+    ],
+    combined: false, relink: "loyalfans", loginDefault: "browser", extensionFormId: "", sessionPrompt: "none", bindsProxy: false,
+    sendReadsChat: false, spendFromLedger: false, aliasFanIds: true, profileHost: "loyalfans.com", nativeTriggers: [],
+    loginId: { label: "username or email", type: "text" },
+    logo: [
+      { d: "M12 21C5 15.5 2 12.3 2 8.4 2 5.4 4.3 3 7.2 3 9.2 3 11 4 12 5.7 13 4 14.8 3 16.8 3 19.7 3 22 5.4 22 8.4 22 12.3 19 15.5 12 21z", fill: "#E5264B" },
+      { d: "M9.5 7.5h2v6H15v2H9.5z", fill: "#FFFFFF" },
+    ] },
 ] as const satisfies readonly {
   key: string; label: string; shortLabel: string; lacks: readonly Capability[]; unproven: readonly Capability[]; combined: boolean;
   relink: string; loginDefault: LoginMethod; extensionFormId: string; sessionPrompt: string; bindsProxy: boolean;

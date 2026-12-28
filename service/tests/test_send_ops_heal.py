@@ -41,6 +41,7 @@ def _row(aid: str, op: str):
     return _db("SELECT state, upstream_id, resolved_by FROM send_ops WHERE account=? AND op_id=?", (aid, op))[0]
 
 
+PINNED = '{"request_id": "r"}'
 send_ops.install(f"sqlite:///{_harness.DB_PATH}")
 
 
@@ -54,6 +55,16 @@ async def case_one_synced_untagged_outbound_resolves_sent_and_links_it():
     assert _row(aid, "op") == ("resolved_sent", str(mid), "auto:synced-message"), _row(aid, "op")
     assert send_ops.heal_landed() == 0
     assert "501" not in send_ops.held_targets(aid)
+
+
+async def case_a_result_that_is_not_json_stops_no_other_heal():
+    aid = "acc_heal_result"
+    for op, fan, result in (("null", 521, None), ("empty", 522, ""), ("broken", 523, "{"), ("pinned", 524, PINNED)):
+        _op(aid, op, fan)
+        _db("UPDATE send_ops SET result=? WHERE account=? AND op_id=?", (result, aid, op))
+        await _out(aid, fan)
+    assert send_ops.heal_landed() == 3
+    assert [_row(aid, op)[0] for op in ("null", "empty", "broken", "pinned")] == ["resolved_sent"] * 3 + ["uncertain"]
 
 
 async def case_two_candidates_stay_uncertain():

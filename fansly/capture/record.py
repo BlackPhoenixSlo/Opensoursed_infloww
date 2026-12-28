@@ -45,8 +45,18 @@ _ENC = r"%(?:25)*"
 _AT = rf"(?:^|[?&#]|&amp;|(?<!\\)\\+u0026|{_ENC}(?:3F|26|23))"
 SECRET_PARAM = re.compile(rf"(?P<k>{_AT}{_FORM_NAME}(?:=|(?P<enc>%(?P<d>(?:25)*)3D)))"
                           rf"(?P<v>(?(enc)(?:(?!%(?P=d)(?:26|23))[^&#;\s\"'<>\\])+|[^&#;\s\"'<>\\]+))", re.I)
-SECRET_FIELD = re.compile(rf"""(?P<k>(?P<q>(?<!\\)(?P<b>\\*)")(?:{_SECRET_NAME}|authorization)(?P=q)\s*:\s*(?P=q))"""
-                          r"""(?P<v>(?:(?!(?<!\\)(?:(?P=b)\\(?P=b)\\)*(?P=q))(?:\\+"?|.))+)""", re.I | re.S)
+
+
+def _field(names: str) -> re.Pattern:
+    return re.compile(rf"""(?P<k>(?P<q>(?<!\\)(?P<b>\\*)")(?:{names})(?P=q)\s*:\s*(?P=q))"""
+                      r"""(?P<v>(?:(?!(?<!\\)(?:(?P=b)\\(?P=b)\\)*(?P=q))(?:\\+"?|.))+)""", re.I | re.S)
+
+
+SECRET_FIELD = _field(rf"{_SECRET_NAME}|authorization")
+ADT = re.compile(r'"adt\\*"\s*:\s*[\\"]*\{.*', re.S)
+ADT_FIELD = _field("pk|sk")
+SESSION_COOKIE = re.compile(r"""(?P<k>NEXOSESSION(?:=\\*["']?|%(?:25)*3D|\\*"\s*(?::|,\s*\\*"value\\*"\s*:)\s*\\*"))"""
+                            r"""(?:(?!%(?:25)*(?:3B|26|20))[^\s"'\\;,&<>])+""", re.I)
 SECRET_PART = re.compile(rf"""(?P<k>form-data;[ \t]{{0,8}}name="{_FORM_NAME}"[^\r\n]{{0,200}}(?:\r?\n[^\r\n]{{1,200}}){{0,4}}"""
                          r"""\r?\n\r?\n)(?P<v>.+?)(?=\r?\n--|\Z)""", re.I | re.S)
 TOKEN_VALUE = re.compile(r"""(?=[^\s"\\]*\d)[^\s"\\]{16,}""")
@@ -171,12 +181,23 @@ def spellings(value: str) -> set[str]:
     return out | {ESCAPE.sub(lambda m: m[0].lower(), s) for s in out}
 
 
+def adt_values(text) -> list[str]:
+    return [re.sub(r"\\+/", "/", m["v"]) for block in ADT.findall(str(text or "")) for m in ADT_FIELD.finditer(block)]
+
+
+def mask_private(text: str) -> str:
+    def blank(m):
+        return m["k"] + MASK
+    return ADT.sub(lambda m: ADT_FIELD.sub(blank, m[0]), SESSION_COOKIE.sub(blank, text))
+
+
 def _mask_tag(m) -> str:
     name = TAG_NAME.search(m[0])
     return TAG_VALUE.sub(lambda v: v["k"] + MASK, m[0]) if name and FORM_NAME.fullmatch(name["n"]) else m[0]
 
 
 def mask_text(text: str, learned=()) -> str:
+    text = mask_private(text)
     for pat in (SECRET_PARAM, SECRET_FIELD, SECRET_PART, JS_CSRF):
         text = pat.sub(lambda m: m["k"] + MASK, text)
     text = HTML_TAG.sub(_mask_tag, text)
@@ -342,6 +363,8 @@ class Recorder:
                                       for m in TOKEN_FIELD.finditer(str(obj.get(name) or ""))), *cookies]))
         if self.learn(*found):
             self.f_cred.write(json.dumps({"t": time.time(), "tokens": found}) + "\n")
+        self.learn(*(v for text in (obj.get("postData"), obj.get("body"), obj.get("payload"), _binary(obj)[1])
+                     for v in adt_values(text)))
         fh.write(json.dumps(mask_values(row, self.learned), ensure_ascii=False) + "\n")
 
     def sweep(self) -> None:

@@ -7,7 +7,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { unreadTargets } from "@/lib/chatUnread";
 import type { FanId } from "@/lib/fanId";
 import { BURST_IDLE, burstSettled, burstStep } from "@/lib/burstSettle";
-import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
+import { IDLE_INTERRUPTS, onIdle, onUserInput, PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/lib/idle";
 import { warmClaimKey } from "@/lib/notifyWarm";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import { prefetchChatMessages, warmThread } from "./useChatMessages";
@@ -15,11 +15,8 @@ import { seedQueryOptions } from "./useChatMessagesLocal";
 
 export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
 export const UNREAD_WARM_REUSE_MS = 20_000;
-export const PREFETCH_QUIET_MS = 2_500;
-export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
 const TRIED_CAP = 500;
 const FIRST_TIER_LEADING = 2;
-export const IDLE_INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
 
 type Warm = { aid: string; fid: FanId; lastId: number | undefined; key: string };
 

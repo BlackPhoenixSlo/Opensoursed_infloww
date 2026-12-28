@@ -557,6 +557,7 @@ def test_cross_process_stamp_propagates_kill_switch_and_deactivation():
 def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
     import account_health
     import events
+    import fanvue_ids
     import runtime_switches
     aid = f"take{uuid.uuid4().hex[:8]}"
 
@@ -571,6 +572,7 @@ def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
             c.execute("INSERT OR REPLACE INTO account_health (account_id, deactivated_at)"
                       " VALUES (?, '2026-12-16 00:00:00')", (aid,))
         b = server._Boot(is_test=False, db_ok=True, purges=[])
+        fanvue_ids._remember(aid, "user", "purged-by-the-old-leader", 1)
 
         async def always():
             return b
@@ -589,6 +591,7 @@ def test_takeover_reloads_switches_write_gate_and_resyncs_sse(tmp_path):
             assert runtime_switches.on("FULL_AI_CHAT_OFF") is True
             assert account_health.refuses_writes(aid) is True
             assert sub.lost is True and sub.cut is False
+            assert not fanvue_ids._by_key and not fanvue_ids._by_alias
         finally:
             await events.unsubscribe("all", sub.q)
             await runtime_switches.set_override("FULL_AI_CHAT_OFF", None, by="test")

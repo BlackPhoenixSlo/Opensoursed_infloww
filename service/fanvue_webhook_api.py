@@ -20,6 +20,7 @@ import accounts
 import actor_token
 import cell_mode
 import events
+import events_persist
 import fanvue_backend
 import fanvue_ids
 import fanvue_revenue
@@ -400,7 +401,7 @@ async def _place(d: fw.Delivery) -> tuple[fw.Msg, int, int] | None:
 
 async def _history(aid: str, fan: int, alias: int, m: fw.Msg) -> None:
     await fanvue_backend.save_history(aid, fan, [fw.rest_row(aid, fan, alias, m)])
-    if alias not in await fanvue_backend.committed(aid, [alias]):
+    if alias not in await events_persist.committed(aid, [alias]):
         raise RuntimeError("history write lost")
 
 

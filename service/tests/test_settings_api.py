@@ -270,6 +270,7 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
         ("flags", {"fansly_manager": "on"}, "flags.fansly_manager", "a flag not a switch"),
         ("flags", {"fanvue_manager": 1}, "flags.fanvue_manager", "the Fanvue flag not a switch"),
         ("flags", {"privacy_manager": 1}, "flags.privacy_manager", "the privacy flag not a switch"),
+        ("flags", {"loyalfans_manager": 1}, "flags.loyalfans_manager", "the LoyalFans flag not a switch"),
     ]
     for tab, body, path, label in bad:
         _refused(client, tab, body, path, label)
@@ -294,6 +295,7 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
         ("flags", {"fansly_manager": True}),
         ("flags", {"fanvue_manager": False}),
         ("flags", {"privacy_manager": False}),
+        ("flags", {"loyalfans_manager": False}),
         ("roles", {"enforce": False, "roles": [_role(f"role-{i}", f"Role {i}") for i in range(99)]
                    + [_role("role-x", "n" * 64, description="d" * 256, scope="all", disabled=True,
                             permissions={"/messages-pro": True, "/messages-pro#unsend": False})]}),

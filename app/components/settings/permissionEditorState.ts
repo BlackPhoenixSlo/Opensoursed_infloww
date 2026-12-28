@@ -23,8 +23,10 @@ export interface PermissionRole {
   disabled?: boolean;
 }
 
+const ROLE_NAVS = MANAGER_NAVS.filter((m) => m.pages.length > 0);
+
 export type PermissionTab = "General" | "OnlyFans" | (typeof MANAGER_NAV_DATA)[ManagerPlatform]["tab"];
-export const PLATFORM_TABS: readonly PermissionTab[] = ["General", "OnlyFans", ...MANAGER_NAVS.map((m) => m.tab)];
+export const PLATFORM_TABS: readonly PermissionTab[] = ["General", "OnlyFans", ...ROLE_NAVS.map((m) => m.tab)];
 
 export interface PageItem {
   label: string;
@@ -85,7 +87,7 @@ export function permissionTabs(sidebar: NavNode[] = SIDEBAR): PermissionTabModel
   return [
     { tab: "General", entries: general },
     { tab: "OnlyFans", entries: onlyFans },
-    ...MANAGER_NAVS.map(({ tab, group, pages }): PermissionTabModel => ({
+    ...ROLE_NAVS.map(({ tab, group, pages }): PermissionTabModel => ({
       tab,
       entries: [{ kind: "group", key: `${tab}:${group}`, title: group, pages: pages.map(({ label, href }) => ({ label, href })) }],
     })),

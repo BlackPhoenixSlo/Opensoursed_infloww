@@ -16,7 +16,7 @@ import privacy_backend
 from attribution_backfill import REVERSED_STATUSES
 from db.engine import get_session
 from db.models import Transaction, TransactionScanHistory
-from revenue_tick import TickResult, mark_scanned
+from revenue_tick import TickResult, UnbookedReceipt, carry_uncounted, mark_scanned
 
 log = logging.getLogger("of-relay.privacy_revenue")
 
@@ -44,7 +44,7 @@ _STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?")
 
 _last_seen: dict[str, dict[str, int]] = {}
 _last_walk: dict[str, float] = {}
-_held: dict[str, list[tuple[datetime | None, str]]] = {}
+_held: dict[str, list[UnbookedReceipt]] = {}
 
 
 class Sale(NamedTuple):
@@ -244,7 +244,7 @@ def _log_seen(account_id: str, seen: dict[str, int]) -> None:
             account_id, json.dumps(seen, sort_keys=True))
 
 
-async def _mark(account_id: str, full_at: datetime | None, uncounted: list[tuple[datetime | None, str]],
+async def _mark(account_id: str, full_at: datetime | None, uncounted: list[UnbookedReceipt],
                 inserted: int = 0) -> None:
     await mark_scanned(account_id, inserted=inserted, full_at=full_at, uncounted=uncounted)
     _held[account_id] = uncounted
@@ -280,7 +280,7 @@ async def run_one_tick(account_id: str) -> TickResult:
         seen["stranded_pending"] = stranded
     if clamped:
         seen["window_clamped"] = 1
-    uncounted: list[tuple[datetime | None, str]] = []
+    uncounted: list[UnbookedReceipt] = []
     sales: list[Sale] = []
     for row in items:
         try:
@@ -294,7 +294,7 @@ async def run_one_tick(account_id: str) -> TickResult:
             if not _reversed(row):
                 unproven = parsed == "unproven_currency" or parsed.endswith("_not_banked")
                 charged = _utc(row.get("chargeDate")) if isinstance(row, dict) else None
-                uncounted.append((charged, "unproven_currency" if unproven else "unreadable"))
+                uncounted.append(UnbookedReceipt(charged, "unproven_currency" if unproven else "unreadable"))
     # A second currency on one Creator would leave it out of every money sum (tx_rollup.ledger), so hold it unbanked.
     codes = await _banked_codes(account_id) if sales else set()
     kept: list[Sale] = []
@@ -302,17 +302,13 @@ async def run_one_tick(account_id: str) -> TickResult:
         if codes and sale.currency not in codes:
             seen["currency_conflict"] = seen.get("currency_conflict", 0) + 1
             if sale.status not in REVERSED_STATUSES:
-                uncounted.append((sale.occurred_at, "unproven_currency"))
+                uncounted.append(UnbookedReceipt(sale.occurred_at, "unproven_currency"))
             continue
         codes.add(sale.currency)
         kept.append(sale)
     sales = kept
     if not full:
-        since = _utc(start)
-        held_rows = _held[account_id]
-        undated = max(([x for x in rows if x[0] is None] for rows in (held_rows, uncounted)), key=len)
-        uncounted = [x for x in held_rows if x[0] is not None and x[0] < since] + [
-            x for x in uncounted if x[0] is not None] + undated
+        uncounted = carry_uncounted(_held[account_id], uncounted, _utc(start))
     if not sales:
         _log_seen(account_id, seen)
         await _mark(account_id, now if full else None, uncounted)

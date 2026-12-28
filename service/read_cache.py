@@ -5,11 +5,13 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import TextClause
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BinaryExpression, BindParameter, BooleanClauseList, TextClause
 
 import permission_cache
 from db import engine as db_engine
@@ -574,6 +576,78 @@ def _scopes_from_rows(rows: list[dict[str, Any]] | None) -> frozenset[tuple[str,
     return frozenset(found) if found else None
 
 
+_ONE_FAN_UPDATE_RE = re.compile(
+    r"\s*UPDATE\s+(?P<table>\w+)\s+SET\s+(?P<set>(?:[\w\s.,=()+*|-]|\?(?!\w))+?)"
+    r"\s+WHERE\s+(?P<where>[\w\s.,=<>!()?]+?)"
+    r"(?:\s+RETURNING\s+(?:\w+\.)?\w+(?:\s*,\s*(?:\w+\.)?\w+)*)?\s*",
+    re.IGNORECASE | re.ASCII,
+)
+_SET_UNSAFE_RE = re.compile(r"--|\b(?:WHERE|FROM|SELECT|CASE)\b", re.IGNORECASE)
+_AND_RE = re.compile(r"\s+AND\s+", re.IGNORECASE | re.ASCII)
+_WHERE_TERM_RE = re.compile(
+    r"(?:(?P<table>\w+)\.)?(?P<col>[a-z_]\w*)\s*"
+    r"(?:(?P<op>=|!=|<>|<=|>=|<|>|\bIS\s+NOT\b|\bIS\b)\s*(?P<val>\?|\b\d+|\bNULL)|\bIN\s*\(\s*\?(?:\s*,\s*\?)*\s*\))",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+@lru_cache(maxsize=512)
+def _update_pair_plan(s: str, table: str) -> tuple[int, int, int] | None:
+    m = _ONE_FAN_UPDATE_RE.fullmatch(s)
+    if m is None or m["table"].lower() != table or _SET_UNSAFE_RE.search(m["set"]):
+        return None
+    set_cols = _update_set_cols(s)
+    if not set_cols or set_cols & {"account_id", "fan_id"}:
+        return None
+    slot = m["set"].count("?")
+    at: dict[str, int] = {}
+    for term in _AND_RE.split(m["where"]):
+        c = _WHERE_TERM_RE.fullmatch(term)
+        if c is None or (c["table"] or table).lower() != table:
+            return None
+        col = c["col"].lower()
+        if col in ("account_id", "fan_id"):
+            if col in at or c["op"] != "=" or c["val"] != "?":
+                return None
+            at[col] = slot
+        slot += term.count("?")
+    if len(at) != 2:
+        return None
+    return at["account_id"], at["fan_id"], slot
+
+
+def _scopes_from_update_sql(
+    s: str, table: str, params: Any, many: bool,
+) -> frozenset[tuple[str, int | None]] | None:
+    plan = _update_pair_plan(s, table)
+    if plan is None or not isinstance(params, (list, tuple)):
+        return None
+    aid_at, fid_at, n = plan
+    rows: list[dict[str, Any]] = []
+    for row in params if many else (params,):
+        if not isinstance(row, (list, tuple)) or len(row) != n:
+            return None
+        rows.append({"account_id": row[aid_at], "fan_id": row[fid_at]})
+    return _scopes_from_rows(rows)
+
+
+def _scopes_from_update_stmt(
+    stmt: Any, table: str, params: Any, set_cols: set[str] | None,
+) -> frozenset[tuple[str, int | None]] | None:
+    if params or not set_cols or set_cols & {"account_id", "fan_id"}:
+        return None
+    row: dict[str, Any] = {}
+    todo = list(getattr(stmt, "_where_criteria", ()))
+    while todo:
+        c = todo.pop()
+        if isinstance(c, BooleanClauseList) and c.operator is operators.and_:
+            todo.extend(c.clauses)
+        elif isinstance(c, BinaryExpression) and c.operator is operators.eq and isinstance(c.right, BindParameter):
+            if getattr(getattr(c.left, "table", None), "name", None) == table:
+                row.setdefault(c.left.name, c.right.value)
+    return _scopes_from_rows([row])
+
+
 def _col_non_null(col: str, col_set: set[str], rows: list[dict[str, Any]] | None) -> bool:
     if col not in col_set:
         return False
@@ -825,6 +899,8 @@ def _on_do_orm_execute(state) -> None:
     is_del = "delete" in kind
     is_mut = is_del or "update" in kind or post is not None
     tags = [t]
+    vals = (getattr(stmt, "_values", None) or ()) if "update" in kind else ()
+    upd_cols: set[str] | None = {getattr(k, "name", str(k)).lower() for k in vals} or None
     rows = _orm_insert_rows(stmt) if "insert" in kind else None
     if is_del:
         tags.extend(_VIRTUAL_ALL.get(t, ()))
@@ -838,12 +914,15 @@ def _on_do_orm_execute(state) -> None:
                 extra.update(_virtual_tags_for_update_cols(t, upd_cols))
             tags.extend(extra)
         elif "update" in kind:
-            vals = getattr(stmt, "_values", None) or ()
-            upd_cols = {getattr(k, "name", str(k)).lower() for k in vals} if vals else None
             tags.extend(_virtual_tags_for_update_cols(t, upd_cols))
         else:
             tags.extend(_VIRTUAL_ALL.get(t, ()))
-    scopes = _scopes_from_rows(rows) if (t in _SCOPED_TABLES and "insert" in kind) else None
+    scopes = None
+    if t in _SCOPED_TABLES:
+        if "insert" in kind:
+            scopes = _scopes_from_rows(rows)
+        elif "update" in kind:
+            scopes = _scopes_from_update_stmt(stmt, t, state.parameters, upd_cols)
     _record_dirty(state.session.info, tags, mutation=is_mut, delete=is_del, scopes=scopes)
     invalidate_tables(tags, mutation=is_mut, delete=is_del, scopes=scopes)
 
@@ -901,6 +980,8 @@ def _on_sql(
                 ins_cols, ins_rows, ins_tail = _parse_insert(s, params, many)
                 if t0 in _SCOPED_TABLES:
                     scopes = _scopes_from_rows(ins_rows)
+        elif len(targets) == 1 and head.startswith("UPDATE") and targets[0].lower() in _SCOPED_TABLES:
+            scopes = _scopes_from_update_sql(s, targets[0].lower(), params, many)
         all_targets = [
             *targets,
             *_virtual_tags_for_sql(targets, s, cleaned, upper, is_del, head, ins_cols, ins_rows, ins_tail),

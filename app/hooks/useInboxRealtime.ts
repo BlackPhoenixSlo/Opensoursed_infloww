@@ -329,6 +329,8 @@ export function useInboxRealtime() {
         media: msg.media ?? [],
         mediaCount: msg.mediaCount ?? 0,
         price: msg.price ?? 0,
+        ...(msg.isTip && { isTip: true, tipAmount: msg.tipAmount }),
+        ...(msg.isOpened && { isOpened: true }),
         ...(msg.replyToMessageId != null && { replyToMessageId: msg.replyToMessageId }),
         ...(msg.replyToMessage && { replyToMessage: msg.replyToMessage }),
       };
@@ -389,6 +391,7 @@ export function useInboxRealtime() {
             createdAt: candidate.createdAt,
             mediaCount: candidate.mediaCount ?? 0,
             fromUser: candidate.fromUser,
+            ...(candidate.isTip && { isTip: true }),
           },
         };
       };

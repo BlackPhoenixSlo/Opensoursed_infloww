@@ -6,9 +6,11 @@ import hashlib
 import logging
 import os
 import re
+import ssl
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -846,6 +848,11 @@ async def _give_up(call_id: int | None, hold: _Hold, audit_body: dict, msg: str,
     await hold.refund()
 
 
+@lru_cache(maxsize=1)
+def _tls() -> ssl.SSLContext:
+    return httpx.create_ssl_context()
+
+
 async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
                 hold: _Hold, model: str, purpose: str,
                 timeout_s: float | None = None,
@@ -859,7 +866,7 @@ async def _fire(url: str, headers: dict, body: dict, *, call_id: int | None,
     for attempt in range(tries):
         t0 = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=timeout, verify=_tls()) as client:
                 resp = await client.post(url, headers=headers, json=body)
             latency_ms = int(round((time.monotonic() - t0) * 1000))
             resp.raise_for_status()

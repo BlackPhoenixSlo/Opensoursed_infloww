@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 
+import { useHoverIntent } from "@/hooks/useHoverIntent";
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
@@ -13,6 +14,7 @@ import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import type { TemplatePickerProps } from "./TemplatePicker";
 
 export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & { onWarm?: () => void }) {
+  const hover = useHoverIntent(onWarm);
   const [pillClicks, setPillClicks] = useState(0);
   const [engaged, setEngaged] = useState(() => props.slashQuery != null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -76,8 +78,10 @@ export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & {
         type="button"
         onPointerEnter={() => {
           preload();
+          hover.enter();
           captureRect();
         }}
+        onPointerLeave={hover.leave}
         onFocus={preload}
         onPointerDown={() => {
           preload();

@@ -36,6 +36,14 @@ class Site:
     session_paths: tuple[str, ...] = ()
     secret_names: tuple[str, ...] = ()
     skeleton_selector: str = SKELETON_SELECTOR
+    read_posts: frozenset[tuple[str, str]] = frozenset()
+    profile_reads: tuple[str, ...] = ()
+    strict: bool = False
+    thread_pages: tuple[str, ...] = ()
+    thread_read: str | None = None
+    chat_lists: tuple[str, ...] = ()
+    inbox_list: str | None = None
+    dark_key: str | None = None
 
     @property
     def root(self) -> Path:
@@ -376,7 +384,143 @@ PRIVACY = Site(
                    "/strangler/Signout", "/strangler/Authorize", "/qr", "/tiktok"),
 )
 
-SITES = {s.key: s for s in (FANSLY, FANVUE, MYM, PRIVACY)}
+LOYALFANS_ROUTES = (
+    "/profile", "/messages", "/messages/w/{slug}", "/mass-message-statistics", "/schedule", "/fans/subscribers",
+    "/fans/followers", "/manage-labels", "/analytics/dashboard", "/profile/subscription-discounts",
+    "/{username}", "/settings/profile", "/settings/account", "/settings/account/settings",
+    "/settings/account/security", "/settings/account/security/2fa", "/settings/account/security/password",
+    "/settings/account/delegated-account", "/settings/privacy/account-privacy", "/settings/messages",
+    "/settings/messages/messages-settings", "/settings/messages/messages-prices",
+    "/settings/messages/message-price-rules", "/settings/messages/individual-prices",
+    "/settings/messages/messages-automation", "/settings/earnings", "/settings/earnings/summary",
+    "/settings/earnings/statements", "/settings/earnings/payout-status", "/settings/earnings/payout-method",
+    "/settings/notifications/email", "/settings/notifications/internal", "/settings/notifications/push",
+    "/settings/display",
+)
+LOYALFANS_STATES = (
+    "home/state-main-menu", "home/state-phone-menu", "home/state-dark", "home/state-notifications-menu",
+    "home/state-messages-menu", "home/state-media-cloud", "home/state-media-cloud-new-folder",
+    "home/state-media-cloud-item-menu", "home/state-media-cloud-select", "home/state-mass-message",
+    "home/state-mass-message-send-to", "home/state-mass-message-price", "home/state-mass-message-schedule",
+    "home/state-post-create", "home/state-post-create-pricing", "home/state-post-create-schedule",
+    "messages/state-filters", "messages/state-unread", "messages/state-more-menu", "messages/state-phone", "messages/state-dark", "messages/thread/state-options",
+    "messages/thread/state-info-sidebar", "messages/thread/state-private-notes",
+    "messages/thread/state-individual-price", "messages/thread/state-message-menu",
+    "messages/thread/state-message-delete", "messages/thread/state-emoji-picker",
+    "messages/thread/state-media-cloud-picker", "messages/thread/state-locked-media", "messages/thread/state-phone",
+    "messages/thread/state-dark", "schedule/state-filters", "schedule/state-add", "schedule/state-phone",
+    "fans/followers/state-filter", "fans/state-create-list", "manage-labels/state-create", "analytics/state-period",
+    "subscription-discounts/state-create",
+    "settings/account/delegated-account/state-add", "settings/messages/messages-automation/state-add",
+    "settings/earnings/statements/state-period", "settings/profile/state-phone",
+)
+
+LOYALFANS = Site(
+    key="loyalfans", name="LoyalFans",
+    web_origin="https://www.loyalfans.com",
+    api_origin="https://www.loyalfans.com",
+    host_suffix="loyalfans.com",
+    body_hosts=("www.loyalfans.com", "loyalfans.com"),
+    telemetry=frozenset({
+        ("www.google-analytics.com", "/g/collect"),
+        ("region1.google-analytics.com", "/g/collect"),
+        ("analytics.google.com", "/g/collect"),
+        ("pagead2.googlesyndication.com", "/ccm/collect"),
+        ("www.googletagmanager.com", "/td"),
+        ("stream-log.dditscdn.com", "/v1/ngs/report"),
+        ("log.dditscdn.com", "/v1/ngs/report"),
+    }),
+    profile=str(Path.home() / ".cache" / "capture-rig" / "loyalfans-chrome-profile"),
+    default_port=None,
+    capture_port=9273,
+    plan="mirror_plan.loyalfans.json",
+    required_routes=LOYALFANS_ROUTES,
+    required_states=LOYALFANS_STATES,
+    placeholders=frozenset({"username", "slug", "listId", "labelId", "shortId", "postSlug"}),
+    out_routes=("/login", "/register", "/auth", "/reset", "/oauth", "/social-authentication", "/account-confirmation",
+                "/confirmation", "/reactivate-account", "/newsletter", "/set-payout-method", "/setup", "/application",
+                "/studio", "/away", "/redirect", "/api", "/assets", "/ngsw-worker.js"),
+    link_pages=(),
+    user_media_labels=frozenset({"public-cdn2", "lcm-cdn2", "cdn2"}),
+    telemetry_prefixes=frozenset({
+        ("firebaseinstallations.googleapis.com", "/v1/projects/"),
+        ("fcmregistrations.googleapis.com", "/v1/projects/"),
+    }),
+    thread_query=None,
+    thread_prefix=("messages",),
+    thread_verifiable=True,
+    session_paths=("/api/v1/logout", "/api/v1/messages/mark-conversation",
+                   "/api/v1/messages/mark-conversations-as-read", "/api/v2/messages/gallery",
+                   "/api/v2/messages/get-message",
+                   "/api/v2/friendship/follow",
+                   "/api/v2/friendship/request", "/api/v2/friendship/cancel-friend-request",
+                   "/api/v2/friendship/confirm-friend-request", "/api/v2/friendship/reject-friend-request",
+                   "/api/v2/auth/confirm", "/account-confirmation", "/oauth", "/reactivate-account",
+                   "/socket.io", "/api/v1/messages/with", "*/idv/session", "*/age-verification/session",
+                   "*/setup/account-sync", "/api/alternative-pay", "/api/v1/confirm-email-unsubscribe",
+                   "/api/v1/check-email-unsubscribe", "/api/v1/sign/campaign", "/api/v1/chat/history", "/api/v2/away",
+                   "/api/v2/charge", "/api/v2/download", "*/idv/status", "*/exports", "/api/v2/tracking-links/export",
+                   "*/conversions/export"),
+    read_posts=frozenset({
+        ("www.loyalfans.com", "/api/v2/system-status"),
+        ("www.loyalfans.com", "/api/v2/delegate/get-delegated-to"),
+        ("www.loyalfans.com", "/api/v2/suggestions"),
+        ("www.loyalfans.com", "/api/v2/stories/highlights"),
+        ("www.loyalfans.com", "/api/v2/scheduled-events/future"),
+        ("www.loyalfans.com", "/api/v2/subscriptions-campaigns"),
+        ("www.loyalfans.com", "/api/v2/settings/security/2fa"),
+        ("www.loyalfans.com", "/api/v1/settings/security/social-accounts"),
+        ("www.loyalfans.com", "/api/v2/delegate/get-delegated"),
+        ("www.loyalfans.com", "/api/v2/stories"),
+        ("www.loyalfans.com", "/api/v1/timeline"),
+        ("www.loyalfans.com", "/api/v2/posts/person-tags/release-forms/list"),
+        ("www.loyalfans.com", "/api/v2/settings/message-pricing/individual/list"),
+        ("www.loyalfans.com", "/api/v2/funds/earnings/months"),
+        ("www.loyalfans.com", "/api/v2/funds/earnings/summary"),
+        ("www.loyalfans.com", "/api/v2/funds/transactions-history/list"),
+        ("www.loyalfans.com", "/api/v1/funds/payments-history"),
+        ("www.loyalfans.com", "/api/v2/settings/payout-method/status"),
+        ("www.loyalfans.com", "/api/v1/funds/transaction-history/list"),
+        ("www.loyalfans.com", "/api/v1/settings/referrals"),
+        ("www.loyalfans.com", "/api/v2/messages"),
+        ("www.loyalfans.com", "/api/v2/messages/mass-message/stats"),
+        ("www.loyalfans.com", "/api/v2/scheduled-events"),
+        ("www.loyalfans.com", "/api/v2/scheduled-events/list"),
+        ("www.loyalfans.com", "/api/v2/user-lists"),
+        ("www.loyalfans.com", "/api/v2/user-lists/users"),
+        ("www.loyalfans.com", "/api/v2/timeline/label/list"),
+        ("www.loyalfans.com", "/api/v2/analytics"),
+        ("www.loyalfans.com", "/api/v2/marketing-content/list"),
+        ("www.loyalfans.com", "/api/v2/purchases"),
+        ("www.loyalfans.com", "/api/v2/purchases/labels"),
+        ("www.loyalfans.com", "/api/v2/social/feed"),
+        ("www.loyalfans.com", "/api/v2/creators"),
+        ("www.loyalfans.com", "/api/v2/advanced-search/top"),
+        ("www.loyalfans.com", "/api/v2/newsfeed/photos"),
+        ("www.loyalfans.com", "/api/v2/newsfeed/videos"),
+        ("www.loyalfans.com", "/api/v2/shoutouts-requests"),
+        ("www.loyalfans.com", "/api/v2/my-images-store"),
+        ("www.loyalfans.com", "/api/v2/analytics/reports"),
+        ("www.loyalfans.com", "/api/v2/analytics/reports/list"),
+        ("www.loyalfans.com", "/api/v1/foreign/user/gallery"),
+        ("www.loyalfans.com", "/api/v2/audios-store"),
+        ("www.loyalfans.com", "/api/v1/chat-room/block-list"),
+        ("www.loyalfans.com", "/api/v2/social/photos"),
+        ("www.loyalfans.com", "/api/v2/social/videos"),
+        ("www.loyalfans.com", "/api/v1/scheduled-posts"),
+        ("www.loyalfans.com", "/api/v2/videos-store"),
+        ("www.loyalfans.com", "/api/v2/private-notes/get"),
+    }),
+    profile_reads=("/api/v2/social/photos", "/api/v2/social/videos"),
+    strict=True,
+    thread_pages=("/messages/w", "/messages/m/w"),
+    thread_read="/api/v1/messages/with",
+    chat_lists=("app-messages-notifications",),
+    inbox_list="app-inbox",
+    dark_key="colorScheme",
+)
+
+SITES = {s.key: s for s in (FANSLY, FANVUE, MYM, PRIVACY, LOYALFANS)}
 
 RESERVED_PORTS = {port: site.key for site in SITES.values()
                   for port in (site.default_port, site.capture_port) if port is not None}

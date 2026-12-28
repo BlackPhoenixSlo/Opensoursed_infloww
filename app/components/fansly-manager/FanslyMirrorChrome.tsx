@@ -1,15 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-
 import { NotAvailable } from "@/components/shell/NotAvailable";
 import { NoCreators } from "@/components/shell/NoCreators";
+import { StandInHint } from "@/components/shell/StandInHint";
 import { useFlags } from "@/components/shell/useFlags";
 import { IfCreatorSelect, useSetCreatorParam } from "@/components/ui/infloww";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { useAccountLabel } from "@/hooks/useAccounts";
 import { useMirrorPick } from "@/lib/mirrorPick";
-import { ofMeQuery } from "@/lib/ofMe";
 
 export function FanslyMirrorChrome({ label, children }: { label: string; children: React.ReactNode }) {
   const flags = useFlags();
@@ -29,19 +26,9 @@ function Chrome({ label, children }: { label: string; children: React.ReactNode 
         {live.length > 0 && <IfCreatorSelect accounts={live} value={shown} onChange={pickCreator} searchable />}
       </div>
       <div style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }} className="flex flex-col h-chat">
-        {pick.kind === "standIn" && <StandInHint accountId={pick.accountId} />}
+        {pick.kind === "standIn" && <StandInHint accountId={pick.accountId} testId="fansly-standin-hint" />}
         {pick.kind === "loading" ? <div className="p-4"><TableSkeleton rows={6} /></div> : pick.kind === "none" && !failed ? <NoCreators className="flex-1 min-h-0" /> : children}
       </div>
-    </div>
-  );
-}
-
-function StandInHint({ accountId }: { accountId: string }) {
-  const nickname = useAccountLabel(accountId);
-  const name = useQuery(ofMeQuery(accountId)).data?.name || nickname;
-  return (
-    <div className="shrink-0 px-6 py-1.5 text-xs text-fg-dim border-b border-border" data-testid="fansly-standin-hint">
-      Showing {name}, pick a model to switch
     </div>
   );
 }

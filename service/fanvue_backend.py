@@ -241,6 +241,10 @@ def drop(account_id: str | None = None, *, only: FanvueShimClient | None = None)
     return True
 
 
+def forget_account(account_id: str) -> None:
+    fanvue_ids.forget(account_id)
+
+
 KEY_LOSS = frozenset({"unknown_key", "decrypt_failed"})
 
 
@@ -418,28 +422,11 @@ def ws(client: FanvueShimClient) -> FanvuePoller:
     aid = client.account_id
     return FanvuePoller(client, clock=clock, sleep=poll_sleep, priority=PRIORITY, dead_error=_session_dead,
                         cursor_path=account_registry.account_dir(aid) / CURSOR_FILENAME,
-                        committed=lambda ids: committed(aid, ids),
+                        committed=lambda ids: events_persist.committed(aid, ids),
                         in_flight=lambda: events_persist.queued_message_ids(aid),
                         history=lambda fan, rows: save_history(aid, fan, rows),
                         read_state=lambda: read_flip.snapshot(aid), gone=lambda fans: unsend_gone(aid, fans),
                         retry=lambda: retry_unapplied(aid))
-
-
-_COMMITTED_CHUNK = 500
-
-
-async def committed(account_id: str, ids: list[int]) -> set[int]:
-    from sqlalchemy import select
-
-    from db.engine import get_session
-    from db.models import Message
-
-    found: set[int] = set()
-    async with get_session() as s:
-        for i in range(0, len(ids), _COMMITTED_CHUNK):
-            found.update((await s.execute(select(Message.message_id).where(
-                Message.account_id == account_id, Message.message_id.in_(ids[i:i + _COMMITTED_CHUNK])))).scalars())
-    return found
 
 
 async def retry_unapplied(account_id: str) -> int:

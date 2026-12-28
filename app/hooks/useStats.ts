@@ -304,6 +304,9 @@ export type NewSubsSpent = { covered_since: string | null } & Record<NssKey, New
 
 export interface UncountedEntry {
   state: "read" | "not_read_yet"; as_of: string | null; events: number | null; reasons: Record<string, number>;
+  unchecked?: true;
+  receipts?: { type: string; events: number; cents: number | null }[];
+  booked_off?: { events: number; high_cents: number; low_cents: number };
 }
 
 export interface PerModelRow {

@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 from urllib.parse import urlparse
 
+from fastapi import HTTPException
+
 import accounts
 from brand import BRAND_NAME
 import platforms
@@ -25,6 +27,7 @@ import proxies as proxy_registry
 import remote_login_decide as decide
 from relay_host import live_server
 from remote_login_decide import OTP_VERIFY_S, STATE_OTP, STATE_TYPING
+from remote_login_page import detect_challenge, goto, open_site, page_state, trusted_origin, visible  # noqa: F401
 
 from secret_mask import mask_text
 
@@ -42,8 +45,6 @@ PROXY_CHOICES = (PROXY_INFLOWWW, PROXY_NONE, PROXY_CUSTOM)
 BROWSERBASE_API = "https://api.browserbase.com/v1"
 BB_HTTP_TIMEOUT_S = 30
 BB_VIEWPORT = {"width": 1280, "height": 800}
-
-NAV_TIMEOUT_MS = 45_000
 
 # Browserbase sessions last 300 s: stop short so the job ends with our own error, not a dropped CDP socket.
 JOB_WINDOW_S = 285
@@ -78,13 +79,16 @@ class LoginDriver(Protocol):
     HOME: str
     OTP_FIELD: str
     OTP_SUBMIT_BUTTON: str
+    CHALLENGE_FIRST: bool
+    BLOCKED_URLS: re.Pattern[str] | None
 
     def init_scripts(self) -> tuple[str, ...]: ...
     def fill_login_form(self, page, email: str, password: str, *, wait_s: float = FORM_WAIT_S) -> None: ...
     def submit_login_form(self, page) -> None: ...
     def login_error(self, page) -> str | None: ...
+    def code_refused(self, page) -> bool | None: ...
     def logged_in(self, page, context) -> str | None: ...
-    def capture(self, job: RemoteLoginJob, page, context) -> tuple[str, Any]: ...
+    def capture(self, job: RemoteLoginJob, page, context) -> tuple[str | None, Any]: ...
     def claim(self, captured: Any) -> Any: ...
     def save(self, job: RemoteLoginJob, claimed: Any) -> Path: ...
 
@@ -114,7 +118,6 @@ def scrub(text: Any, *secrets: str | None) -> str:
     for secret in sorted({x for x in secrets if x}, key=len, reverse=True):
         s = s.replace(secret, "***")
     return mask_text(s)
-
 
 
 @dataclass
@@ -151,6 +154,7 @@ class RemoteLoginJob:
     _otp_busy: bool = field(default=False, repr=False)
     _otp_seen: set[str] = field(default_factory=set, repr=False)
     _hidden: set[str] = field(default_factory=set, repr=False)
+    _route_label: str = field(default="", repr=False)
     login: LoginDriver = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -389,9 +393,8 @@ def cancel(job: RemoteLoginJob) -> None:
     job._cancel.set()
 
 
-
 def _run_login(job: RemoteLoginJob, password: str) -> None:
-    def _body(page, context) -> None:
+    def _body(page, context) -> Callable[[], None] | None:
         job.set_state(STATE_TYPING, "entering credentials")
         try:
             _type_credentials(page, job.email, password, job.login)
@@ -405,8 +408,7 @@ def _run_login(job: RemoteLoginJob, password: str) -> None:
         for attempt in range(3):
             signed_uid = _drive_until_logged_in(job, page, context, retry=lambda: _retry(job, page, context, password))
             try:
-                _capture_and_persist(job, page, context, signed_uid=signed_uid)
-                return
+                return _capture_and_persist(job, page, context, signed_uid=signed_uid)
             except OtpPending:
                 if attempt == 2:
                     raise LoginFormError(f"{job.login.SITE} is still asking for the 2FA code") from None
@@ -425,12 +427,16 @@ class LoginFailure(RuntimeError):
 
 
 def _serve(job: RemoteLoginJob, *, secrets: tuple[str | None, ...],
-           body: Callable[[Any, Any], None]) -> None:
+           body: Callable[[Any, Any], Callable[[], None] | None]) -> None:
     log.info("remote login %s started platform=%s", job.id, job.platform)
     cur_token = _CURRENT.set(job)
     try:
         with _browserbase_backend(job) as (context, page):
-            body(page, context)
+            finish = body(page, context)
+        if finish is not None:
+            with job._lock:
+                job.live_view_url = None
+            finish()
     except _Cancelled:
         job.set_state(STATE_CANCELLED, "cancelled")
     except Exception as e:  # noqa: BLE001
@@ -486,6 +492,9 @@ def _bb_connected(job: RemoteLoginJob, p, session: dict[str, Any]):
 
 def _open_site(job: RemoteLoginJob, context, page) -> None:
     login = job.login
+    if login.BLOCKED_URLS is not None:
+        context.route(login.BLOCKED_URLS, lambda route: route.abort())
+        context.route_web_socket(login.BLOCKED_URLS, lambda _socket: None)
     for js in login.init_scripts():
         context.add_init_script(js)
     err = open_site(page, login.HOME)
@@ -493,15 +502,6 @@ def _open_site(job: RemoteLoginJob, context, page) -> None:
         raise LoginFailure(f"couldn't open {login.SITE} in the remote browser: {err}", kind="page_load")
     job.set_state(STATE_STARTING, "browser ready" if job.live_view_url else
                   "browser ready (live view unavailable — challenges cannot be solved)")
-
-
-def open_site(page, url: str) -> str | None:
-    try:
-        page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-    except Exception as e:  # noqa: BLE001
-        return (str(e).splitlines() or [type(e).__name__])[0]
-    return None
-
 
 
 def bb_env() -> tuple[str, str]:
@@ -576,28 +576,8 @@ def _bb_release(session_id: str | None) -> None:
         log.info("browserbase release of %s failed: %s", session_id, e)
 
 
-
-def goto(page, url: str, wait_until: str = "domcontentloaded", *, timeout_ms: float = NAV_TIMEOUT_MS) -> None:
-    try:
-        page.goto(url, wait_until=wait_until, timeout=timeout_ms)
-    except Exception as e:  # noqa: BLE001 — a slow load; inspect the page anyway
-        log.info("navigation to %s did not settle: %s", url, type(e).__name__)
-
-
 class LoginFormError(LoginFailure):
     pass
-
-
-def trusted_origin(page, login: LoginDriver) -> bool:
-    url = getattr(page, "url", None)
-    if not isinstance(url, str):
-        return True
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    home_host = (urlparse(login.HOME).hostname or "").lower()
-    if parsed.scheme != "https" or not host or not home_host:
-        return False
-    return host == home_host or host == f"www.{home_host}"
 
 
 def require_trusted_origin(page, login: LoginDriver) -> None:
@@ -659,6 +639,23 @@ def interrupt_point() -> None:
         raise _Retry()
 
 
+def await_person(page) -> None:
+    job = _CURRENT.get()
+    if job is None or not detect_challenge(page):
+        return
+    job.set_state(decide.STATE_CHALLENGE, decide.CHALLENGE_MSG)
+    while detect_challenge(page):
+        check(job, CAPTURE_RESERVE_S)
+        if job.login.logged_in(page, page.context):
+            raise _Retry()
+        job.take_retry()
+        wait(page, POLL_S)
+    if job.login.logged_in(page, page.context) or _detect_otp(page, job.login):
+        raise _Retry()
+    require_trusted_origin(page, job.login)
+    job.set_state(STATE_TYPING, decide.typing_msg(job.login.SITE))
+
+
 def fill_verified(field, value: str, what: str, site: str) -> None:
     for attempt in range(FILL_ATTEMPTS):
         interrupt_point()
@@ -666,8 +663,10 @@ def fill_verified(field, value: str, what: str, site: str) -> None:
         page = getattr(field, "page", None)
         if job is not None and page is not None:
             require_trusted_origin(page, job.login)
+            if _person_first(page, job.login):
+                await_person(page)
         try:
-            if attempt == 0:
+            if attempt == 0 or (job is not None and job.login.CHALLENGE_FIRST):
                 field.fill(value, timeout=FIELD_TIMEOUT_MS)
             else:
                 field.click(timeout=FIELD_TIMEOUT_MS)
@@ -681,60 +680,12 @@ def fill_verified(field, value: str, what: str, site: str) -> None:
     raise LoginFormError(f"couldn't fill the {site} {what} field — the login form did not take it")
 
 
-def detect_challenge(page) -> bool:
-    try:
-        if page.evaluate(
-            """() => {
-                const t = (document.body && document.body.innerText || '').toLowerCase();
-                if (t.includes('just a moment') || t.includes('verify you are human')
-                    || t.includes('checking your browser')) return true;
-                const shown = (el) => {
-                    const r = el.getBoundingClientRect();
-                    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-                };
-                return [...document.querySelectorAll(
-                    '#challenge-running, #challenge-stage, #challenge-form, .cf-turnstile')].some(shown);
-            }"""
-        ):
-            return True
-    except Exception:  # noqa: BLE001
-        pass
-    needles = ("turnstile", "recaptcha", "hcaptcha", "geetest", "challenges.cloudflare")
-    try:
-        return any(any(n in (f.url or "").lower() for n in needles) and _frame_on_screen(f)
-                   for f in page.frames)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _frame_on_screen(frame) -> bool:
-    try:
-        while frame.parent_frame is not None:
-            el = frame.frame_element()
-            try:
-                if not el.is_visible():
-                    return False
-            finally:
-                try:
-                    el.dispose()
-                except Exception:  # noqa: BLE001
-                    pass
-            frame = frame.parent_frame
-    except Exception:  # noqa: BLE001
-        return False
-    return True
-
-
-def visible(page, target: str | Callable[[Any], Any]) -> bool:
-    try:
-        found = page.locator(target) if isinstance(target, str) else target(page)
-        return bool(found.first.is_visible())
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def _detect_otp(page, login: LoginDriver) -> bool:
     return visible(page, login.OTP_FIELD)
+
+
+def _person_first(page, login: LoginDriver) -> bool:
+    return login.CHALLENGE_FIRST and detect_challenge(page)
 
 
 def check(job: RemoteLoginJob, reserve_s: float = 0) -> None:
@@ -755,6 +706,7 @@ def _enter_otp(job: RemoteLoginJob, page, code: str) -> bool:
     login = job.login
     site = _possessive(login.SITE)
     field = page.locator(login.OTP_FIELD).first
+    require_trusted_origin(page, login)
     try:
         field.fill(code, timeout=OTP_STEP_TIMEOUT_MS)
     except Exception as e:  # noqa: BLE001 — Playwright's message echoes the value
@@ -771,7 +723,15 @@ def _enter_otp(job: RemoteLoginJob, page, code: str) -> bool:
     check(job, CAPTURE_RESERVE_S)
     try:
         button = field.locator("xpath=ancestor::form").locator(login.OTP_SUBMIT_BUTTON).first
-        if button.count():
+        has_button = bool(button.count())
+    except Exception as e:  # noqa: BLE001
+        log.info("finding %s 2FA submit button failed: %s", site, type(e).__name__)
+        has_button = False
+    require_trusted_origin(page, login)
+    if _person_first(page, login):
+        return False
+    try:
+        if has_button:
             button.click(timeout=OTP_STEP_TIMEOUT_MS)
             return True
     except Exception as e:  # noqa: BLE001
@@ -779,6 +739,9 @@ def _enter_otp(job: RemoteLoginJob, page, code: str) -> bool:
     if not _detect_otp(page, login):
         return True
     check(job, CAPTURE_RESERVE_S)
+    require_trusted_origin(page, login)
+    if _person_first(page, login):
+        return False
     try:
         field.press("Enter", timeout=OTP_STEP_TIMEOUT_MS)
     except Exception as e:  # noqa: BLE001
@@ -856,34 +819,20 @@ def _poll(job: RemoteLoginJob, page, context) -> decide.Poll:
         return decide.Poll(now, expired=True)
     uid = login.logged_in(page, context)
     if _detect_otp(page, login):
-        return decide.Poll(now, uid=uid, otp=True, code=job.take_otp(), shown=job.state)
+        if _person_first(page, login):
+            return decide.Poll(now, challenge=True, shown=job.state)
+        return decide.Poll(now, uid=uid, otp=True, code=job.take_otp(), shown=job.state,
+                           code_refused=login.code_refused(page))
     if uid:
         return decide.Poll(now, uid=uid)
+    if job._otp_code is not None:
+        require_trusted_origin(page, login)
     if detect_challenge(page):
         return decide.Poll(now, challenge=True, shown=job.state)
     refused = login.login_error(page)
     if refused:
         return decide.Poll(now, refused=refused)
     return decide.Poll(now, challenge=False, shown=job.state)
-
-
-def page_state(page, login: LoginDriver) -> str:
-    if _detect_otp(page, login):
-        return f"{login.SITE} is still asking for the 2FA code"
-    if detect_challenge(page):
-        return "a human-verification check is still showing"
-    try:
-        info = page.evaluate(
-            """() => ({path: location.pathname,
-                       fields: [...document.querySelectorAll('input')].filter(el => {
-                           const r = el.getBoundingClientRect();
-                           return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-                       }).slice(0, 6).map(el => [el.name, el.type, el.autocomplete].filter(Boolean).join('/'))})"""
-        ) or {}
-    except Exception:  # noqa: BLE001
-        info = {}
-    fields = ", ".join(f for f in info.get("fields") or [] if f) or "none"
-    return f"the page at {info.get('path') or '?'} (visible fields: {fields})"
 
 
 def bind_proxy(job: RemoteLoginJob, account_id: str) -> None:
@@ -896,6 +845,12 @@ def bind_proxy(job: RemoteLoginJob, account_id: str) -> None:
                 job.proxy, job.proxy_label = PROXY_CUSTOM, str(bound.get("label") or "")
             return
     if job.proxy == PROXY_INFLOWWW:
+        if proxy_health.first_pick_free(job.platform, job._route_label):
+            try:
+                proxy_registry.assign_account(job._route_label, account_id)
+                return
+            except (proxy_registry.BindingConflict, KeyError, HTTPException) as e:
+                log.info("remote login %s: its first proxy is gone (%s)", job.id, type(e).__name__)
         proxy_health.assign_pool(account_id)
     elif job.proxy == PROXY_CUSTOM:
         proxy_registry.assign_account(job.proxy_label, account_id)
@@ -909,13 +864,49 @@ def proxy_text(job: RemoteLoginJob) -> str:
     return "no proxy (server IP)"
 
 
-def _capture_and_persist(job: RemoteLoginJob, page, context, *, signed_uid: str | None = None) -> None:
+def first_route(job: RemoteLoginJob) -> dict[str, Any]:
+    import proxy_health
+
+    where = "remote login"
+    if job.expected_account_id is not None:
+        return proxy_registry.provider_client_proxy(job.expected_account_id, where)
+    if not job.needs_intake_binding:
+        return {}
+    if job.proxy == PROXY_CUSTOM:
+        entry = proxy_registry.get_by_label(job.proxy_label)
+    elif job.proxy == PROXY_INFLOWWW:
+        entry = proxy_health.first_pick(job.platform)
+        job._route_label = str(entry.get("label") or "") if entry else ""
+    else:
+        entry = None
+    if entry is None:
+        raise proxy_registry.no_proxy("not known yet", where)
+    return {"proxies": proxy_registry.proxies_dict_for_requests(entry), "proxy_label": entry.get("label")}
+
+
+def _capture_and_persist(job: RemoteLoginJob, page, context, *,
+                         signed_uid: str | None = None) -> Callable[[], None] | None:
     login = job.login
     job.set_state(STATE_CAPTURING, "capturing session")
     uid, captured = login.capture(job, page, context)
+    if uid is None:
+        whoami = getattr(login, "whoami", None)
+        if not callable(whoami):
+            raise LoginFormError(f"{login.SITE} gave no account id")
+
+        def finish() -> None:
+            check(job)
+            _persist_as(job, whoami(job, captured), captured)
+        return finish
     if signed_uid is not None and signed_uid != getattr(login, "_SIGNED_IN", None) and str(signed_uid) != str(uid):
         raise LoginFormError(
             f"{login.SITE} signed in as account {signed_uid}, but captured account {uid}")
+    _persist_as(job, uid, captured)
+    return None
+
+
+def _persist_as(job: RemoteLoginJob, uid: str, captured) -> None:
+    login = job.login
     if job.expected_account_id is not None and uid != job.expected_account_id:
         raise LoginFormError(f"{login.SITE} signed in as account {uid}; expected account {job.expected_account_id}")
     import creator_takeover

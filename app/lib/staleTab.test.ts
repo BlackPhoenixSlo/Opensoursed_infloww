@@ -274,6 +274,19 @@ describe("watchStaleBuild", () => {
     stop();
   });
 
+  it("NLW2: ten tab switches inside 60 s read storage once, whoever asked the server", async () => {
+    const get = vi.spyOn(Storage.prototype, "getItem");
+    for (const asker of ["this tab", "another tab"]) {
+      get.mockClear();
+      const live = vi.fn(async () => on(A));
+      const stop = watchStaleBuild({ live, mine: A, reload: vi.fn(), random: () => IDLE_AT });
+      for (let i = 0; i < 10; i++) { await show("hidden"); await show("visible"); }
+      stop();
+      expect(live).toHaveBeenCalledTimes(asker === "this tab" ? 1 : 0);
+      expect(get.mock.calls.map(([k]) => k)).toEqual(["chatterly:live-build"]);
+    }
+  });
+
   it("one window's answer serves the other tabs for 60 s (shared stamp)", async () => {
     const one = vi.fn(async () => on(A));
     const two = vi.fn(async () => on(A));

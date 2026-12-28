@@ -39,6 +39,9 @@ _NOT_AN_ACCOUNT = "8675309"
 _MINE_UUID = "00000000-0000-4000-8000-0000000000a1"
 _THEIRS_UUID = "00000000-0000-4000-8000-0000000000b2"
 _THEIRS_ALIAS = "1500000000000001"
+_MINE_UID = "Made_UP-ownCreatorUid0000000000000000000000a"
+_THEIRS_UID = "Made_UP-otherCreatorUid00000000000000000000b"
+_THEIRS_SHORT_UID = "MadeUpShort"
 
 
 def _sandbox_accounts() -> None:
@@ -64,7 +67,7 @@ async def _gate(path: str, query: bytes = b"", *, signed_in: bool = True,
         return Response("allowed through", status_code=handler_status)
 
     token = auth._request_user.set(
-        auth.AuthedUser(id_="u1", username="friend", account_ids=frozenset({_MINE, _MINE_UUID}))
+        auth.AuthedUser(id_="u1", username="friend", account_ids=frozenset({_MINE, _MINE_UUID, _MINE_UID}))
         if signed_in else None
     )
     try:
@@ -419,6 +422,28 @@ async def main() -> None:
         res = await _gate("/api/of/v2/chats", method="POST", headers=[(b"x-account-id", header.encode())])
         assert res.status_code == 200, \
             f"case21: own Creator {header!r} via X-Account-Id was blocked: {res.status_code}"
+
+    for aid in (_MINE_UID, _THEIRS_UID, _THEIRS_SHORT_UID):
+        (account_registry.ACCOUNTS_DIR / aid).mkdir()
+    for theirs in (_THEIRS_UID, _THEIRS_SHORT_UID):
+        for path, query, headers in (
+            (f"/admin/vault/{theirs}/items", b"", None),
+            (f"/admin/accounts/{theirs}", b"", None),
+            ("/admin/of-tracking-links", urlencode({"account_id": theirs}).encode(), None),
+            ("/admin/of-tracking-links", urlencode({"account_id": f"{_MINE_UID},{theirs}"}).encode(), None),
+            ("/api/of/v2/chats", b"", [(b"x-account-id", theirs.encode())]),
+            (f"/admin/accounts/{_MINE_UID}", b"", [(b"x-account-id", theirs.encode())]),
+        ):
+            res = await _gate(path, query, headers=headers)
+            assert res.status_code == 403, \
+                f"case24: foreign Creator uid {theirs} on {path} {query!r} {headers} was allowed: {res.status_code}"
+    for path, query, headers in (
+        (f"/admin/vault/{_MINE_UID}/items", b"", None),
+        ("/admin/of-tracking-links", urlencode({"account_id": _MINE_UID}).encode(), None),
+        ("/api/of/v2/chats", b"", [(b"x-account-id", _MINE_UID.encode())]),
+    ):
+        res = await _gate(path, query, headers=headers)
+        assert res.status_code == 200, f"case25: own Creator uid on {path} was blocked: {res.status_code}"
 
     await _live_app_cases()
 

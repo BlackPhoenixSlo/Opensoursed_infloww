@@ -15,6 +15,7 @@ export const LINKERS: Record<PlatformRow["relink"], { pinsAccount: boolean; moda
   fansly: PASTE_LINKER,
   fanvue: { pinsAccount: true, modalSubmit: false, recovery: false },
   privacy: PASTE_LINKER,
+  loyalfans: { pinsAccount: true, modalSubmit: false, recovery: false },
 };
 
 export const profileLine = (row: PlatformRow | undefined, username: string | null | undefined): string | undefined =>
@@ -30,6 +31,7 @@ export const SECTIONS = {
   privacyBrowser: {
     id: "add-creator-privacy-browser", name: "privacy.com.br browser login", platform: "privacy", method: "browser",
   },
+  loyalfans: { id: "add-creator-loyalfans", name: "LoyalFans browser login", platform: "loyalfans", method: "browser" },
 } as const;
 
 export type SectionKey = keyof typeof SECTIONS;

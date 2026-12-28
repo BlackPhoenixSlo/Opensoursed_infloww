@@ -95,6 +95,7 @@ fanvue_backend.cdn = FAKE.cdn
 
 CLOCK = SkippedSleep()
 fanvue_backend.clock, fanvue_backend.sleep = CLOCK.now, CLOCK.sleep
+fanvue_ids._clock = lambda: 0
 
 
 async def _seed() -> None:

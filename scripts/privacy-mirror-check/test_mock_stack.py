@@ -6,8 +6,8 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from mocks import Relay
-from mock_stack import KEEP, LIBS, SCRATCH, TREE, preserved
+from mocks import Relay, shut_backdrops
+from mock_stack import KEEP, LIBS, LOCK, SCRATCH, TREE, preserved
 
 TOP = "http://localhost:3092/privacy-manager/home"
 PAGE = "http://localhost:3092/privacy-mirror/pages/home/index.html"
@@ -167,7 +167,7 @@ with preserved(root):
 def test_a_second_run_exits_busy_without_touching_the_tree(tmp_path):
     plant(tmp_path)
     (tmp_path / SCRATCH).mkdir(parents=True)
-    held = open(tmp_path / SCRATCH / "lock", "w"); fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    held = open(tmp_path / LOCK, "w"); fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with pytest.raises(SystemExit) as e:
         with preserved(tmp_path): mutate(tmp_path)
     held.close()
@@ -223,3 +223,9 @@ def test_text_reads_through_display_contents(html, want):
             assert text(pg.main_frame).strip() == want
         finally:
             b.close()
+
+
+def test_any_shut_backdrop_fails_even_a_covered_lower_one():
+    drop, link = ("oi-state-backdrop", "/a"), ("oi-state-link", "/b")
+    assert shut_backdrops([drop, link, drop], {0: "covered"}) == ["0 -> /a is covered"]
+    assert shut_backdrops([link], {}) == []

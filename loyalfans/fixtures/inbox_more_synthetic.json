@@ -1,0 +1,80 @@
+{
+ "success": true,
+ "httpCode": 200,
+ "conversations": [
+  {
+   "mute": false,
+   "block": false,
+   "blocked": false,
+   "last_message": {
+    "own": false,
+    "message": "synthetic message",
+    "is_seen": true,
+    "is_seen_partner": true,
+    "seen_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "seen_at_partner": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "is_lcm": false,
+    "is_locked": false,
+    "sent_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "uid": "695735a50000000000000f00",
+    "has_media": false,
+    "has_tips": false
+   },
+   "read": true,
+   "partner": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+    "user_type": "member",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": false,
+    "profile_photo": {
+     "images": {
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+      "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+     },
+     "default": true
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "_membership": {
+     "label": "synthetic label",
+     "id": 0,
+     "bonus": 0,
+     "code": "synthetic code"
+    },
+    "is_online": false,
+    "friendship_status": {
+     "is_friend": true,
+     "is_follow": false,
+     "social_blocked": false,
+     "is_subscribed": false
+    }
+   }
+  }
+ ],
+ "user_lists": [],
+ "page_token": "synthetic-page-token"
+}

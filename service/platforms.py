@@ -8,6 +8,7 @@ from typing import Any, Mapping
 import accounts
 import fansly_backend
 import fanvue_backend
+import loyalfans_backend
 import privacy_backend
 import platform_metadata
 from automation_registry import canonical_kind
@@ -65,6 +66,7 @@ class Platform:
     relinks_sales_by_price: bool = True
     hooks_once_per_message: bool = False
     unread_follows_api: bool = False
+    unread_is_ours: bool = False
     send_reads_chat: bool = False
     consent_relink: bool = False
     fenced_delete: bool = False
@@ -91,7 +93,18 @@ class Platform:
     of_word_list: bool = True
     prompt_label: str = "OnlyFans"
     offplatform_rivals: bool = False
+    heals_sends_by_time: bool = True
     reports_uncounted_sales: bool = False
+    reads_history_in_parts: bool = False
+    own_media_only: bool = False
+    refuses_closed_kinds_early: bool = False
+    dm_tip_books_sale: bool = True
+
+    def __post_init__(self) -> None:
+        if self.unread_follows_api and self.unread_is_ours:
+            raise ValueError(f"{self.key}: unread has one source")
+        if self.unread_is_ours and not callable(getattr(self.backend, "settled_before", None)):
+            raise ValueError(f"{self.key}: unread_is_ours needs backend.settled_before")
 
     @property
     def requires_proxy(self) -> bool:
@@ -168,8 +181,18 @@ PRIVACY = Platform(platform_metadata.PRIVACY.key, "privacy.com.br", privacy_back
                    usd_ledger=False, lang="pt", of_word_list=False, prompt_label="privacy.com.br",
                    offplatform_rivals=True, dm_send_ledger=True, mass_fan_ids=True, manual_mass_fan_hold=True,
                    reports_uncounted_sales=True)
+LOYALFANS = Platform(platform_metadata.LOYALFANS.key, "LoyalFans", loyalfans_backend.SESSION_FILENAME,
+                     loyalfans_backend, frozenset(Lack), login="remote_login_loyalfans", bind_login_proxy=False,
+                     open_kinds=frozenset(), refusal_detail_is_reason=True, dead_session_probe=False,
+                     caches_vault_reads=False, claimers_gated_by_count=False, relinks_sales_by_price=False,
+                     hooks_once_per_message=True, unread_is_ours=True, dm_send_ledger=True,
+                     heals_sends_by_time=False, manual_mass_fan_hold=True,
+                     adjacent_message_ids=False, lacks_live_window=True, restricts_chats=False,
+                     of_word_list=False, prompt_label="LoyalFans", dm_tip_books_sale=False,
+                     reports_uncounted_sales=True, reads_history_in_parts=True, own_media_only=True,
+                     refuses_closed_kinds_early=True)
 
-ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, FANVUE, PRIVACY)
+ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, FANVUE, PRIVACY, LOYALFANS)
 KEYS = platform_metadata.PLATFORM_KEYS
 SESSION_FILES: tuple[str, ...] = tuple(p.session_file for p in ALL)
 
@@ -230,6 +253,11 @@ def kind_refusal(aid: str, kind: str) -> str | None:
     if kind not in p.open_kinds:
         return needs or UNPROVEN_KIND
     return needs
+
+
+def early_kind_refusal(aid: str, kind: str) -> str | None:
+    p = for_account(aid)
+    return kind_refusal(aid, kind) if p.open_kinds is not None and p.refuses_closed_kinds_early else None
 
 
 def job_refusal(aid: str, kind: str) -> str | None:
@@ -332,6 +360,24 @@ def media_backend(host: str) -> ModuleType | None:
 
 def public_media_hosts() -> frozenset[str]:
     return frozenset(h for b in backends() for h in getattr(b, "PUBLIC_MEDIA_HOSTS", ()))
+
+
+def own_media_only(aid: str) -> bool:
+    return for_account(aid).own_media_only
+
+
+def own_media_client(client: object) -> bool:
+    return any(isinstance(client, p.backend.Shim) for p in ALL if p.own_media_only)
+
+
+def names_secret_media(url: str) -> bool:
+    return any(p.backend.names_media_host(url) for p in ALL if p.own_media_only)
+
+
+def forget_account(aid: str) -> None:
+    for b in backends():
+        if hook := getattr(b, "forget_account", None):
+            hook(aid)
 
 
 def unreachable_detail(client: object) -> Any:

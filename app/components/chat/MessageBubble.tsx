@@ -15,7 +15,7 @@ import { languageName } from "@/lib/fanLanguage";
 import { scriptDraftHasContent } from "@/lib/messageScripts";
 import { BubbleStatusRow, BubbleTimeRow, timeRowShows } from "@/components/chat/BubbleMeta";
 import { BubbleActions } from "@/components/chat/BubbleActions";
-import { PPV_BORDER, PPV_FILL, PPV_TEXT, PpvStatusLine } from "@/components/chat/PpvStatus";
+import { PPV_BORDER, PPV_FILL, PPV_TEXT, PpvStatusLine, tipLabel } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { useAccountPlatform } from "@/hooks/useCan";
@@ -235,6 +235,7 @@ export const Bubble = memo(function Bubble({
               )}
             />
           )}
+          {msg.isTip && !msg.text && <span>{tipLabel(msg.tipAmount, pricePlatform, msg)}</span>}
           {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} view={mediaView} /> : null}
           {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} platform={pricePlatform} row={msg} />}
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}

@@ -80,6 +80,7 @@ fanvue_backend.transport = FAKE.transport()
 
 CLOCK = SkippedSleep()
 fanvue_backend.clock, fanvue_backend.sleep = CLOCK.now, CLOCK.sleep
+fanvue_ids._clock = lambda: 0
 fanvue_backend.cdn = FAKE.cdn
 
 

@@ -17,7 +17,7 @@ describe("PlatformSwitches", () => {
     localStorage.setItem("chatterly:notif-settings:v1", JSON.stringify({ enabled: true, osPing: false }));
     render(<PlatformSwitches />);
     expect(sw("Synchronize platform display settings", "OnlyFans").getAttribute("aria-checked")).toBe("true");
-    for (const name of ["OnlyFans", "Fansly", "privacy.com.br"]) {
+    for (const name of ["OnlyFans", "Fansly", "privacy.com.br", "LoyalFans"]) {
       expect(sw("Platform notifications", name).getAttribute("aria-checked")).toBe("true");
     }
     expect(within(section("Synchronize platform display settings")).queryByRole("switch", { name: "Fansly" })).toBeNull();
@@ -37,7 +37,7 @@ describe("PlatformSwitches", () => {
     expect(sw("Synchronize platform display settings", "OnlyFans").getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(sw("Platform notifications", "Fansly"));
-    expect(readNotifSettings().platforms).toEqual({ onlyfans: true, fansly: false, fanvue: true, privacy: true });
+    expect(readNotifSettings().platforms).toEqual({ onlyfans: true, fansly: false, fanvue: true, privacy: true, loyalfans: true });
     expect(sw("Platform notifications", "Fansly").getAttribute("aria-checked")).toBe("false");
   });
 

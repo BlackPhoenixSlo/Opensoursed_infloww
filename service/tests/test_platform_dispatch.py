@@ -24,6 +24,7 @@ import fansly_backend  # noqa: E402
 from fansly_revenue import TickResult  # noqa: E402
 import of_ws  # noqa: E402
 import platforms  # noqa: E402
+import loyalfans_backend  # noqa: E402
 import privacy_backend  # noqa: E402
 import purchase_poll  # noqa: E402
 import transaction_ingest  # noqa: E402
@@ -819,6 +820,77 @@ async def case_direct_pool_callers_build_no_onlyfans_client_for_a_privacy_creato
             assert await assistant_draft._read_lists("pv2") is None
         build.assert_not_called()
         assert "pv2" not in client_pool._POOL
+
+
+def _loyalfans():
+    return _patched(accounts, get_platform=lambda aid: "loyalfans")
+
+
+def case_loyalfans_client_loads_come_from_the_backend_module():
+    shim = object()
+    asked: list[str] = []
+
+    def no_pool(aid):
+        raise AssertionError("client_pool asked on a LoyalFans path")
+
+    with _loyalfans(), _patched(client_pool, get=no_pool), \
+            _patched(loyalfans_backend, get_client=lambda aid: asked.append(aid) or shim), \
+            _patched(privacy_backend, get_client=_no_backend_client):
+        assert server._load_client(AID) is shim
+        assert automation_executor._make_client(AID) is shim
+    assert asked == [AID, AID], asked
+
+
+async def case_loyalfans_pump_builds_the_backend_live_connection():
+    shim = object()
+    made: list[object] = []
+
+    def no_of_socket(*a, **k):
+        raise AssertionError("OFWebSocket built on a LoyalFans path")
+
+    lines: list[str] = []
+    with _loyalfans(), _patched(of_ws, OFWebSocket=no_of_socket), \
+            _patched(loyalfans_backend, ws=lambda client: made.append(client) or _FakeSocket(),
+                     get_client=lambda aid: shim):
+        await _pump_once(lines)
+    assert made == [shim], made
+    assert f"ws-pump[{AID}]: connecting to LoyalFans" in lines, lines
+
+
+def case_loyalfans_errors_answer_reconnect_only_for_a_dead_session():
+    _login()
+    for exc, status in ((loyalfans_backend.SessionDeadError("refresh_rejected"), 401),
+                        (loyalfans_backend.APIError("no upstream response", status_code=503), 503),
+                        (loyalfans_backend.APIError("GET /auth/user/me: HTTP 401", status_code=401), 502),
+                        (loyalfans_backend.APIError("GET /auth/user/me: HTTP 403", status_code=403), 403)):
+        shim = loyalfans_backend.Shim.__new__(loyalfans_backend.Shim)
+        shim.me = lambda *_a, _e=exc, **_k: (_ for _ in ()).throw(_e)
+        with _loyalfans(), _patched(loyalfans_backend, get_client=lambda aid, _s=shim: _s):
+            r = http.get("/api/of/v2/users/me", headers={"X-Account-Id": AID})
+        assert r.status_code == status, (status, r.status_code, r.text)
+        want = ({"detail": {"error": "reauth_required", "message": "Reconnect LoyalFans"}} if status == 401
+                else {"ok": False, "error": "loyalfans", "detail": str(exc)})
+        assert r.json() == want, r.json()
+
+
+def case_a_creator_holding_only_its_loyalfans_session_file_has_a_session():
+    with _sessions_tree() as adir:
+        _creator(adir, "lf1", "loyalfans", loyalfans_backend.SESSION_FILENAME, "2026-01-02")
+        _creator(adir, "lf0", "loyalfans", None, "2026-01-03")
+        assert {m["id"]: m["has_session"] for m in accounts.list_accounts()} == {"lf1": True, "lf0": False}
+        assert accounts.get_active_account_id() == "lf1"
+
+
+async def case_direct_pool_callers_build_no_onlyfans_client_for_a_loyalfans_creator():
+    import app_open_warm
+
+    with _sessions_tree() as adir:
+        _creator(adir, "lf2", "loyalfans", loyalfans_backend.SESSION_FILENAME, "2026-01-02")
+        with patch.object(OFClient, "from_account", side_effect=AssertionError("OnlyFans client built")) as build:
+            app_open_warm._egress("lf2")
+            assert transaction_ingest._client_for("lf2") is None
+        build.assert_not_called()
+        assert "lf2" not in client_pool._POOL
 
 
 def case_session_probes_read_every_registered_session_file():

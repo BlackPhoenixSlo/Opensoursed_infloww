@@ -254,6 +254,73 @@ async def case_purge_is_idempotent():
     assert _fk_check() == []
 
 
+async def _remove_and_add_again(aid: str) -> None:
+    await account_purge.mark(aid)
+    await account_purge.purge_account(aid, final_sweep_delay=0)
+    _insert_account(aid)
+
+
+async def case_a_creator_added_again_gives_no_two_fans_one_alias():
+    import fanvue_ids
+
+    aid, other = "purgeAlias", "purgeAliasOther"
+    _insert_account(aid)
+    old = fanvue_ids.to_alias(aid, "fan", "old-fan")
+    kept = fanvue_ids.to_alias(other, "fan", "old-fan")
+    await _remove_and_add_again(aid)
+    try:
+        fanvue_ids.to_uuid(aid, "fan", old)
+    except fanvue_ids.UnknownAlias:
+        pass
+    else:
+        raise AssertionError("a removed Creator's alias still names her fan")
+    first = fanvue_ids.to_alias(aid, "fan", "new-fan")
+    second = fanvue_ids.to_alias(aid, "fan", "old-fan")
+    assert first != second, "two fans share one alias"
+    assert [fanvue_ids.to_uuid(aid, "fan", a) for a in (first, second)] == ["new-fan", "old-fan"]
+    assert fanvue_ids._by_key[other, "fan", "old-fan"] == kept, "the purge forgot another Creator's aliases"
+
+
+async def case_a_creator_added_again_never_hands_out_a_number_of_her_first_life():
+    import fanvue_ids
+    import loyalfans_backend  # noqa: F401
+    import loyalfans_ids
+
+    for aid, alias, name in (("purgeLifeFv", fanvue_ids.to_alias, fanvue_ids.to_uuid),
+                             ("purgeLifeLf", lambda a, _, fan: int(loyalfans_ids.fan_alias(a, fan)),
+                              lambda a, _, n: loyalfans_ids.fan_uid(a, n))):
+        _insert_account(aid)
+        with patch.object(fanvue_ids, "_clock", lambda: 1_800_000_000):
+            old = {alias(aid, "fan", f"old-{n}") for n in range(5)}
+        await _remove_and_add_again(aid)
+        with patch.object(fanvue_ids, "_clock", lambda: 1_800_000_001):
+            new = {alias(aid, "fan", f"new-{n}") for n in range(5)}
+        assert len(old) == len(new) == 5 and not old & new, (aid, old & new)
+        for number in old:
+            try:
+                got = name(aid, "fan", number)
+            except (fanvue_ids.UnknownAlias, loyalfans_ids.UnknownAlias):
+                continue
+            raise AssertionError(f"{number} of the first life now names {got}")
+
+
+async def case_a_creator_added_again_starts_a_fresh_loyalfans_poll():
+    import loyalfans_backend
+    import loyalfans_poll
+
+    aid = "purgePoll"
+    _insert_account(aid)
+    path = account_registry.account_dir(aid) / loyalfans_backend.POLL_FILENAME
+    old = loyalfans_poll._LIVE[path] = loyalfans_poll._Live(state=loyalfans_poll._State(aid, 1, 1))
+    old.doc = old.state.doc()
+    old.write(path)
+    await _remove_and_add_again(aid)
+    assert path not in loyalfans_poll._LIVE and not path.exists()
+    old.doc = {**old.doc, "floor": 2}
+    old.write(path)
+    assert not path.exists(), "a late save of the removed Creator's poller came back"
+
+
 async def case_purge_clears_on_disk_state_outside_the_account_dir():
     import os
     import tempfile

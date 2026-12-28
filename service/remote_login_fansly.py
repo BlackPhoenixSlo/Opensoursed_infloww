@@ -29,6 +29,8 @@ _OTP_SELECTORS = (
 )
 OTP_FIELD = ", ".join(f"{s}:visible" for s in _OTP_SELECTORS)
 OTP_SUBMIT_BUTTON = 'button[type="submit"]:visible'
+CHALLENGE_FIRST = False
+BLOCKED_URLS = None
 _REFUSED = re.compile(r"(invalid|incorrect|wrong)[^.\n]{0,40}(password|username|credentials|login)", re.I)
 
 _READ_JS = r"""
@@ -132,6 +134,10 @@ def _read(page) -> dict[str, Any]:
 
 def _text(v: Any) -> str:
     return "" if v is None else str(v)
+
+
+def code_refused(_page) -> None:
+    return None
 
 
 def logged_in(page, context) -> str | None:

@@ -287,6 +287,8 @@ Golden refresh (2026-12-02, Fanvue chat media): GET /api/of/v2/chats/{chat_id}/m
 moves.
 Golden refresh (2026-12-02, Fanvue insights): adds GET /api/of/v2/insights/fan-retention and
 /api/of/v2/insights/spending (cursor ≤ 512, of_stats_api.py) after GET /api/of/v2/payouts/chargebacks; no row moves.
+Golden refresh (2026-12-25, LoyalFans login): the remote-login start body's proxy field names LoyalFans; no route row
+changes; diff = the sha (measured: sha1 with the old description restored == the prior golden).
 """
 from __future__ import annotations
 

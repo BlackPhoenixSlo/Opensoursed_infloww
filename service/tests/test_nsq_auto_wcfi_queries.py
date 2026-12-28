@@ -477,4 +477,92 @@ async def case_wcfi_signals_prepass_refreshes_paid_after_save_unsaved():
     assert cand.signal.fallback == "not_due", f"post-save_unsaved purchase should suppress price question: {cand.signal}"
 
 
+async def case_wcfi_hold_polls_read_the_chat_only_after_a_write():
+    from types import SimpleNamespace
+
+    from sqlalchemy import update
+
+    import job_queue
+    from automations import _turn_watch
+    from db.models import AutomationRule
+
+    now = datetime.utcnow().replace(microsecond=0)
+    fid, other, mid = 95501, 95502, 955010
+    async with get_session() as s:
+        for i, f in enumerate((fid, other)):
+            s.add(Fan(account_id=AID, fan_id=f, of_username=f"f{f}"))
+            s.add(Message(account_id=AID, fan_id=f, message_id=mid + i, direction="in", body="hey babe",
+                          created_at=now - timedelta(minutes=2)))
+        rule = AutomationRule(account_id=AID, name="wcfi", kind="welcome_chatter_for_info", is_enabled=True,
+                              trigger_json="{}", steps_json="[]")
+        s.add(rule)
+        await s.flush()
+        rid = rule.id
+        fan = await s.get(Fan, (AID, fid))
+
+    def turn():
+        cfg = SimpleNamespace(account_id=AID, rule_id=rid, carry=SimpleNamespace(replans=0), dry_run=False,
+                              typing_indicator=False)
+        c = SimpleNamespace(fan_id=fid, last_in_key=(now - timedelta(minutes=2), mid), last_operator_key=None,
+                            turn_ids=(mid,))
+        return wc._Turn(cfg=cfg, c=c, client=None, profile=None, now=now, out=wc.TurnOutcome(), f=fan)
+
+    async def noise():
+        async with get_session() as s:
+            s.add(Message(account_id=AID, fan_id=other, message_id=mid + 50, direction="in", body="other chat",
+                          created_at=now))
+
+    async def fan_writes():
+        async with get_session() as s:
+            s.add(Message(account_id=AID, fan_id=fid, message_id=mid + 60, direction="in", body="u there?",
+                          created_at=now))
+
+    async def rule_off():
+        async with get_session() as s:
+            await s.execute(update(AutomationRule).where(AutomationRule.id == rid).values(is_enabled=False))
+
+    async def fan_unsends():
+        async with get_session() as s:
+            await s.execute(update(Message).where(Message.account_id == AID, Message.message_id == mid)
+                            .values(is_unsent=True))
+
+    async def polls(*between):
+        reads: list[int] = []
+
+        async def watch(_hold, *_a, check, **_kw):
+            for step in (None, *between):
+                if step is not None:
+                    await step()
+                _sql.clear()
+                loss = await check()
+                reads.append(len(_matching(_sql, "SELECT")))
+                if loss is not None:
+                    return loss
+            return None
+
+        with patch.object(_turn_watch, "watch_hold", watch):
+            try:
+                await wc._hold_turn(turn(), 5.0, 0.0)
+            except wc._TurnLost as e:
+                return e.kind, reads
+        return None, reads
+
+    async def quiet():
+        return None
+
+    lost, reads = await polls(quiet, quiet, noise, quiet)
+    assert lost is None and reads[0] > 0 and reads[1:] == [0, 0, 0, 0], (lost, reads)
+    lost, reads = await polls(quiet, rule_off, quiet)
+    assert lost == "rule_disabled" and len(reads) == 3, (lost, reads)
+    async with get_session() as s:
+        await s.execute(update(AutomationRule).where(AutomationRule.id == rid).values(is_enabled=True))
+        assert await job_queue.rule_is_live(s, rid)
+    lost, reads = await polls(quiet, fan_writes, quiet)
+    assert lost == "double_text" and len(reads) == 3, (lost, reads)
+    async with get_session() as s:
+        await s.execute(update(Message).where(Message.message_id == mid + 60).values(is_unsent=True))
+    lost, reads = await polls(quiet, fan_unsends, quiet)
+    assert lost == "double_text" and len(reads) == 3, (lost, reads)
+
+
 _harness.run()

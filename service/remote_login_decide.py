@@ -21,6 +21,10 @@ def otp_rejected(site: str) -> str:
     return f"{site} didn't accept that code (or hasn't answered yet) — try again"
 
 
+def otp_ask_next(site: str) -> str:
+    return f"{site} asks for one more code — enter it here or in the live view"
+
+
 def typing_msg(site: str) -> str:
     return f"waiting for {site}"
 
@@ -44,6 +48,7 @@ class Poll:
     challenge: bool = False
     shown: str = ""
     refused: str | None = None
+    code_refused: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -114,12 +119,13 @@ def login_step(state: Drive, ev: Event, verify_s: float = OTP_VERIFY_S, *, site:
     if ev.otp:
         if ev.code is not None:
             return state, TypeCode(ev.code)
+        again = otp_ask_next(site) if ev.code_refused is False else otp_rejected(site)
         # The prompt is (back) on screen.
         if ev.shown != STATE_OTP:
             lately = sent is not None and ev.now - sent < verify_s
-            return Drive(None), Show(STATE_OTP, otp_rejected(site) if lately else otp_ask(site))
+            return Drive(None), Show(STATE_OTP, again if lately else otp_ask(site))
         if sent is not None and ev.now - sent >= verify_s:
-            return Drive(None), AskAgain(otp_rejected(site))
+            return Drive(None), AskAgain(again)
         return state, Idle()
     if ev.refused:
         return state, Fail(f"{site} refused the login: {ev.refused}", "refused")

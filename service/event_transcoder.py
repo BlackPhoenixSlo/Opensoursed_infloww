@@ -17,6 +17,7 @@ import chat_window
 import event_transcode_decide as td
 import push_fan_names
 import unread_total_decide as utd
+from unread_ours import clear_answered, seeded_heads, unanswered
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
 import relay_cache
 from jsonsafe import load_dict
@@ -191,8 +192,9 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
     plan = td.dm_plan(account_id, m, datetime.utcnow())
     if isinstance(plan, td.Echo):
         if claim is not None:
-            return await _store_echo(str(account_id), plan, m, datetime.utcnow(), strict=True) and claim()
-        await _transcode_echo(str(account_id), plan, m)
+            return await _store_echo(str(account_id), plan, m, datetime.utcnow(), strict=True,
+                                     replay=replay) and claim()
+        await _transcode_echo(str(account_id), plan, m, replay)
         return False
     if isinstance(plan, td.Skip):
         log.debug("chat_message missing message_id/fan_id/account_id: %s",
@@ -274,42 +276,48 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
 _deferred_echoes: set[asyncio.Task] = set()
 
 
-async def _transcode_echo(aid: str, echo: td.Echo, m: dict) -> None:
+async def _transcode_echo(aid: str, echo: td.Echo, m: dict, replay: bool = False) -> None:
     import sends_inflight
     now = datetime.utcnow()
     if sends_inflight.pending(aid, echo.fan_id):
         log.debug("creator_echo_deferred account=%s fan=%s msg=%s", aid, echo.fan_id, echo.message_id)
-        task = asyncio.create_task(_wait_for_attribution(aid, echo, m, now))
+        task = asyncio.create_task(_wait_for_attribution(aid, echo, m, now, replay))
         _deferred_echoes.add(task)
         task.add_done_callback(_deferred_echoes.discard)
         return
-    await _store_echo(aid, echo, m, now)
+    await _store_echo(aid, echo, m, now, replay=replay)
 
 
-async def _wait_for_attribution(aid: str, echo: td.Echo, m: dict, now: datetime) -> None:
+async def _wait_for_attribution(aid: str, echo: td.Echo, m: dict, now: datetime, replay: bool = False) -> None:
     import sends_inflight
     deadline = time.monotonic() + sends_inflight.ECHO_WAIT_S
     while sends_inflight.pending(aid, echo.fan_id) and time.monotonic() < deadline:
         await asyncio.sleep(sends_inflight.ECHO_POLL_S)
-    await _store_echo(aid, echo, m, now, deferred=True)
+    await _store_echo(aid, echo, m, now, deferred=True, replay=replay)
 
 
 async def _store_echo(aid: str, echo: td.Echo, m: dict, now: datetime, *, deferred: bool = False,
-                      strict: bool = False) -> bool:
+                      strict: bool = False, replay: bool = False) -> bool:
     import platforms
+    import read_flip
+    new = cleared = False
     try:
         row = td.echo_row(aid, m, echo, now)
         raw = slim_frame(m, inbound=False, queue_flag=platforms.for_account(aid).unsends_mass_by_record)
-        new = row is not None and await of_writer.write(_write_echo, (row, raw, deferred),
-                                                        key=("echo", aid, echo.fan_id))
+        if row is not None and read_flip.unread_is_ours(aid):
+            new, cleared = await of_writer.write(_write_echo_ours, (row, raw, not replay),
+                                                 key=("echo", aid, echo.fan_id))
+        elif row is not None:
+            new = await of_writer.write(_write_echo, (row, raw, deferred), key=("echo", aid, echo.fan_id))
     except Exception:
         if strict:
             raise
         log.exception("creator_echo_failed account=%s fan=%s msg=%s", aid, echo.fan_id, echo.message_id)
-        new = False
+    if cleared:
+        read_flip.ours_cleared(aid, echo.fan_id,
+                               int(row["created_at"].replace(tzinfo=timezone.utc).timestamp() * 1000))
     if new:
-        creator = aid if platforms.for_account(aid).creator_id_is_uuid else _int_or_none(aid)
-        relay_cache.patch("list_chats", aid, _inbox_patcher(echo.fan_id, {**m, "fromUser": {"id": creator}},
+        relay_cache.patch("list_chats", aid, _inbox_patcher(echo.fan_id, {**m, "fromUser": {"id": _own_id(aid)}},
                                                             outbound=True, created_at=row["created_at"]))
         import relay_hooks
         relay_hooks.fire_outbound_sent(aid, echo.fan_id, echo.message_id, row["created_at"])
@@ -367,11 +375,19 @@ async def _write_echo(conn, items: list) -> list:
     return new
 
 
+async def _write_echo_ours(conn, items: list) -> list:
+    new = await _write_echo(conn, [(row, raw_json, True) for row, raw_json, _live in items])
+    return [(n, (n or live) and await clear_answered(conn, row)) for n, (row, _raw, live) in zip(new, items)]
+
+
 async def _write_dms(conn, items: list) -> list:
+    import read_flip
     plans = [p for p, _raw in items]
     first = plans[0].msg
     newest = max(plans, key=lambda p: p.msg["message_id"]).msg
     aid, fan_id = first["account_id"], first["fan_id"]
+    ours = read_flip.unread_is_ours(aid)
+    seeded = (await seeded_heads(conn, aid, [fan_id])).get(fan_id) if ours else None
     pk = ["account_id", "fan_id", "message_id"]
     n_new = 0
     new: list[bool] = []
@@ -382,18 +398,23 @@ async def _write_dms(conn, items: list) -> list:
         if res.rowcount:
             n_new += 1
             continue
-        await conn.execute(row.on_conflict_do_update(
-            index_elements=pk,
-            set_={
-                "body": p.msg["body"],
-                # A WS frame after a purchase aged off the feed reports unpaid again: ratchet so it cannot undo a recorded sale.
-                "is_paid": is_paid_ratchet(p.msg["is_paid"]),
-                "is_tip": p.msg["is_tip"],
-                "media_count": p.msg["media_count"],
-                "raw_json": raw_json_merge(raw_json),
-            },
-        ))
+        set_ = {
+            "body": p.msg["body"],
+            # A WS frame after a purchase aged off the feed reports unpaid again: ratchet so it cannot undo a recorded sale.
+            "is_paid": is_paid_ratchet(p.msg["is_paid"]),
+            "is_tip": p.msg["is_tip"],
+            "media_count": p.msg["media_count"],
+            "raw_json": raw_json_merge(raw_json),
+        }
+        if ours:
+            stored_by_mark_read = Message.raw_json.is_(None)
+            set_.update({k: case((stored_by_mark_read, row.excluded[k]), else_=Message.__table__.c[k])
+                         for k in p.msg if k not in set_ and k not in pk})
+        await conn.execute(row.on_conflict_do_update(index_elements=pk, set_=set_))
 
+    n_unread = await unanswered(conn, plans, new) if ours else n_new
+    # The site's flag of a chat the list stored first already stands for the messages up to the row it came with.
+    counted = seeded is not None and any(n and p.msg["message_id"] <= seeded for p, n in zip(plans, new))
     values, on_conflict, flags = td.fan_upsert(plans)
     received = on_conflict["last_message_received_at"]
     on_conflict["last_message_received_at"] = case(
@@ -417,22 +438,24 @@ async def _write_dms(conn, items: list) -> list:
         last_message_id=mid,
         last_message_at=created_at,
         last_message_preview=preview,
-        unread_count=n_new,
+        unread_count=n_unread,
     ).on_conflict_do_update(
         index_elements=["account_id", "fan_id"],
         set_={
             "last_message_id": case((fwd, mid), else_=Chat.last_message_id),
             "last_message_at": case((fwd, created_at), else_=Chat.last_message_at),
             "last_message_preview": case((fwd, preview), else_=Chat.last_message_preview),
-            "unread_count": Chat.unread_count + n_new,
+            "unread_count": n_unread if counted else Chat.unread_count + n_unread,
             "rev": CHAT_REV_BUMP if n_new else case((fwd, CHAT_REV_BUMP), else_=Chat.rev),
         },
     ))
     import messages as _messages_mod
     _messages_mod.forget_reconciled_chat(aid, fan_id)
 
-    for p in plans:
-        if p.tip_cents:
+    import platforms
+    tips = [p for p in plans if p.tip_cents]
+    if tips and platforms.for_account(aid).dm_tip_books_sale:
+        for p in tips:
             await _record_inbound_payment(
                 conn, account_id=aid, fan_id=fan_id, message_id=p.msg["message_id"],
                 kind="tip", amount_cents=p.tip_cents, occurred_at=p.msg["created_at"])
@@ -445,9 +468,7 @@ def reply_window_patcher(aid: str, fan_id: int, message: Any) -> Callable[[tuple
     sender = message.get("fromUser")
     if sender is not None and not isinstance(sender, dict):
         return None
-    me = _int_or_none((sender or {}).get("id")) or _int_or_none(aid)
-    if me is None:
-        return None
+    me = _int_or_none((sender or {}).get("id")) or _own_id(aid)
     move = _inbox_patcher(fan_id, {**message, "fromUser": {"id": me}}, outbound=True)
 
     def patch(extras: tuple, value: Any) -> Any:
@@ -571,6 +592,10 @@ def drop_unsent_thread_pages(account_id: Any, event: dict) -> None:
         relay_cache.invalidate("get_messages_tail", aid, match=lambda ex: ex[0] == chat)
         relay_cache.invalidate("list_chats", aid)
         relay_cache.invalidate("get_chat", aid, match=lambda ex: ex == (chat,))
+
+
+def _own_id(aid: str) -> int | str:
+    return int(aid) if aid.isdigit() else aid
 
 
 async def _transcode_ppv_unlock(

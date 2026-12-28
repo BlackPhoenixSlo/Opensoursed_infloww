@@ -4,12 +4,14 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import type { FanId } from "@/lib/fanId";
-import { onIdle, onUserInput } from "@/lib/idle";
+import { afterDelayThenIdle, IDLE_INTERRUPTS, onUserInput, PREFETCH_QUIET_MS } from "@/lib/idle";
 import { relay } from "@/lib/relay";
 import { setVaultHistory, type FanVaultHistoryResp } from "./useFanVaultHistory";
-import { IDLE_INTERRUPTS, PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "./useUnreadMessagesPrefetch";
 
+export const BOUGHT_OPEN_MS = 3_000;
 export const BOUGHT_RETRY_MS = 10 * 60_000;
+export const BOUGHT_BUSY_MS = 3_000;
+export const BOUGHT_PARALLEL = 4;
 
 export interface OpenChat {
   accountId: string;
@@ -28,57 +30,74 @@ export function boughtTargets(
   return [...byKey.values()];
 }
 
-export function useIdleFanBought(targets: readonly OpenChat[]): void {
+export function useIdleFanBought(selected: OpenChat | null, targets: readonly OpenChat[]): void {
   const qc = useQueryClient();
-  const latest = useRef(targets);
-  latest.current = targets;
-  const tried = useRef(new Map<string, number>());
+  const selectedKey = selected ? keyOf(selected) : null;
+  const latest = useRef({ targets, selectedKey });
+  latest.current = { targets, selectedKey };
+  const openedAt = useRef(0);
+  const due = useRef(new Map<string, number>());
   const rearm = useRef(() => {});
   const signature = targets.map(keyOf).join(",");
 
+  useEffect(() => { openedAt.current = Date.now(); }, [selectedKey]);
+
   useEffect(() => {
     let live = true;
-    let running = false;
+    let quietAt = Date.now() + PREFETCH_QUIET_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelIdle = () => {};
+    const running = new Set<string>();
+    const tabsFrom = new Map<string, number>();
     const unmounted = new AbortController();
 
-    const nextDue = () => {
-      let next: { chat: OpenChat; at: number } | null = null;
-      for (const chat of latest.current) {
-        const at = (tried.current.get(keyOf(chat)) ?? -Infinity) + BOUGHT_RETRY_MS;
-        if (!next || at < next.at) next = { chat, at };
+    const pick = () => {
+      let next: { chat: OpenChat; open: boolean; at: number } | null = null;
+      for (const chat of latest.current.targets) {
+        const open = keyOf(chat) === latest.current.selectedKey;
+        if (running.has(chat.accountId) || running.size >= BOUGHT_PARALLEL - (open ? 0 : 1)) continue;
+        const at = Math.max(
+          due.current.get(keyOf(chat)) ?? 0,
+          open ? openedAt.current + BOUGHT_OPEN_MS : Math.max(quietAt, tabsFrom.get(chat.accountId) ?? 0),
+        );
+        if (!next || at < next.at) next = { chat, open, at };
       }
       return next;
     };
     const arm = () => {
       clearTimeout(timer);
       cancelIdle();
-      const next = nextDue();
-      if (!live || running || document.hidden || !next) return;
-      timer = setTimeout(() => {
-        cancelIdle = onIdle(() => void check(), PREFETCH_IDLE_TIMEOUT_MS);
-      }, Math.max(PREFETCH_QUIET_MS, next.at - Date.now()));
+      const next = live && !document.hidden ? pick() : null;
+      if (!next) return;
+      const run = () => void check(next.chat);
+      const delay = Math.max(0, next.at - Date.now());
+      if (next.open) timer = setTimeout(run, delay);
+      else cancelIdle = afterDelayThenIdle(delay, run);
     };
-    const check = async () => {
-      const next = nextDue();
-      if (!live || running || !next || next.at > Date.now()) return arm();
-      const { accountId, fanId } = next.chat;
-      running = true;
-      tried.current.set(keyOf(next.chat), Date.now());
-      const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
+    const check = async (chat: OpenChat) => {
+      const { accountId, fanId } = chat;
+      running.add(accountId);
+      due.current.set(keyOf(chat), Date.now() + BOUGHT_RETRY_MS);
+      arm();
+      const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null; busy?: boolean } | undefined>(
         "/admin/vault/fan-history/sync",
         { account_id: accountId, fan_id: fanId, bought_only: true },
         { accountId, priority: "background" },
         unmounted.signal,
       ).catch(() => undefined);
       if (live) await setVaultHistory(qc, accountId, fanId, resp?.history);
-      running = false;
+      if (resp?.busy) due.current.set(keyOf(chat), Date.now() + BOUGHT_BUSY_MS * (1 + Math.random()));
+      running.delete(accountId);
+      tabsFrom.set(accountId, Date.now() + PREFETCH_QUIET_MS);
+      arm();
+    };
+    const onInput = () => {
+      quietAt = Date.now() + PREFETCH_QUIET_MS;
       arm();
     };
 
-    const unlisten = onUserInput(arm, IDLE_INTERRUPTS);
-    document.addEventListener("visibilitychange", arm);
+    const unlisten = onUserInput(onInput, IDLE_INTERRUPTS);
+    document.addEventListener("visibilitychange", onInput);
     rearm.current = arm;
     arm();
     return () => {
@@ -88,9 +107,9 @@ export function useIdleFanBought(targets: readonly OpenChat[]): void {
       cancelIdle();
       unmounted.abort();
       unlisten();
-      document.removeEventListener("visibilitychange", arm);
+      document.removeEventListener("visibilitychange", onInput);
     };
   }, [qc]);
 
-  useEffect(() => { rearm.current(); }, [signature]);
+  useEffect(() => { rearm.current(); }, [signature, selectedKey]);
 }

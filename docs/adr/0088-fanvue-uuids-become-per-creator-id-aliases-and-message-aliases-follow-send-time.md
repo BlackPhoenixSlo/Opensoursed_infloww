@@ -6,6 +6,8 @@ Fanvue fans, chats, messages, media, posts, lists and mass messages are UUIDs, w
 
 ASSUMPTION: `sentAt` has millisecond precision (rung 5); if it has only seconds the alias is `sec × 1e6 + k` in the same band.
 
+2026-12-25: LoyalFans uses this map too (`loyalfans/loyalfans_ids.py`): kinds `fan` and `message`, same bands, the wire's own `uid` strings in place of UUIDs, the Creator's bare `uid` as account id.
+
 ## Considered Options
 
 - **String id columns.** Rejected: about 70 columns, 96+ files and the app's id check, for one Platform.

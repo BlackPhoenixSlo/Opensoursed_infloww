@@ -1,5 +1,5 @@
-export const MANAGER_PLATFORMS = ["fansly", "fanvue", "privacy"] as const;
-export const MIRROR_PLATFORMS = ["fansly", "privacy"] as const satisfies readonly ManagerPlatform[];
+export const MANAGER_PLATFORMS = ["fansly", "fanvue", "loyalfans", "privacy"] as const;
+export const MIRROR_PLATFORMS = ["fansly", "loyalfans", "privacy"] as const satisfies readonly ManagerPlatform[];
 
 export type ManagerPlatform = (typeof MANAGER_PLATFORMS)[number];
 export type ManagerFlag = `${ManagerPlatform}_manager`;

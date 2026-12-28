@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import fnmatch
 import io
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from unittest.mock import patch
 from pathlib import Path
 
@@ -23,7 +27,9 @@ import gate  # noqa: E402
 import mirror  # noqa: E402
 import policy  # noqa: E402
 import readers  # noqa: E402
+import record  # noqa: E402
 import sites  # noqa: E402
+import store  # noqa: E402
 import watch  # noqa: E402
 
 API = "https://apiv3.fansly.com"
@@ -152,7 +158,11 @@ def redact_table(fails):
     uuid_ids = [{"role": "creator", "username": "u", "accountId": "3F2B8C1E-9A4D-4E6F-8B7A-1C2D3E4F5A6B"}]
     got = gate.redact_path("/api/creator/3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b/posts", uuid_ids)
     check(got == "/api/creator/{id}/posts", f"redact_path redacts a known UUID account id: {got!r}", fails)
-    print("redact_path: username, /@username, known account ids and 9+ digit ids")
+    for path, want in (("/api/v1/messages/with/uidStranger_0123456789-abcdefghijklmnopqrstuv", "/api/v1/messages/with/{id}"),
+                       ("/api/v2/features-tips-notifications/should-show", "/api/v2/features-tips-notifications/should-show")):
+        got = gate.redact_path(path, [])
+        check(got == want, f"redact_path takes a long token nobody listed as an id: {got!r}", fails)
+    print("redact_path: username, /@username, known account ids, 9+ digit ids and long tokens")
 
 
 def stale_table(fails):
@@ -328,6 +338,316 @@ def mym_table(fails):
           and "unknown placeholder" not in p.stdout,
           f"MYM plan without coverage requirements must fail: {p.stdout!r}", fails)
     print("mym: same decide rules on MYM hosts, MYM telemetry faked, others not, CAPTURE_SITE wiring, plan")
+
+
+def loyalfans_table(fails):
+    lf = sites.LOYALFANS.api_origin
+    rows = [
+        ("GET", "https://cdn-static.loyalfans.com/main-QCYOUW2H.js", False, "continue", "continued", False),
+        ("GET", lf + "/api/v1/messages/with/abc?mid=", False, "fail", "halted", True),
+        ("HEAD", lf + "/api/v1/Messages/with/abc", False, "fail", "halted", True),
+        ("GET", lf + "/api/v1/messages/without", False, "continue", "continued", False),
+        ("GET", "https://interact.loyalfans.com/socket.io/?EIO=4&transport=polling", False, "fail", "refused", False),
+        ("GET", lf + "/socket.io/?EIO=4&transport=polling", False, "fail", "refused", False),
+        ("GET", "https://example.com/socket.io/?EIO=4&transport=polling", False, "continue", "continued", False),
+        ("GET", lf + "/api/v2/application/idv/session", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/settings/payout-method/idv/session", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/application/idv/status", False, "fail", "refused", False),
+        *[("GET", f"{lf}/api/{p}", False, "fail", "refused", False) for p in (
+            "alternative-pay/abc", "v1/confirm-email-unsubscribe/abc", "v1/check-email-unsubscribe/abc", "v1/sign/campaign",
+            "v1/chat/history/abc", "v2/away", "v2/charge/abc", "v2/download/abc", "v2/settings/payout-method/idv/status",
+            "v2/funds/exports", "v2/tracking-links/export", "v2/tracking-links/abc/conversions/export")],
+        *[("GET", f"{lf}/api/{p}", False, "continue", "continued", False) for p in (
+            "v2/tracking-links", "v2/tracking-links/abc", "v2/tracking-links/abc/conversions", "v2/downloads", "v1/chat")],
+        ("GET", lf + "/api/v2/application/idv/sessions", False, "continue", "continued", False),
+        ("GET", lf + "/api/v2/age-verification/session/incode", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/age-verification/session/yoti/abc", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/age-verification", False, "continue", "continued", False),
+        ("GET", lf + "/api/v2/setup/account-sync", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/setup", False, "continue", "continued", False),
+        ("GET", lf + "/api/v1/messages/unread/counter", False, "continue", "continued", False),
+        ("HEAD", lf + "/api/v1/auth/user/me", False, "continue", "continued", False),
+        ("OPTIONS", lf + "/api/v2/messages", False, "continue", "continued", False),
+        ("GET", lf + "/api/v1/messages/mark-conversation/read/abc", False, "fail", "refused", False),
+        ("GET", lf + "/api/v1/messages/mark-conversation/unread/abc", False, "fail", "refused", False),
+        ("GET", lf + "/api/v1/messages/mark-conversations-as-read/read", False, "fail", "refused", False),
+        ("HEAD", lf + "/API/v1/messages/Mark-Conversation/read/abc", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/friendship/confirm-friend-request/abc", False, "fail", "refused", False),
+        ("GET", lf + "/api/v2/friendship/status/abc", False, "continue", "continued", False),
+        ("GET", lf + "/oauth/abc", False, "fail", "refused", False),
+        ("GET", f"{lf}/api/v2/messages/gallery/{LF_UID}", False, "fail", "refused", False),
+        ("GET", f"{lf}/api/v2/friendship/follow/{LF_UID}", False, "fail", "refused", False),
+        ("POST", lf + "/api/v2/messages/send-message", False, "fail", "halted", True),
+        ("POST", lf + "/api/v2/messages/mass-message/bundle", False, "fail", "halted", True),
+        ("POST", lf + "/api/v2/messages", False, "continue", "read_post", False),
+        *[("POST", f"{lf}/api/{p}", False, "fulfill", "faked", False) for p in (
+            "v2/features-tips-notifications/should-show", "v2/social/recent-media/abc", "v1/notifications")],
+        *[("POST", f"{lf}/api/{p}", False, "fail", "halted", True) for p in (
+            "v2/features-tips-notifications/should-show/dismiss", "v2/features-tips-notifications/global/dismiss",
+            "v2/social/recent-media", "v2/social/recent-media/a/b", "v2/social/photos/abc", "v1/notifications/mark-read",
+            "v1/notifications/mark-read-all", "v1/notifications/counter", "v1/notifications/abc")],
+        ("POST", lf + "/api/v2/messages/send-message", False, "fail", "halted", True),
+        ("POST", lf + "/api/v1/logout", False, "fail", "halted", True),
+        ("POST", lf + "/api/v1/auth/refresh-token", False, "fail", "halted", True),
+        ("DELETE", lf + "/api/v1/messages/delete-conversation/abc", False, "fail", "halted", True),
+        ("PUT", lf + "/api/v2/application/profile", False, "fail", "halted", True),
+        ("POST", "https://lfmetrics.loyalfans.com/", False, "fail", "halted", True),
+        ("POST", "https://interact.loyalfans.com/socket.io/?EIO=4&transport=polling", False, "fail", "halted", True),
+        ("POST", "https://pagead2.googlesyndication.com/ccm/collect?en=page_view", False, "fulfill", "faked", False),
+        ("POST", "https://pagead2.googlesyndication.com/ccm/other", False, "fail", "halted", True),
+        ("PUT", "https://www.google-analytics.com/g/collect", False, "fail", "halted", True),
+        ("POST", "http://www.google-analytics.com/g/collect", False, "fail", "halted", True),
+        ("POST", "https://firebaseinstallations.googleapis.com/v1/projects/a/installations", False, "fulfill", "faked",
+         False),
+        ("POST", "https://firebaseinstallations.googleapis.com/v2/x", False, "fail", "halted", True),
+        ("POST", "https://sentry.mym-service.tech/api/10/envelope/", False, "fail", "halted", True),
+        ("POST", API + "/api/v1/status", False, "fail", "halted", True),
+        ("POST", "https://evil.example/x", False, "fail", "halted", True),
+        ("GET", lf + "/messages", True, "fail", "denied", False),
+        ("POST", "https://www.google-analytics.com/g/collect", True, "fail", "denied", False),
+    ]
+    rows += [("POST", f"https://{h}{p}", False, "fulfill", "faked", False)
+             for h, p in sorted(sites.LOYALFANS.telemetry)]
+    check(not any(sites.LOYALFANS.owns("https://" + h)
+                  for h, _ in sites.LOYALFANS.telemetry | sites.LOYALFANS.telemetry_prefixes),
+          "no LoyalFans telemetry fake on a loyalfans.com host", fails)
+    with patch.object(gate, "SITE", sites.LOYALFANS):
+        for method, url, halted, action, decision, halt in rows:
+            v = gate.decide(method, url, "XHR", halted, lf)
+            got = (v.action, v.decision, v.halt)
+            check(got == (action, decision, halt),
+                  f"loyalfans decide {method} {url} halted={halted}: {got} != {(action, decision, halt)}", fails)
+        blanked = [{"type": "page", "url": "about:blank"}, {"type": "page", "url": "https://mym.fans/app/feed"},
+                   {"type": "page", "url": "https://notloyalfans.com/x"}]
+        check(gate.unblanked_refusal(blanked) is None, "loyalfans unblanked_refusal passes other tabs", fails)
+        for url in ("https://www.loyalfans.com/messages", "https://loyalfans.com/", "https://interact.loyalfans.com/x"):
+            r = gate.unblanked_refusal(blanked + [{"type": "page", "url": url}])
+            check(isinstance(r, str) and "LoyalFans" in r, f"loyalfans unblanked_refusal refuses {url}: {r!r}", fails)
+    check(sites.port_refusal(sites.PRIVACY, 9273) == "port :9273 is reserved for loyalfans",
+          "the LoyalFans creator port is reserved", fails)
+    env = {**{k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}, "CAPTURE_SITE": "loyalfans"}
+    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.SITE.telemetry), " \
+            "record.API_HOST, mirror.WEB_ORIGIN)"
+    want = f"{lf} loyalfans-live-capture {len(sites.LOYALFANS.telemetry)} www.loyalfans.com {lf}"
+    p = subprocess.run([sys.executable, "-c", probe], cwd=HERE / "capture", capture_output=True, text=True,
+                       timeout=30, env=env)
+    check(p.stdout.strip() == want, f"CAPTURE_SITE=loyalfans wiring: {p.stdout.strip()!r} != {want!r}", fails)
+    p = subprocess.run([sys.executable, str(HERE / "capture" / "gate.py"), "plan", "--check"],
+                       capture_output=True, text=True, timeout=30, env=env)
+    check(p.returncode == 0 and "plan OK" in p.stdout,
+          f"LoyalFans plan covers its required rows: {p.stdout!r}", fails)
+    plan = json.loads((HERE / "capture" / sites.LOYALFANS.plan).read_text())
+    plan = plan if isinstance(plan, list) else plan["entries"]
+    must = [e for e in plan if not e.get("optional") or e.get("variant") in ("dark", "phone")]
+    check(set(sites.LOYALFANS.required_routes) == {e["url"] for e in must if e["kind"] == "page"}
+          and set(sites.LOYALFANS.required_states) == {e["id"] for e in must if e["kind"] == "state"}
+          and len(sites.LOYALFANS.required_routes) == 34 and len(sites.LOYALFANS.required_states) == 44,
+          "LoyalFans requires every non-optional row and the dark and phone rows", fails)
+    print("loyalfans: GET writes refused, third-party beacons faked, own hosts never, CAPTURE_SITE wiring, plan")
+
+
+LF_HOST = "www.loyalfans.com"
+LF_READ = "/api/v2/PM/list"
+
+
+def _lf(*paths, **kw):
+    return dataclasses.replace(sites.LOYALFANS, read_posts=frozenset((LF_HOST, p) for p in paths), **kw)
+
+
+def read_post_table(fails):
+    url = f"https://{LF_HOST}{LF_READ}"
+    passed, halted = ("continue", "read_post", False), ("fail", "halted", True)
+    rows = [
+        ("POST", url, passed), ("post", url, passed), ("POST", url + "?page=2&ngsw-bypass=true", passed),
+        ("GET", url, ("continue", "continued", False)),
+        ("PUT", url, halted), ("PATCH", url, halted), ("DELETE", url, halted),
+        ("POST", url + "/", halted), ("POST", url + "/partner/abc", halted), ("POST", url + ";x=1", halted),
+        ("POST", url.replace("/PM/", "/%50M/"), halted), ("POST", url.replace("/PM/", "%2FPM/"), halted),
+        ("POST", url.replace("/PM/", "/x/../PM/"), halted), ("POST", url.replace("/PM/", "//PM/"), halted),
+        ("POST", url.replace("/PM/", "/pm/"), halted),
+        ("POST", url.replace("https:", "http:"), halted),
+        ("POST", url.replace(LF_HOST, LF_HOST + ":8443"), halted), ("POST", url.replace(LF_HOST, LF_HOST + ":443"), halted),
+        ("POST", url.replace(LF_HOST, LF_HOST + ":"), halted),
+        ("POST", url.replace(LF_HOST, "u:p@" + LF_HOST), halted), ("POST", url.replace(LF_HOST, "@" + LF_HOST), halted),
+        ("POST", url.replace(LF_HOST, "evil.example@" + LF_HOST), halted),
+        ("POST", url.replace(LF_HOST, LF_HOST + "@evil.example"), halted),
+        ("POST", url.replace(LF_HOST, LF_HOST + "."), halted), ("POST", url.replace(LF_HOST, "loyalfans.com"), halted),
+        ("POST", url.replace(LF_HOST, LF_HOST + ".evil.example"), halted),
+        ("POST", url.replace(LF_HOST, "www-loyalfans.com"), halted),
+        ("POST", f"https://{LF_HOST}/api/v2/messages/send-message", halted),
+    ]
+    with patch.object(gate, "SITE", _lf(LF_READ)):
+        for method, u, want in rows:
+            v = gate.decide(method, u, "XHR", False, sites.LOYALFANS.api_origin)
+            check((v.action, v.decision, v.halt) == want, f"read_post {method} {u}: {v} != {want}", fails)
+        v = gate.decide("POST", url, "XHR", True, sites.LOYALFANS.api_origin)
+        check((v.action, v.decision) == ("fail", "denied"), f"read_post after a halt: {v}", fails)
+        v = gate.decide("POST", url, "XHR", False, sites.LOYALFANS.api_origin)
+        line = gate.request_line(1.0, "s", "page", {"method": "POST", "url": url + "?q=1", "postData": "SECRETBODY"},
+                                 "XHR", v, IDS)
+        check((line["decision"], line["host"], line["path"], line["query_keys"])
+              == ("read_post", LF_HOST, LF_READ, ["q"]) and "SECRETBODY" not in json.dumps(line),
+              f"read_post log line: {line}", fails)
+
+        def run_backstop(u, deny_all=False, method="POST"):
+            conn = _sw_conn()
+            b, sdir = _sw_backstop(conn)
+            b.deny_all = deny_all
+            asyncio.run(b.paused("s-p", {"requestId": "r", "request": {"method": method, "url": u}}))
+            return ([m for m, *_ in conn.calls if m.startswith("Fetch.")], b.deny_all, (sdir / "HALT").exists(),
+                    [ln["decision"] for ln in _jsonl(sdir)])
+        check(run_backstop(url) == (["Fetch.continueRequest"], False, False, ["read_post"]),
+              f"watchdog passes and logs a listed read POST: {run_backstop(url)}", fails)
+        check(run_backstop(url, method="GET") == (["Fetch.continueRequest"], False, False, []),
+              f"watchdog leaves a plain read unlogged: {run_backstop(url, method='GET')}", fails)
+        check(run_backstop(url + "/") == (["Fetch.failRequest"], True, True, ["halted"]),
+              f"watchdog halts an unlisted POST: {run_backstop(url + '/')}", fails)
+        check(run_backstop(url, True) == (["Fetch.failRequest"], True, False, ["denied"]),
+              f"watchdog denies a listed read POST after a halt: {run_backstop(url, True)}", fails)
+
+    for site, path, query, want in (
+            (_lf("/api/v1/messages/with/abc"), "/api/v1/messages/with/abc", "", "halted"),
+            (_lf("/api/v2/setup/account-sync"), "/api/v2/setup/account-sync", "", "halted"),
+            (_lf(LF_READ, blocked_gets=frozenset({(LF_READ.lower(), "logout")})), LF_READ, "?logout=1", "halted"),
+            (_lf(LF_READ, blocked_gets=frozenset({(LF_READ.lower(), "logout")})), LF_READ, "", "read_post"),
+            (_lf(LF_READ, telemetry=frozenset({(LF_HOST, LF_READ)})), LF_READ, "", "faked")):
+        with patch.object(gate, "SITE", site):
+            v = gate.decide("POST", f"https://{LF_HOST}{path}{query}", "XHR", False, site.api_origin)
+        check(v.decision == want, f"refusals win over the read-POST list {path}{query}: {v}", fails)
+    ack = dataclasses.replace(sites.FANSLY, read_posts=frozenset({("apiv3.fansly.com", "/api/v1/message/ack")}))
+    with patch.object(gate, "SITE", ack):
+        check(gate.decide("POST", API + "/api/v1/message/ack", "XHR", False, API).decision == "faked",
+              "an On-open reply wins over the read-POST list", fails)
+    for site in sites.SITES.values():
+        if site is not sites.LOYALFANS:
+            check(not _lf_posts(site), f"{site.key} ships an empty read-POST list", fails)
+        with patch.object(gate, "SITE", site):
+            check(gate.decide("POST", url, "XHR", False, site.api_origin).halt, f"{site.key} still halts {url}", fails)
+
+    r = Root()
+    lf_get = "/api/v1/messages/with/abc"
+    for i, (name, ln, site, want) in enumerate((
+            ("listed", req("POST", "read_post", host=LF_HOST, path=LF_READ), _lf(LF_READ), None),
+            ("other path", req("POST", "read_post", host=LF_HOST, path=LF_READ + "/x"), _lf(LF_READ), "read-POST list"),
+            ("other host", req("POST", "read_post", host="loyalfans.com", path=LF_READ), _lf(LF_READ), "read-POST list"),
+            ("PUT", req("PUT", "read_post", host=LF_HOST, path=LF_READ), _lf(LF_READ), "read-POST list"),
+            ("empty list", req("POST", "read_post", host=LF_HOST, path=LF_READ), sites.LOYALFANS, "read-POST list"),
+            ("listed session path", req("POST", "read_post", host=LF_HOST, path=lf_get), _lf(lf_get), "session_paths"),
+            ("session GET", req("GET", "continued", host=LF_HOST, path=lf_get), sites.LOYALFANS, "session_paths"),
+            ("polling GET", req("GET", "continued", host="interact.loyalfans.com", path="/socket.io/"),
+             sites.LOYALFANS, "session_paths"),
+            ("encoded session GET", req("GET", "continued", host=LF_HOST, path="/api/v1/x%2f..%2flogout"),
+             sites.LOYALFANS, "session_paths"),
+            ("refused session GET", req("GET", "refused", host=LF_HOST, path=lf_get), sites.LOYALFANS, None),
+            ("plain GET", req("GET", "continued", host=LF_HOST, path="/api/v1/messages/unread"), sites.LOYALFANS, None),
+            ("same path elsewhere", req("GET", "continued", host="example.com", path=lf_get), sites.LOYALFANS, None),
+            ("no session_paths", req("GET", "continued", host=LF_HOST, path=lf_get), sites.FANSLY, None))):
+        res = gate.audit(r.session(f"rp-{i}", swept(site, [ARMED, ln, STOPPED]), UNREAD), 100.0, site)
+        ok = res.passed if want is None else len(res.failures) == 1 and want in res.failures[0]
+        check(ok, f"audit read_post {name}: {res.failures}", fails)
+    print("read_post: exact host and path only, refusals first, watchdog and audit agree, only LoyalFans lists any")
+
+
+LF_WRITE = re.compile(
+    r"(^|[/_-])(send|unsend|delete|remove|follow|unfollow|friendship|tip|buy|upload|settings|refresh|view|dismiss|create"
+    r"|update|edit|set|add|save|change|make|move|rename|block|unblock|post-now|post-scheduled-post|bundle|unsubscribe"
+    r"|approve|confirm|invite|release|stop|start|enable|disable|opt|touch|favorite|like|react|vote|pin|theme|auth|logout"
+    r"|token|mtoken|get-redirection|session|setup|snapchat|invoice|crawl|event|export|verify|3ds|review|charge|report"
+    r"|submit|cancel|reject|mark|clear|bookmark|reaction|action|login|sign|validate"
+    r"|label|keywords|documents)([/_-]|$)")
+
+
+LF_JUDGED_READS = {
+    "/api/v2/settings/security/2fa", "/api/v1/settings/security/social-accounts", "/api/v1/settings/referrals",
+    "/api/v2/posts/person-tags/release-forms/list", "/api/v2/settings/message-pricing/individual/list",
+    "/api/v2/settings/payout-method/status", "/api/v2/timeline/label/list",
+    "/api/v1/chat-room/block-list",
+}
+
+
+def _lf_never():
+    doc = (HERE.parent / "docs" / "loyalfans-mirror-routes.md").read_text()
+    verbs = {v: {"/api/" + p for ln in re.findall(rf"^- {v}: (.+)$", doc, re.M) for p in re.findall(r"`([^`]+)`", ln)}
+             for v in ("GET", "POST", "PUT", "DELETE")}
+    never = {p for p in verbs["POST"] if LF_WRITE.search(p)} | verbs["PUT"] | verbs["DELETE"]
+    return verbs, never, verbs["GET"] & verbs["POST"]
+
+
+def _lf_posts(site):
+    return sorted(site.read_posts | {(site.api_host, p + "/{slug}") for p in site.profile_reads})
+
+
+def _lf_planted(site_list, patterns):
+    rx = [re.compile("/".join("[^/]+" if s == "{x}" else re.escape(s) for s in p.casefold().split("/"))
+                     + (".*" if p.endswith("/") else "")) for p in patterns]
+    return [(site.key, path) for site in site_list for host, path in _lf_posts(site)
+            if sites.LOYALFANS.owns(f"https://{host}/")
+            and (LF_WRITE.search(low := policy.plain_path(path).casefold()) or any(r.fullmatch(low) for r in rx))]
+
+
+def _lf_unlisted(site_list, posts):
+    known = [re.compile("/".join("[^/]+" if s == "{x}" else re.escape(s) for s in p.split("/"))) for p in posts]
+    return [(site.key, host, path) for site in site_list for host, path in _lf_posts(site)
+            if "loyalfans.com" in host.casefold()
+            and not (re.fullmatch(r"(www|interact)\.loyalfans\.com", host) and any(k.fullmatch(path.removesuffix("{slug}")) for k in known))]
+
+
+def _lf_unjudged(entries, doc):
+    section = doc.partition("\n## Read-POST evidence\n")[2].partition("\n## ")[0]
+    cells = [[c.strip() for c in ln.strip("|").split("|")] for ln in section.splitlines() if ln.startswith("|")]
+    at = cells[0].index("verdict") if cells else 0
+    judged = {c[0].strip("`"): c[at] for c in cells[2:]}
+    return sorted((h, p) for h, p in entries if h != LF_HOST or judged.get(p) != "read")
+
+
+def evidence_table(fails):
+    doc = (HERE.parent / "docs" / "loyalfans-mirror-routes.md").read_text()
+    missing = _lf_unjudged(_lf_posts(sites.LOYALFANS), doc)
+    check(sites.LOYALFANS.read_posts and not missing, f"a listed read POST has no evidence row with verdict read: {missing}", fails)
+    fake = ("x\n## Read-POST evidence\n\n| path | body | verdict |\n|---|---|---|\n| `/a` | `{}` | read |\n| `/b` | `{}` | write |\n"
+            "\n## Next\n| `/c` | `{}` | read |\n")
+    for host, path, ok in ((LF_HOST, "/a", True), (LF_HOST, "/b", False), (LF_HOST, "/c", False), (LF_HOST, "/A", False),
+                           (LF_HOST, "/a/x", False), ("loyalfans.com", "/a", False)):
+        check(bool(_lf_unjudged({(host, path)}, fake)) != ok, f"evidence for {host}{path}", fails)
+    print(f"evidence: {len(sites.LOYALFANS.read_posts)} listed LoyalFans read POST(s), {len(missing)} without a verdict-read row")
+
+
+def never_list_table(fails):
+    verbs, never, dual = _lf_never()
+    check(len(verbs["POST"]) > 400 and len(never) > 200 and len(dual) > 15,
+          f"the routes doc still parses: {len(verbs['POST'])} POST, {len(never)} writes, {len(dual)} under both", fails)
+    listed = {path for _, path in sites.LOYALFANS.read_posts}
+    check(LF_JUDGED_READS <= listed and not LF_JUDGED_READS & (verbs["PUT"] | verbs["DELETE"] | dual),
+          "a write-looking name is excused only while listed, and never when the path also takes GET, PUT or DELETE", fails)
+    found = [f for f in _lf_planted(sites.SITES.values(), never | dual) if f[1] not in LF_JUDGED_READS]
+    check(not found, f"a site's read-POST list holds a LoyalFans write: {found}", fails)
+    odd = _lf_unlisted(sites.SITES.values(), verbs["POST"])
+    check(not odd, f"a listed LoyalFans POST is not in the routes doc under its plain host: {odd}", fails)
+    for host, p, want in (("www.loyalfans.com.", "v2/messages", True), ("www.loyalfans.com:8443", "v2/messages", True),
+                          ("WWW.loyalfans.com", "v2/messages", True), (LF_HOST, "v2/never-documented", True),
+                          (LF_HOST, "v2/messages", False)):
+        got = _lf_unlisted([dataclasses.replace(sites.MYM, read_posts=frozenset({(host, "/api/" + p)}))], verbs["POST"])
+        check(bool(got) == want, f"odd entry {host} {p}: {got}", fails)
+    for p in sorted(never | dual):
+        concrete = p.replace("{x}", "abc") + ("abc" if p.endswith("/") else "")
+        check(_lf_planted([_lf(concrete)], never | dual), f"a planted {p} is caught", fails)
+    for p in ("v2/messages/send-message", "v1/messages/delete-conversation/abc", "v1/friends/follow",
+              "v2/friendship/request/abc", "v1/funds/tip", "v2/messages/buy", "v1/upload", "v2/settings/privacy",
+              "v1/auth/refresh-token", "v2/stories/view", "v1/view-video", "v1/chat-room/tips-menu", "v1/sign/campaign",
+              "v2/syndication/profile", "v2/user-lists/ordering", "v2/timeline/label", "v2/profile/keywords",
+              "v1/studio/model-management/documents"):
+        check(_lf_planted([dataclasses.replace(sites.MYM, read_posts=frozenset({(LF_HOST, "/api/" + p)}))], never | dual),
+              f"{p} planted on another site's list is caught", fails)
+    for p in ("v1/messages/delete-conversation", "v1/friends/follow", "v2/friendship/request"):
+        check(_lf_planted([_lf(profile_reads=("/api/" + p,))], never | dual), f"{p} planted as a profile read is caught", fails)
+    check(_lf_unlisted([_lf(profile_reads=("/api/v2/never-documented",))], verbs["POST"]), "an undocumented profile read is caught", fails)
+    reads = {"/api/" + p for p in (
+        "v2/messages", "v2/PM/list", "v1/notifications/counter", "v2/funds/earnings/summary", "v2/stories/viewers/list",
+        "v2/features-tips-notifications/should-show", "v2/followers")}
+    check(reads <= verbs["POST"], f"the sample reads are in the routes doc: {reads - verbs['POST']}", fails)
+    caught = _lf_planted([_lf(*reads)], never | dual)
+    check(not caught, f"known reads are not on the never-list: {caught}", fails)
+    print(f"never-list: {len(never)} LoyalFans writes and {len(dual)} GET+POST paths kept off every site's list")
 
 
 def privacy_table(fails):
@@ -803,7 +1123,7 @@ def _sw_gate(conn):
     g.sessions, g.by_tid, g.by_target, g.sw_sessions = {}, {}, {}, set()
     g.sw_pending, g.sw_gone, g.sw_seen_at = set(), set(), 0.0
     g.counts, g.found, g.poll_starts, g.tasks = gate.Counter(), {}, {}, set()
-    g.session, g.api_origin, g.denying = "s", API, False
+    g.session, g.api_origin, g.denying, g.own_fan, g.sdir, g.wrong_account = "s", API, False, None, None, ""
     g.events, g.halts, g.logged = [], [], []
     g.event = lambda name, **kw: g.events.append((name, kw))
     g.log = g.logged.append
@@ -1027,7 +1347,7 @@ def halt_race_table(fails):
     second = {"requestId": "r2", "request": {"method": "GET", "url": "https://fansly.com/home"},
               "resourceType": "Document"}
 
-    async def race(make):
+    async def race(make, first=first, second=second):
         conn = _HoldConn([])
         conn.release = asyncio.Event()
         obj = make(conn)
@@ -1043,6 +1363,13 @@ def halt_race_table(fails):
         sent = asyncio.run(race(make))
         check(("Fetch.failRequest", "r2") in sent and ("Fetch.continueRequest", "r2") not in sent,
               f"{name}: a GET paused while a halt's failRequest is pending is denied: {sent}", fails)
+        lf = f"https://{LF_HOST}"
+        write = {**first, "request": {"method": "POST", "url": lf + "/api/v2/PM/send"}}
+        listed = {**second, "request": {"method": "POST", "url": lf + LF_READ}, "resourceType": "XHR"}
+        with patch.object(gate, "SITE", _lf(LF_READ)):
+            sent = asyncio.run(race(make, write, listed))
+        check(("Fetch.failRequest", "r2") in sent and ("Fetch.continueRequest", "r2") not in sent,
+              f"{name}: a listed read POST paused while a halt is pending is denied: {sent}", fails)
     print("halt race: the deny flag is set before the halting request's CDP reply")
 
 
@@ -1335,9 +1662,10 @@ class Root:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
 
-    def session(self, sid, lines, unread=None, files=()):
+    def session(self, sid, lines, unread=None, files=(), idents=1):
         d = self.root / "sessions" / sid
         d.mkdir(parents=True)
+        (d / "identities.json").write_text(json.dumps([{"role": "creator", "accountId": f"uid{i}"} for i in range(idents)]))
         with (d / "gate.jsonl").open("w") as f:
             for ln in lines:
                 f.write(json.dumps({"session": sid, **ln}) + "\n")
@@ -1378,7 +1706,12 @@ def req(method, decision, ts=5.0, path="/api/v1/x", host="apiv3.fansly.com", **k
 
 ARMED = {"ts": 1.0, "event": "armed"}
 STOPPED = {"ts": 99.0, "event": "stopped"}
+SWEPT = {"ts": 98.9, "event": "sweep", "start": 98.5, "pending": 0, "token_seen": True, "hits": 0, "files": []}
 UNREAD = [{"g1": 0, "g2": 3}, {"g1": 0, "g2": 3}]
+
+
+def swept(site, lines):
+    return [x for ln in lines for x in ((SWEPT, ln) if site.strict and ln is STOPPED else (ln,))]
 
 
 def audit_table(fails):
@@ -1422,7 +1755,7 @@ def audit_table(fails):
     results = {}
     for site in sites.SITES.values():
         for name, lines, unread, files, want in cases:
-            d = r.session(f"{site.key}-{name.replace(' ', '-')}", lines, unread, files)
+            d = r.session(f"{site.key}-{name.replace(' ', '-')}", swept(site, lines), unread, files)
             res = gate.audit(d, 100.0, site)
             results.setdefault(name, res)
             check(res.passed is want, f"audit {site.key} {name}: passed={res.passed} failures={res.failures}", fails)
@@ -1437,13 +1770,16 @@ def audit_table(fails):
             other = "fanvue" if site.key != "fanvue" else "fansly"
             rows = [{**ln, "site": ln["site"].format(site=site.key, other=other)} if "site" in ln else ln
                     for ln in lines]
-            res = gate.audit(r.session(f"{site.key}-{name.replace(' ', '-')}", rows, UNREAD), 100.0, site)
+            res = gate.audit(r.session(f"{site.key}-{name.replace(' ', '-')}", swept(site, rows), UNREAD), 100.0, site)
             check(res.passed is want, f"audit {site.key} {name}: passed={res.passed} failures={res.failures}", fails)
     write_line = {"session": "x", **req("POST", "continued", path="/api/v1/x", query_keys=["\u2028"])}
     read_line = {"session": "x", **req("GET", "continued", path="/api/v1/x", query_keys=["\u2028"])}
+    post_line = {"session": "x", **req("POST", "read_post", host=LF_HOST, path=LF_READ, query_keys=["\u2028"])}
     raw_cases = [
         ("U+2028 in a continued write", json.dumps(write_line, ensure_ascii=False), "", sites.FANSLY, False),
         ("U+2028 in a read", json.dumps(read_line, ensure_ascii=False), "", sites.FANSLY, True),
+        ("U+2028 in a listed read_post", json.dumps(post_line, ensure_ascii=False), "", _lf(LF_READ), True),
+        ("U+2028 in an unlisted read_post", json.dumps(post_line, ensure_ascii=False), "", sites.LOYALFANS, False),
         ("truncated gate line", '{"ts": 5.0, "decision": "contin', "", sites.FANSLY, False),
         ("non-object gate line", "[]", "", sites.FANSLY, False),
         ("truncated unread line", "", '{"ts": 12, "groups": {"g1"', sites.FANSLY, False),
@@ -1451,7 +1787,8 @@ def audit_table(fails):
     for name, gate_raw, unread_raw, site, want in raw_cases:
         d = r.session("raw-" + name.replace(" ", "-"), [ARMED], UNREAD)
         with (d / "gate.jsonl").open("a", encoding="utf-8") as f:
-            f.write((gate_raw + "\n" if gate_raw else "") + json.dumps({"session": "x", **STOPPED}) + "\n")
+            f.write((gate_raw + "\n" if gate_raw else "")
+                    + "".join(json.dumps({"session": "x", **ln}) + "\n" for ln in swept(site, [STOPPED])))
         if unread_raw:
             with (d / "unread.jsonl").open("a") as f:
                 f.write(unread_raw + "\n")
@@ -1466,6 +1803,13 @@ def audit_table(fails):
     res = gate.audit(fanvue_run, 100.0, sites.FANSLY)
     check(not res.passed and any("captured under fanvue" in f for f in res.failures),
           f"a Fanvue session audited under Fansly rules fails: {res.failures}", fails)
+    lf_run = r.session("loyalfans-run", [{"ts": 0.5, "event": "site", "site": "loyalfans"}, ARMED, req(
+        "POST", "read_post", host=LF_HOST, path=LF_READ), SWEPT, STOPPED], UNREAD)
+    check(gate.audit(lf_run, 100.0, _lf(LF_READ)).passed, "a LoyalFans run with a read_post passes as itself", fails)
+    for site in (sites.FANSLY, sites.FANVUE):
+        res = gate.audit(lf_run, 100.0, dataclasses.replace(site, read_posts=frozenset({(LF_HOST, LF_READ)})))
+        check(len(res.failures) == 1 and "captured under loyalfans" in res.failures[0],
+              f"a LoyalFans run with a read_post audited under {site.key}: {res.failures}", fails)
     with contextlib.redirect_stdout(io.StringIO()):
         code = gate.main(["audit", "--session", fanvue_run.name, "--root", str(r.root)])
     check(code == 1, f"CAPTURE_SITE unset + explicit Fanvue root: gate.py audit exits 1, got {code}", fails)
@@ -1475,6 +1819,11 @@ def audit_table(fails):
     written = json.loads((clean / "audit.json").read_text())
     check(written.get("site") == "fansly" and written.get("passed") is True,
           f"audit.json records the site it was audited under: {written}", fails)
+    with patch.object(gate, "SITE", _lf(LF_READ)), contextlib.redirect_stdout(io.StringIO()):
+        code = gate.main(["audit", "--session", lf_run.name, "--root", str(r.root)])
+    written = json.loads((lf_run / "audit.json").read_text())
+    check((code, written.get("site"), written.get("passed")) == (0, "loyalfans", True),
+          f"a LoyalFans audit is judged and stamped as LoyalFans: {code} {written}", fails)
     with patch.object(gate, "SITE", sites.FANVUE):
         g = gate.Gate(type("A", (), {"fan_account_id": None})(), r.root, "marker", "b", sites.FANVUE.api_origin)
         g.log_f.close()
@@ -1684,6 +2033,669 @@ PV_WALLET = {"creatorId": 11111111, "userId": 10000001, "state": "fakestate", "c
 PV_FAN_ID = 10000002
 
 
+class DispatchConn:
+    def __init__(self, bodies):
+        self.bodies, self.sent = bodies, []
+
+    async def send(self, method, params=None, session_id=None, timeout=10.0):
+        self.sent.append((method, (params or {}).get("requestId")))
+        b = self.bodies.get((params or {}).get("requestId"))
+        return {"body": b if isinstance(b, str) else json.dumps(b), "base64Encoded": False}
+
+
+LF_UID, LF_SLUG, LF_NAME = "uidSynthetic_0123456789-abcdefghijklmnopqrstuv", "plantedslug", "Planted Person"
+LF_TOKEN = "lfTok-0123456789_abcdefghijklmnopqrstuvwxyzABCDEF"
+LF_PK, LF_SK = "PKsynthetic/0001+Zq", "SKsynthetic/0002+Zq"
+LF_API = sites.LOYALFANS.api_origin
+LF_SOCKET = f"wss://interact.loyalfans.com/socket.io/?EIO=4&transport=websocket&token={LF_TOKEN}"
+
+
+def lf_me(kind="model", status=1, uid=LF_UID, slug=LF_SLUG, **top):
+    return {"response": {"user": {"uid": uid, "slug": slug, "name": LF_NAME, "user_type": kind}, "appliance_status": status,
+                         "adt": {"region": {"n": 1}, "pk": LF_PK, "sk": LF_SK}, "balance": {"n": 1}}, **top}
+
+
+LF_OLD_ME = {"success": True, "user": lf_me()["response"]}
+
+
+def loyalfans_identity_table(fails):
+    creator = {"role": "creator", "username": LF_SLUG, "displayName": LF_NAME, "accountId": LF_UID}
+    for name, body, want in (
+            ("approved model", lf_me(), creator),
+            ("member", lf_me("member", 0), {**creator, "role": "fan"}),
+            ("model not approved", lf_me(status=0), None),
+            ("status as a string", lf_me(status="1"), None),
+            ("status as a bool", lf_me(status=True), None),
+            ("no status", lf_me(status=None), None),
+            ("studio", lf_me("studio"), None),
+            ("no user type", lf_me(None), None),
+            ("numeric uid", lf_me(uid=5), None),
+            ("empty uid", lf_me(uid=""), None),
+            ("no slug", lf_me(slug=None), None),
+            ("the old envelope", LF_OLD_ME, None),
+            ("user one level up", {"response": {**lf_me()["response"]["user"], "appliance_status": 1}}, None),
+            ("response is a list", {"response": [lf_me()["response"]]}, None),
+            ("no body", None, None)):
+        got = readers.loyalfans_identity(body)
+        check(got == want, f"loyalfans identity {name}: {got}", fails)
+    check(readers.reader_for("loyalfans", "/api/v1/auth/user/me") is not None
+          and readers.reader_for("loyalfans", "/api/v1/auth/user/me/x") is None
+          and readers.reader_for("loyalfans", "/api/v1/auth/user/me", "POST") is None
+          and readers.reader_for("loyalfans", "/api/v2/messages", "POST") is not None
+          and readers.reader_for("loyalfans", "/api/v2/messages") is None
+          and readers.reader_for("loyalfans", "/api/v2/messages/gallery", "POST") is None
+          and readers.reader_for("fansly", "/api/v2/messages", "POST") is None
+          and readers.response_patterns("loyalfans") == ["/api/v1/auth/user/me*", "/api/v2/messages*"],
+          "loyalfans reads the identity GET and the inbox POST", fails)
+
+
+HANG = object()
+
+
+class LfConn(DispatchConn):
+    async def send(self, method, params=None, session_id=None, timeout=10.0):
+        if method == "Fetch.getResponseBody" and self.bodies.get(params["requestId"]) is HANG:
+            await asyncio.sleep(60)
+        if method != "Fetch.getResponseBody":
+            return {"targetInfos": []}
+        return await super().send(method, params, session_id, timeout)
+
+
+def lf_run(events, bodies=None, plant=None, r=None, sid="s1", accounts=None):
+    r = r or Root()
+    args = type("A", (), {"fan_account_id": None, "port": 9999})()
+    out = io.StringIO()
+    with patch.object(gate, "SITE", sites.LOYALFANS), contextlib.redirect_stdout(out):
+        g = gate.Gate(args, r.root, sid, "b", LF_API, accounts)
+        (g.sdir / "unread.jsonl").write_text("".join(json.dumps({"groups": u}) + "\n" for u in UNREAD))
+        for rel, text in (plant or {}).items():
+            (r.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (r.root / rel).write_text(text)
+        gate.write_json(g.sdir / "watchdog.heartbeat", {"ts": time.time() + 5})
+        conn = LfConn(bodies or {})
+        conn.closed = type("E", (), {"is_set": staticmethod(lambda: False)})()
+
+        async def connect(port, on_event):
+            for m in events:
+                on_event({"method": m[0], "sessionId": "S", "params": m[1]})
+            return conn
+
+        async def armed(path):
+            gate.write_json(gate.ports_path(r.root, 9999), {"session": sid})
+        g.publish_armed = armed
+
+        async def stopped():
+            run = asyncio.create_task(g.run())
+            await asyncio.sleep(0.05)
+            await gate.do_stop(9999, r.root)
+            return await run
+        with patch.object(gate, "connect", connect), patch.object(gate, "_blank", return_value=(0, [])):
+            code = asyncio.run(stopped())
+    return r, g, code, gate.audit(g.sdir, time.time() + 1, sites.LOYALFANS), out.getvalue()
+
+
+def lf_sent(rid, url, auth=f"Bearer {LF_TOKEN}"):
+    return ("Fetch.requestPaused", {"requestId": rid, "resourceType": "XHR", "request": {
+        "url": url, "method": "GET", "headers": {"Authorization": auth} if auth else {}}})
+
+
+def lf_got(rid, url=LF_API + "/api/v1/auth/user/me"):
+    return ("Fetch.requestPaused", {"requestId": rid, "resourceType": "XHR", "responseStatusCode": 200,
+                                    "request": {"url": url, "method": "GET"}})
+
+
+LF_FAN, LF_FAN_SLUG = "uidOwnFan_0123456789-abcdefghijklmnopqrstuvwxyz", "plantedfan"
+LF_STRANGER = "uidStranger_0123456789-abcdefghijklmnopqrstuv"
+LF_ACCOUNTS = {"expect": {"role": "creator", "uid": LF_UID}, "own_fan": {"uid": LF_FAN, "slug": LF_FAN_SLUG}}
+LF_OWN = LF_ACCOUNTS["own_fan"]
+LF_THREAD = "/api/v1/messages/with/"
+LF_INBOX = LF_API + "/api/v2/messages"
+LF_WHOLE = json.dumps({"limit": 20, "all": True})
+
+
+def lf_row(uid, unread=False, slug=None, **last):
+    seen = None if unread else {"date": "2026-01-02 03:04:05"}
+    return {"read": not unread, "last_message": {"own": False, "seen_at": seen, **last}, "partner": {"uid": uid, "slug": slug or (LF_FAN_SLUG if uid == LF_FAN else "s")}}
+
+
+def lf_inbox(*rows):
+    return {"success": True, "conversations": list(rows)}
+
+
+def lf_posted(rid, sent=LF_WHOLE, url=LF_INBOX, status=200):
+    return ("Fetch.requestPaused", {"requestId": rid, "resourceType": "XHR", "responseStatusCode": status,
+                                    "request": {"url": url, "method": "POST", **({"postData": sent} if sent else {})}})
+
+
+def lf_proof(sessions, sid, uid=LF_UID, slug=LF_SLUG, role="creator", accounts=None):
+    d = sessions / sid
+    gate.write_json(d / "accounts.json", LF_ACCOUNTS if accounts is None else accounts)
+    gate.write_json(d / "identities.json", [{"role": role, "username": slug, "displayName": LF_NAME, "accountId": uid}])
+
+
+def loyalfans_own_profile_table(fails):
+    photos, videos = f"{LF_API}/api/v2/social/photos", f"{LF_API}/api/v2/social/videos"
+    ok = f"{photos}/ourcreator"
+    with patch.object(gate, "SITE", sites.LOYALFANS):
+        for method, url, own, want in (
+                ("POST", ok, "ourcreator", "own_profile"), ("POST", f"{videos}/ourcreator", "ourcreator", "own_profile"),
+                ("POST", photos, None, "read_post"), ("POST", ok, None, "halted"), ("POST", ok, "", "halted"),
+                ("POST", f"{photos}/", "", "halted"), ("POST", f"{photos}/stranger", "ourcreator", "halted"),
+                ("POST", ok + "2", "ourcreator", "halted"), ("POST", ok[:-1], "ourcreator", "halted"),
+                ("POST", ok + "/", "ourcreator", "halted"), ("POST", ok + "/delete", "ourcreator", "halted"),
+                ("POST", ok + "?ngsw-bypass=", "ourcreator", "own_profile"), ("POST", f"{photos}/stranger?u=/ourcreator", "ourcreator", "halted"), ("POST", ok + "#x", "ourcreator", "halted"),
+                ("POST", f"{photos}/stranger/../ourcreator", "ourcreator", "halted"),
+                ("POST", f"{photos}/OurCreator", "ourcreator", "halted"), ("POST", f"{photos}/%6furcreator", "ourcreator", "halted"),
+                ("POST", f"{LF_API}/api/v2/social/get-tippers/ourcreator", "ourcreator", "halted"),
+                ("POST", ok.replace("https", "http"), "ourcreator", "halted"), ("POST", ok.replace("www.", "x."), "ourcreator", "halted"),
+                ("DELETE", ok, "ourcreator", "halted"), ("PUT", ok, "ourcreator", "halted")):
+            got = gate.decide(method, url, "XHR", False, LF_API, None, own)
+            check(got.decision == want, f"own profile {method} {url} own={own!r}: {got}", fails)
+        check(gate.decide("POST", ok, "XHR", True, LF_API, None, "ourcreator").decision == "denied", "a halted gate reads no profile", fails)
+        for name, accounts, slug, want in (
+                ("ours", LF_ACCOUNTS, LF_SLUG, "Fetch.continueRequest"), ("a stranger's", LF_ACCOUNTS, "stranger", "Fetch.failRequest"),
+                ("typed, not proved", {"expect": {"role": "creator", "uid": LF_FAN}, "own_profile": LF_SLUG}, LF_SLUG, "Fetch.failRequest")):
+            conn = FakeConn([])
+            b, sdir = _sw_backstop(conn)
+            b.api_origin = LF_API
+            lf_proof(sdir.parent, "s", accounts=accounts)
+            asyncio.run(b.paused("p", {"requestId": "r", "request": {"url": f"{photos}/{slug}", "method": "POST"}}))
+            check([m for m, *_ in conn.calls if m.startswith("Fetch.")] == [want], f"watchdog and profile {name}: {conn.calls}", fails)
+
+    other = "uidOther_0123456789-abcdefghijklmnopqrstuvwxyz"
+    me, fan_me = {"expect": LF_ACCOUNTS["expect"]}, {"expect": {"role": "fan", "uid": LF_FAN}}
+    ours, renamed, stranger = {}, {"slug": "renamed"}, {"uid": other, "slug": "stranger", "accounts": {"expect": {"role": "creator", "uid": other}}}
+    row = req("POST", "own_profile", host=LF_HOST, path="/api/v2/social/photos/{username}")
+    for name, accounts, proofs, ln, want in (
+            ("proved in this session", me, {"s5": ours}, row, True),
+            ("an accounts file that still types a handle", {**me, "own_profile": "typed"}, {"s5": ours}, row, True),
+            ("proved in an earlier session", me, {"s1": ours}, row, True), ("a fan session, proved earlier", fan_me, {"s1": ours}, row, True),
+            ("proved twice alike", me, {"s1": ours, "s5": ours}, row, True), ("proved only later", fan_me, {"s6": ours}, row, False),
+            ("a new handle later", me, {"s5": ours, "s6": renamed}, row, True),
+            ("typed, never proved", {**me, "own_profile": LF_SLUG}, {}, row, False), ("no accounts file", None, {"s1": ours}, row, False),
+            ("proof of another uid than its session expects", me, {"s1": {"accounts": {"expect": {"role": "creator", "uid": other}}}}, row, False),
+            ("proof from a session that expected no one", me, {"s1": {"accounts": {}}}, row, False),
+            ("a fan's own identity", fan_me, {"s1": {"role": "fan"}}, row, False),
+            ("another creator than this session's", me, {"s1": stranger}, row, False),
+            ("two handles for one uid", me, {"s1": renamed, "s5": ours}, row, False), ("two creators", fan_me, {"s1": ours, "s2": stranger}, row, False),
+            ("a handle that is a path", me, {"s5": {"slug": LF_SLUG + "/delete"}}, row, False),
+            ("another path", me, {"s5": ours}, {**row, "path": "/api/v2/social/get-tippers/{username}"}, False),
+            ("another host", me, {"s5": ours}, {**row, "host": "x.com"}, False), ("a GET", me, {"s5": ours}, {**row, "method": "GET"}, False)):
+        r = Root()
+        d = r.session("s5", swept(sites.LOYALFANS, [ARMED, ln, STOPPED]), UNREAD)
+        for sid, kw in proofs.items():
+            lf_proof(r.root / "sessions", sid, **kw)
+        (d / "accounts.json").unlink(missing_ok=True)
+        if accounts:
+            store.keep_accounts(d, accounts)
+        res = gate.audit(d, 100.0, sites.LOYALFANS)
+        check(res.passed if want else len(res.failures) == 1 and "own creator's" in res.failures[0], f"audit of a profile read, {name}: {res.failures}", fails)
+        if ln is row:
+            with patch.object(gate, "SITE", sites.LOYALFANS):
+                got = gate.profile_owner(d, f"{photos}/x", LF_API)
+            check(got == (LF_SLUG if want else None), f"the proved handle, {name}: {got!r}", fails)
+    print("loyalfans own profile: the handle is the proved creator's; gate, watchdog and audit agree")
+
+
+def loyalfans_profile_session(fails):
+    tabs = [("Fetch.requestPaused", {"requestId": t, "resourceType": "XHR", "request": {
+        "url": f"{LF_API}/api/v2/social/{t}/{LF_SLUG}", "method": "POST"}}) for t in ("photos", "videos")]
+    signed_in = [lf_sent("m1", LF_API + "/api/v1/auth/user/me"), lf_got("m1")]
+    fan_me = {"expect": {"role": "fan", "uid": LF_FAN}}, {"m1": lf_me("member", uid=LF_FAN, slug=LF_FAN_SLUG)}
+    ours = LF_ACCOUNTS, {"m1": lf_me()}
+    proof = {"sessions/s0/accounts.json": json.dumps(LF_ACCOUNTS), "sessions/s0/identities.json": json.dumps([readers.loyalfans_identity(lf_me())])}
+    passed, stopped = ["own_profile"] * 2, ["halted", "denied"]
+
+    def run(name, events, who, want, r=None, sid="s1", plant=None):
+        r, g, code, res, out = lf_run(events, who[1], plant, r, sid, who[0])
+        log = (g.sdir / "gate.jsonl").read_text()
+        rows = [x for x in gate.read_jsonl(g.sdir / "gate.jsonl") if "/social/" in x.get("path", "")]
+        check([x["decision"] for x in rows] == want and res.passed == (want == passed), f"session, {name}: {rows} {res.failures}", fails)
+        halt = (g.sdir / "HALT").read_text() if (g.sdir / "HALT").exists() else ""
+        check(LF_SLUG not in log + out + halt, f"session, {name}: the handle is masked", fails)
+        return r
+    r = run("the handle proved first", signed_in + tabs, ours, passed)
+    run("a later fan session, before it signed in", tabs + signed_in, fan_me, passed, r, "s2")
+    run("nothing proved yet", tabs + signed_in, ours, stopped)
+    run("a typed handle", tabs + signed_in, ({**LF_ACCOUNTS, "own_profile": LF_SLUG}, ours[1]), stopped)
+    run("a fan session, no creator proved", signed_in + tabs, fan_me, stopped)
+    run("proved by another session while the gate runs", signed_in + tabs, fan_me, passed, plant=proof)
+    run("an earlier session proved another handle", signed_in + tabs, ours, stopped,
+        plant={**proof, "sessions/s0/identities.json": json.dumps([readers.loyalfans_identity(lf_me(slug="renamed"))])})
+
+    for sid, want in (("s2", "Fetch.continueRequest"), ("s0", "Fetch.failRequest")):
+        (r.root / "sessions" / sid).mkdir(exist_ok=True)
+        gate.write_json(r.root / "sessions" / sid / "accounts.json", fan_me[0])
+        gate.write_json(gate.ports_path(r.root, 9999), {"session": sid, "api_origin": LF_API})
+        conn, done = FakeConn([]), []
+
+        async def started(self):
+            async def ask():
+                while not self.session:
+                    await asyncio.sleep(0.01)
+                await self.paused("p", tabs[0][1])
+                done.append(True)
+            self.conn, self.tasks = conn, {asyncio.create_task(ask())}
+            conn.closed = type("E", (), {"is_set": staticmethod(lambda: bool(done))})()
+            return conn
+        with patch.object(gate, "SITE", sites.LOYALFANS), patch.object(watch.Backstop, "start", started), \
+                contextlib.redirect_stdout(io.StringIO()):
+            asyncio.run(asyncio.wait_for(watch.watch(9999, r.root), 10))
+        got = [m for m, *_ in conn.calls if m.startswith("Fetch.")]
+        check(got == [want], f"watchdog of session {sid}, the handle proved in s1: {got}", fails)
+    print("loyalfans profile session: gate and watchdog pass the two tabs only once the handle is proved")
+
+
+def loyalfans_own_fan_table(fails):
+    own = LF_API + LF_THREAD + LF_FAN
+    named = LF_API + LF_THREAD + LF_FAN_SLUG
+    enc = LF_FAN.replace("u", "%75", 1)
+    rows = [
+        ("GET", own, LF_OWN, "own_thread"), ("GET", own + "?limit=20&page_token=x", LF_OWN, "own_thread"),
+        ("GET", own, None, "halted"), ("GET", own, {}, "halted"),
+        ("GET", LF_API + LF_THREAD, {"uid": "", "slug": ""}, "halted"),
+        ("GET", LF_API + LF_THREAD + LF_STRANGER, LF_OWN, "halted"),
+        ("GET", LF_API + LF_THREAD + LF_FAN.lower(), LF_OWN, "halted"),
+        ("GET", LF_API + LF_THREAD + LF_FAN.upper(), LF_OWN, "halted"),
+        ("GET", own + "x", LF_OWN, "halted"), ("GET", own[:-1], LF_OWN, "halted"),
+        ("GET", own + "/", LF_OWN, "halted"), ("GET", own + "/more", LF_OWN, "halted"),
+        ("GET", own + "#x", LF_OWN, "halted"), ("GET", own + ";x", LF_OWN, "halted"),
+        ("GET", LF_API + LF_THREAD + enc, LF_OWN, "halted"),
+        ("GET", f"{own}/../{LF_STRANGER}", LF_OWN, "halted"),
+        ("GET", f"{own}%2f..%2f{LF_STRANGER}", LF_OWN, "halted"),
+        ("GET", f"{LF_API}/api/v1/messages//with/{LF_FAN}", LF_OWN, "halted"),
+        ("GET", f"{LF_API}/api/v1/x/../messages/with/{LF_FAN}", LF_OWN, "halted"),
+        ("GET", LF_API + "/api/v1/Messages/with/" + LF_FAN, LF_OWN, "halted"),
+        ("GET", f"{LF_API}{LF_THREAD}{LF_STRANGER}?u={LF_FAN}", LF_OWN, "halted"),
+        ("GET", f"https://loyalfans.com{LF_THREAD}{LF_FAN}", LF_OWN, "halted"),
+        ("GET", f"http://www.loyalfans.com{LF_THREAD}{LF_FAN}", LF_OWN, "halted"),
+        ("GET", f"https://www.loyalfans.com:443{LF_THREAD}{LF_FAN}", LF_OWN, "halted"),
+        ("GET", f"https://www.loyalfans.com{LF_THREAD}{LF_FAN}".replace("://", "://x@"), LF_OWN, "halted"),
+        ("GET", named, LF_OWN, "own_thread"), ("GET", named + "?timezone=x&mid=y", LF_OWN, "own_thread"),
+        ("GET", named, None, "halted"), ("GET", named, {"uid": LF_FAN}, "halted"),
+        ("GET", LF_API + LF_THREAD, LF_OWN, "halted"), ("GET", LF_API + LF_THREAD + "stranger", LF_OWN, "halted"),
+        ("GET", named + "9", LF_OWN, "halted"), ("GET", named[:-1], LF_OWN, "halted"),
+        ("GET", named.replace("planted", "Planted"), LF_OWN, "halted"), ("GET", named.replace("pl", "%70l"), LF_OWN, "halted"),
+        ("GET", named + "/", LF_OWN, "halted"), ("GET", named + "/stranger", LF_OWN, "halted"),
+        ("GET", named + "#x", LF_OWN, "halted"), ("GET", named + "%2f..%2fstranger", LF_OWN, "halted"),
+        ("GET", f"{LF_API}/api/v1/messages/mark-conversation/read/{LF_FAN_SLUG}", LF_OWN, "refused"),
+        ("GET", f"{LF_API}/api/v2/messages/gallery/{LF_FAN_SLUG}", LF_OWN, "refused"),
+        ("GET", f"{LF_API}/api/v2/messages/get-message/{LF_FAN}/m1", LF_OWN, "refused"),
+        ("POST", named, LF_OWN, "halted"),
+        ("HEAD", own, LF_OWN, "halted"), ("OPTIONS", own, LF_OWN, "halted"),
+        ("POST", own, LF_OWN, "halted"), ("DELETE", own, LF_OWN, "halted"),
+        ("GET", f"{LF_API}/api/v1/messages/mark-conversation/{LF_FAN}/read", LF_OWN, "refused"),
+        ("GET", f"{LF_API}/api/v1/messages/mark-conversations-as-read", LF_OWN, "refused"),
+        ("GET", f"{LF_API}/api/v2/messages/gallery/{LF_FAN}", LF_OWN, "refused"),
+        ("POST", f"{LF_API}/api/v2/messages/gallery/{LF_FAN}", LF_OWN, "halted")]
+    with patch.object(gate, "SITE", sites.LOYALFANS):
+        for method, url, fan, want in rows:
+            got = gate.decide(method, url, "XHR", False, LF_API, fan)
+            check(got.decision == want, f"own thread {method} {url} fan={fan!r}: {got}", fails)
+        check(gate.decide("GET", own, "XHR", True, LF_API, LF_OWN).decision == "denied", "a halted gate reads no thread", fails)
+    with patch.object(gate, "SITE", dataclasses.replace(sites.LOYALFANS, thread_read=None)):
+        check(gate.decide("GET", own, "XHR", False, LF_API, LF_OWN).decision == "refused", "no thread_read, no pass", fails)
+
+    for uid, want in ((LF_FAN, ("Fetch.continueRequest", "own_thread")), (LF_FAN_SLUG, ("Fetch.continueRequest", "own_thread")),
+                      (LF_STRANGER, ("Fetch.failRequest", "halted"))):
+        with patch.object(gate, "SITE", sites.LOYALFANS):
+            conn = FakeConn([])
+            b, sdir = _sw_backstop(conn)
+            b.api_origin, b.own_fan = LF_API, LF_ACCOUNTS["own_fan"]
+            (sdir / "unread.jsonl").write_text(json.dumps({"groups": {}, "own_fan": True}) + "\n")
+            asyncio.run(b.paused("p", lf_sent("t", LF_API + LF_THREAD + uid)[1]))
+        got = [m for m, *_ in conn.calls if m.startswith("Fetch.")], [ln["decision"] for ln in _jsonl(sdir)]
+        check(got[0] == [want[0]] and got[1] in ([], [want[1]]), f"watchdog and own thread {want[1]}: {got}", fails)
+
+    for name, obs, uid, want in (("handle, no inbox yet", None, LF_FAN_SLUG, "halted"), ("handle, not proved", [{}], LF_FAN_SLUG, "halted"),
+                                 ("handle, another account's", [{"own_fan": True}, {"own_fan": False}], LF_FAN_SLUG, "halted"),
+                                 ("uid, not proved", [{}], LF_FAN, None)):
+        with patch.object(gate, "SITE", sites.LOYALFANS):
+            b, sdir = _sw_backstop(FakeConn([]))
+            b.api_origin, b.own_fan = LF_API, LF_OWN
+            if obs is not None:
+                (sdir / "unread.jsonl").write_text("".join(json.dumps(o) + "\n" for o in obs))
+            asyncio.run(b.paused("p", lf_sent("t", LF_API + LF_THREAD + uid)[1]))
+        check((sdir / "HALT").exists() == (want == "halted"), f"watchdog, {name}: {_jsonl(sdir)}", fails)
+
+    with patch.object(gate, "SITE", sites.LOYALFANS):
+        b, sdir = _sw_backstop(FakeConn([]))
+        b.api_origin, b.own_fan, halted = LF_API, LF_OWN, []
+        for proof in (True, False):
+            with (sdir / "unread.jsonl").open("a") as f:
+                f.write(json.dumps({"own_fan": proof}) + "\n")
+            asyncio.run(b.paused("p", lf_sent("t", LF_API + LF_THREAD + LF_FAN_SLUG)[1]))
+            halted.append((sdir / "HALT").exists())
+    check(halted == [False, True], f"the watchdog drops a proof the inbox takes back: {halted}", fails)
+    for name, method, path in (("a torn inbox log proves no handle", "GET", LF_THREAD + LF_FAN_SLUG),
+                               ("a profile handle is masked", "POST", "/api/v2/social/photos/some.one")):
+        with patch.object(gate, "SITE", sites.LOYALFANS):
+            b, sdir = _sw_backstop(FakeConn([]))
+            b.api_origin, b.own_fan = LF_API, LF_OWN
+            (sdir / "unread.jsonl").write_text(json.dumps({"own_fan": True}) + "\n{torn\n")
+            sent = lf_sent("t", LF_API + path)[1]
+            asyncio.run(b.paused("p", {**sent, "request": {**sent["request"], "method": method}}))
+        said = (sdir / "HALT").read_text() if (sdir / "HALT").exists() else ""
+        check(said and "some.one" not in said + (sdir / "gate.jsonl").read_text(), f"watchdog, {name}: {said!r}", fails)
+
+    r = Root()
+    (r.root / "sessions" / "s1").mkdir(parents=True)
+    store.keep_accounts(r.root / "sessions" / "s1", LF_ACCOUNTS)
+    gate.write_json(gate.ports_path(r.root, 9999), {"session": "s1", "api_origin": LF_API})
+    seen = []
+
+    async def started(self):
+        seen.append(self)
+        return type("C", (), {"closed": type("E", (), {"is_set": staticmethod(lambda: True)})()})()
+    with patch.object(watch.Backstop, "start", started), contextlib.redirect_stdout(io.StringIO()):
+        asyncio.run(watch.watch(9999, r.root))
+    check(seen[0].own_fan == LF_ACCOUNTS["own_fan"], f"the watchdog reads the session's own fan: {seen[0].own_fan}", fails)
+
+    r = Root()
+    good = req("GET", "own_thread", host=LF_HOST, path=LF_THREAD + "{id}")
+    for i, (name, ln, accounts, site, want) in enumerate((
+            ("our fan", good, LF_ACCOUNTS, sites.LOYALFANS, None),
+            ("our fan by name", {**good, "path": LF_THREAD + "{username}"}, LF_ACCOUNTS, sites.LOYALFANS, None),
+            ("no fan given", good, {"expect": LF_ACCOUNTS["expect"]}, sites.LOYALFANS, "not our own fan's"),
+            ("no accounts file", good, None, sites.LOYALFANS, "not our own fan's"),
+            ("another uid", {**good, "path": LF_THREAD + LF_STRANGER}, LF_ACCOUNTS, sites.LOYALFANS, "not our own fan's"),
+            ("another host", {**good, "host": "loyalfans.com"}, LF_ACCOUNTS, sites.LOYALFANS, "not our own fan's"),
+            ("mark-read", {**good, "path": "/api/v1/messages/mark-conversation/{id}/read"}, LF_ACCOUNTS, sites.LOYALFANS,
+             "not our own fan's"),
+            ("POST", {**good, "method": "POST"}, LF_ACCOUNTS, sites.LOYALFANS, "not our own fan's"),
+            ("another site", good, LF_ACCOUNTS, sites.FANSLY, "not our own fan's"),
+            ("passed without the decision", {**good, "decision": "continued"}, LF_ACCOUNTS, sites.LOYALFANS, "session_paths"))):
+        d = r.session(f"own-{i}", swept(site, [ARMED, ln, STOPPED]), UNREAD)
+        if accounts:
+            store.keep_accounts(d, accounts)
+        res = gate.audit(d, 100.0, site)
+        ok = res.passed if want is None else len(res.failures) == 1 and want in res.failures[0]
+        check(ok, f"audit own thread, {name}: {res.failures}", fails)
+
+    me = LF_API + "/api/v1/auth/user/me"
+    opened = [lf_sent("m1", me), lf_got("m1")]
+    inbox = lf_inbox(lf_row(LF_FAN), lf_row(LF_STRANGER, True))
+    r, g, code, res, out = lf_run([*opened, lf_sent("t1", own), lf_posted("i1"), lf_sent("t2", named),
+                                   lf_posted("i2"), lf_posted("i3", json.dumps({"search_term": "x"}))],
+                                  {"m1": lf_me(), "i1": inbox, "i2": inbox, "i3": lf_inbox()},
+                                  {"sessions/s1/unread.jsonl": ""}, accounts=LF_ACCOUNTS)
+    log = (g.sdir / "gate.jsonl").read_text()
+    paths = [(x["path"], x["decision"]) for x in map(json.loads, log.splitlines()) if "/messages/with" in x.get("path", "")]
+    obs = [{k: v for k, v in o.items() if k != "ts"} for o in gate.read_jsonl(g.sdir / "unread.jsonl")]
+    check(res.failures == [] and paths == [(LF_THREAD + "{id}", "own_thread"), (LF_THREAD + "{username}", "own_thread")],
+          f"a session with our own fan passes: {res.failures} {paths}", fails)
+    check(obs == [{"groups": {LF_FAN: 0, LF_STRANGER: 1}, "dropped": 0, "partial": False, "more": False, "own_fan": True}] * 2 + [
+                  {"groups": {}, "dropped": 0, "partial": True, "more": False}], f"the gate writes the inbox observations: {obs}", fails)
+    check(not any(v in log + out for v in (LF_FAN, LF_FAN_SLUG)) and LF_STRANGER not in out,
+          f"no chat uid is printed, our fan's is masked in the log: {out!r}", fails)
+    check(stat.S_IMODE((g.sdir / "accounts.json").stat().st_mode) == 0o600, "the session's accounts file is 0600", fails)
+
+    r, g, code, res, out = lf_run([*opened, lf_sent("t1", LF_API + LF_THREAD + LF_STRANGER), lf_sent("n1", LF_API + "/api/v1/x")],
+                                  {"m1": lf_me()}, accounts=LF_ACCOUNTS)
+    decided = [x["decision"] for x in gate.read_jsonl(g.sdir / "gate.jsonl") if x.get("path") and x.get("method")]
+    check((g.sdir / "HALT").exists() and decided[-2:] == ["halted", "denied"] and LF_STRANGER not in out,
+          f"a stranger's thread stops the session: {decided} {out!r}", fails)
+
+    twin = lf_row(LF_STRANGER, slug=LF_FAN_SLUG)
+    for name, rows, want in (("no inbox row yet", [], ["halted"]), ("no row of our fan", [lf_row(LF_STRANGER)], ["halted"]),
+                            ("our fan's row and a stranger's with the handle", [lf_row(LF_FAN), twin], ["denied"]),
+                            ("the handle on a stranger's row", [twin], ["denied"]),
+                            ("the handle in capitals on a stranger's row", [lf_row(LF_STRANGER, slug=LF_FAN_SLUG.upper())], ["denied"]),
+                            ("our fan under another handle", [lf_row(LF_FAN, slug="renamed")], ["denied"]),
+                            ("our fan's own row", [lf_row(LF_FAN)], ["own_thread"])):
+        r, g, code, res, out = lf_run([*opened, *([lf_posted("i1")] if rows else []), lf_sent("t2", named)],
+                                      {"m1": lf_me(), "i1": lf_inbox(*rows)}, {"sessions/s1/unread.jsonl": ""}, accounts=LF_ACCOUNTS)
+        decided = [x["decision"] for x in gate.read_jsonl(g.sdir / "gate.jsonl") if "/messages/with" in x.get("path", "")]
+        check(decided == want and (g.sdir / "HALT").exists() == (want != ["own_thread"]) and LF_FAN_SLUG not in out,
+              f"our fan's handle, {name}: {decided} {out!r}", fails)
+
+    other = "uidOther_0123456789-abcdefghijklmnopqrstuvwxyz"
+    for name, body, bad in (("the expected account", lf_me(), False), ("another creator", lf_me(uid=other), True),
+                            ("the expected uid as a fan", lf_me("member"), True),
+                            ("another, not approved", lf_me(status=0, uid=other), True)):
+        r, g, code, res, out = lf_run([*opened, lf_sent("n1", LF_API + "/api/v1/x")], {"m1": body}, accounts=LF_ACCOUNTS)
+        halted = (g.sdir / "HALT").exists()
+        ids = store.read_json(g.sdir / "identities.json") or []
+        check(halted == bad and bool(ids) != bad and res.passed != bad and other not in out and g.denying == bad,
+              f"signed in as {name}: halted {halted}, {len(ids)} identities, {res.failures}, {out!r}", fails)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp).resolve() / "a.json"
+
+        def load(d, mode=0o600, path=f):
+            f.unlink(missing_ok=True)
+            f.write_text(d if isinstance(d, str) else json.dumps(d))
+            f.chmod(mode)
+            return store.load_accounts(path)
+        check(load(LF_ACCOUNTS) == (LF_ACCOUNTS, None), "a good accounts file loads", fails)
+        expect, fan = LF_ACCOUNTS["expect"], LF_ACCOUNTS["own_fan"]
+        check(load({"expect": expect})[1] is None and load({"expect": {**expect, "role": "fan"}})[1] is None,
+              "own_fan is optional and a fan session loads", fails)
+        for typed in ("typed", "a/b", None):
+            got = load({**LF_ACCOUNTS, "own_profile": typed})
+            check(got == (LF_ACCOUNTS, None), f"an old file's own_profile is dropped: {got}", fails)
+        for name, d, kw in (
+                ("readable by others", LF_ACCOUNTS, {"mode": 0o644}), ("not JSON", "{", {}), ("a list", [], {}),
+                ("no expect", {"own_fan": fan}, {}), ("unknown key", {**LF_ACCOUNTS, "x": 1}, {}),
+                ("bad role", {"expect": {**expect, "role": "model"}}, {}), ("empty uid", {"expect": {**expect, "uid": ""}}, {}),
+                ("long uid", {"expect": {**expect, "uid": "a" * 129}}, {}), ("uid with a slash", {"expect": {**expect, "uid": "a/b"}}, {}),
+                ("uid with a newline", {"expect": {**expect, "uid": LF_UID + "\n"}}, {}),
+                ("own_fan null", {"expect": expect, "own_fan": None}, {}), ("no slug", {"expect": expect, "own_fan": {"uid": LF_FAN}}, {}),
+                ("dotted slug", {"expect": expect, "own_fan": {**fan, "slug": ".."}}, {}),
+                ("slug with a query", {"expect": expect, "own_fan": {**fan, "slug": "a?b"}}, {}),
+                ("fan is the creator", {"expect": expect, "own_fan": {**fan, "uid": LF_UID}}, {}),
+                ("a fan with an own fan", {"expect": {**expect, "role": "fan"}, "own_fan": fan}, {})):
+            got, why = load(d, **kw)
+            check(got is None and why and not any(v in why for v in (LF_UID, LF_FAN, LF_FAN_SLUG)), f"accounts {name}: {why!r}", fails)
+        load(LF_ACCOUNTS)
+        link = f.with_name("link.json")
+        link.symlink_to(f)
+        check(store.load_accounts(link)[0] is None and store.load_accounts(f.with_name("none"))[0] is None,
+              "an accounts link or a missing file refuses", fails)
+        repo = Path(tmp) / "repo"
+        (repo / "sub").mkdir(parents=True)
+        (repo / ".git").write_text("gitdir: x")
+        inside = repo / "sub" / "a.json"
+        inside.write_text(json.dumps(LF_ACCOUNTS))
+        inside.chmod(0o600)
+        check("git" in str(store.load_accounts(inside)[1]), "an accounts file inside a checkout refuses", fails)
+
+        def run(site, *argv):
+            err = io.StringIO()
+            with patch.object(gate, "SITE", site), patch.object(gate, "browser_id", side_effect=ConnectionRefusedError), \
+                    contextlib.redirect_stderr(err):
+                rc = gate.main(["run", "--port", str(site.capture_port or 9241), "--root", tmp, *argv])
+            return rc, err.getvalue()
+        for site, argv, want in (
+                (sites.LOYALFANS, (), "needs --accounts"), (sites.LOYALFANS, ("--fan-account-id", "5"), "process list"),
+                (sites.LOYALFANS, ("--accounts", str(inside)), "git checkout"), (sites.LOYALFANS, ("--accounts", str(f)), "self-test"),
+                (sites.PRIVACY, ("--accounts", str(f)), "strict site")):
+            rc, said = run(site, *argv)
+            check(rc != 0 and want in said, f"run {site.key} {argv[:1]}: {rc} {said!r}", fails)
+    print("loyalfans own fan: one exact thread GET, the watchdog and audit agree, a wrong account stops the session")
+
+
+def loyalfans_inbox_table(fails):
+    a, b = "chatA", "chatB"
+    for name, row, want in (
+            ("read", lf_row(a), {a: 0}), ("unread", lf_row(a, True), {a: 1}),
+            ("read flag alone false", {**lf_row(a), "read": False}, {a: 1}),
+            ("seen_at alone null", lf_row(a, seen_at=None), {a: 1}),
+            ("own last message the fan has not opened", lf_row(a, own=True, seen_at=None), {a: 0}),
+            ("own last message, chat unread", {**lf_row(a, own=True), "read": False}, {a: 1}),
+            ("no read flag", {k: v for k, v in lf_row(a).items() if k != "read"}, None),
+            ("read as a number", {**lf_row(a), "read": 1}, None),
+            ("no seen_at", {**lf_row(a), "last_message": {"own": False}}, None),
+            ("seen_at as text", lf_row(a, seen_at="x"), None), ("no last message", {**lf_row(a), "last_message": None}, None),
+            ("no partner", {**lf_row(a), "partner": None}, None), ("numeric uid", lf_row(5), None), ("empty uid", lf_row(""), None),
+            ("uid with a slash", lf_row("a/b"), None), ("not a row", "x", None)):
+        got = readers.loyalfans_inbox(lf_inbox(row), LF_WHOLE)
+        check(got == {"groups": want or {}, "dropped": int(want is None), "partial": want is None, "more": False}, f"inbox row {name}: {got}", fails)
+    got = readers.loyalfans_inbox(lf_inbox(lf_row(a, True), lf_row(a), lf_row(b)), LF_WHOLE)
+    check(got == {"groups": {a: 1, b: 0}, "dropped": 1, "partial": True, "more": False}, f"a doubled chat keeps unread: {got}", fails)
+    for name, body in (("no body", None), ("not a success", {**lf_inbox(lf_row(a)), "success": False}), ("no rows", {"success": True})):
+        got = readers.loyalfans_inbox(body, LF_WHOLE)
+        check(got == {"groups": {}, "dropped": 1, "partial": True, "more": False}, f"inbox {name}: {got}", fails)
+    for sent, partial in ((LF_WHOLE, False), ("{}", False), (json.dumps({"limit": 5, "unread": False}), False), (None, True), ("x", True),
+                          ("[]", True), *[(json.dumps({"limit": 20, k: "x"}), True) for k in
+                                          ("search_term", "user_list_id", "user_uid", "page_token", "unread", "unseen", "without_reply", "new_filter")]):
+        got = readers.loyalfans_inbox(lf_inbox(lf_row(a)), sent)["partial"]
+        check(got == partial, f"inbox request {sent}: partial {got}", fails)
+    for fixture, want in (("inbox", 0), ("inbox_unread", 1), ("inbox_more", 0)):
+        body = json.loads((HERE.parent / "loyalfans" / "fixtures" / f"{fixture}_synthetic.json").read_text())
+        got = readers.loyalfans_inbox(body, LF_WHOLE)
+        check(list(got["groups"].values()) == [want] and got["dropped"] == 0 and got["more"] == (fixture == "inbox_more"), f"fixture {fixture}: {got}", fails)
+
+    r = Root()
+    whole, part = (lambda g: {"groups": g, "partial": False}), (lambda g: {"groups": g, "partial": True})
+    for i, (name, obs, want) in enumerate((
+            ("two whole", [whole({a: 1}), whole({a: 1})], None),
+            ("a filtered answer without the chat between", [whole({a: 1}), part({}), whole({a: 1})], None),
+            ("a filtered answer without the chat last", [whole({a: 1}), whole({a: 1}), part({})], None),
+            ("a paged answer with another chat", [whole({a: 1}), whole({a: 1}), part({b: 1})], None),
+            ("one whole, one filtered", [whole({a: 1}), part({a: 1})], "need at least 2"),
+            ("two filtered", [part({a: 1}), part({a: 1})], "need at least 2"),
+            ("a filtered answer shows the chat read", [whole({a: 1}), whole({a: 1}), part({a: 0})], "dropped in 1"),
+            ("read, then unread again", [whole({a: 1}), part({a: 0}), whole({a: 1})], "dropped in 1"),
+            ("an answer with an unreadable row", [whole({a: 1}), {"groups": {a: 1}, "partial": True, "dropped": 1}], "need at least 2"),
+            ("the chat is gone from the last whole one", [whole({a: 1, b: 0}), whole({b: 0}), part({a: 1})], "missing"))):
+        d = r.session(f"in-{i}", swept(sites.LOYALFANS, [ARMED, STOPPED]))
+        (d / "unread.jsonl").write_text("".join(json.dumps({"ts": 10 + n, "dropped": 0, **o}) + "\n" for n, o in enumerate(obs)))
+        res = gate.audit(d, 100.0, sites.LOYALFANS)
+        check(res.passed if want is None else not res.passed and any(want in f for f in res.failures),
+              f"audit inbox, {name}: {res.failures}", fails)
+    paged = [{**whole({a: 1}), "more": True}] * 2, [whole({a: 1}), {**part({}), "dropped": 1, "more": True}, whole({a: 1})]
+    for i, seen in enumerate(paged):
+        d = r.session(f"in-more-{i}", swept(sites.LOYALFANS, [ARMED, STOPPED]))
+        (d / "unread.jsonl").write_text("".join(json.dumps({"ts": n, "dropped": 0, **o}) + "\n" for n, o in enumerate(seen)))
+        res = gate.audit(d, 100.0, sites.LOYALFANS)
+        check(res.passed and any("more pages" in w for w in res.warnings), f"audit inbox, more pages {i}: {res.failures} {res.warnings}", fails)
+    print("loyalfans inbox: 0/1 per chat, a filtered or paged answer proves no chat gone")
+
+
+def loyalfans_session_table(fails):
+    me = LF_API + "/api/v1/auth/user/me"
+    opened = [lf_sent("m1", me), lf_got("m1")]
+    r, g, code, res, out = lf_run(opened, {"m1": lf_me()})
+    rows = gate.read_jsonl(g.sdir / "gate.jsonl")
+    check(code == 0 and res.passed and [x.get("event") for x in rows[-2:]] == ["sweep", "stopped"]
+          and rows[-2]["token_seen"] is True and rows[-2]["hits"] == rows[-2].get("pending") == 0
+          and 0 < rows[-2].get("start", 0) <= rows[-2]["ts"], f"loyalfans clean stop: {code} {res.failures} {rows[-2:]}", fails)
+    kept = {str(f.relative_to(r.root)): f.read_text() for f in r.root.rglob("*") if f.is_file()}
+    leaks = [(n, v) for n, text in {**kept, "stdout": out}.items() for v in (LF_TOKEN, LF_PK, LF_SK) if v in text]
+    check(not leaks, f"loyalfans gate writes and prints no token or adt value: {leaks}", fails)
+    fan = lf_run(opened, {"m1": lf_me("member")})[4]
+    said = [ln for ln in record.mask_text(gate.mask_text(out + fan)).splitlines() if "identity:" in ln]
+    check(len(LF_UID) == 46 and said == [f"identity: {role}" for role in ("creator", "fan")]
+          and LF_SLUG not in out and LF_NAME not in out, f"loyalfans identity line: {out!r}", fails)
+    check([n for n, text in kept.items() if LF_SLUG in text or LF_NAME in text] == ["sessions/s1/identities.json"]
+          and json.loads(kept["sessions/s1/identities.json"]) == [readers.loyalfans_identity(lf_me())],
+          "loyalfans slug and name are kept only for the redactor", fails)
+
+    other = lf_me(uid="uidOther_0123456789-abcdefghijklmnopqrstuvwxyz", slug="otherslug")
+    again = [*opened, lf_sent("m2", me), lf_got("m2")]
+    nav = json.dumps({"url": f"{LF_API}/?x={LF_TOKEN}", "ts": 0})
+    slashed = json.dumps({"at": 0, "x": LF_SK}).replace("/", "\\/")
+    odd = "lf/Tok+0123456789==abcdef"
+    quoted = json.dumps({"final_url": f"{LF_API}/?next=%2Fx%3Ft%3D{urllib.parse.quote(odd, safe='')}"})
+    meta = "pages/feed/state-menu.meta.json"
+    for name, events, bodies, plant, want in (
+            ("same identity twice", again, {"m1": lf_me(), "m2": lf_me()}, {}, ()),
+            ("second creator", again, {"m1": lf_me(), "m2": other}, {}, ("2 different identities",)),
+            ("both roles", again, {"m1": lf_me(), "m2": lf_me("member")}, {}, ("2 different identities",)),
+            ("the old envelope", opened, {"m1": LF_OLD_ME}, {}, ("no proved identity",)),
+            ("token in a session file", opened, {"m1": lf_me()}, {"sessions/s1/last_nav.json": nav}, ("last_nav.json",)),
+            ("token in a page's final_url", opened, {"m1": lf_me()}, {meta: nav.replace('"url"', '"final_url"')}, (meta,)),
+            ("encoded token in a page's final_url", [lf_sent("m1", me, f"Bearer {odd}"), lf_got("m1")], {"m1": lf_me()},
+             {meta: quoted}, (meta,)),
+            ("adt in a root file", opened, {"m1": lf_me()}, {"unsettled.jsonl": slashed + "\n"}, ("unsettled.jsonl",)),
+            ("adt of an unapproved model", opened, {"m1": lf_me(status=0)}, {"unsettled.jsonl": slashed + "\n"},
+             ("no proved identity", "unsettled.jsonl")),
+            ("token in the raw capture", opened, {"m1": lf_me()}, {"pages/home.html": LF_TOKEN, "static/a/b.css": LF_TOKEN}, ()),
+            ("a read still running", again, {"m1": lf_me(), "m2": HANG}, {}, ("1 gate task(s) still running",)),
+            ("no token seen", [lf_sent("m1", me, None), lf_got("m1")], {"m1": lf_me()}, {}, ("never saw",)),
+            ("empty bearer", [lf_sent("m1", me, "Bearer undefined"), lf_got("m1")], {"m1": lf_me()}, {}, ("never saw",)),
+            ("token of another host", [lf_sent("x1", "https://example.com/x"), lf_got("m1")], {"m1": lf_me()}, {}, ("never saw",))):
+        r, g, code, res, out = lf_run(events, bodies, plant)
+        check(len(res.failures) == len(want) and all(w in f for w, f in zip(want, res.failures)),
+              f"loyalfans session, {name}: {res.failures}", fails)
+        log = (g.sdir / "gate.jsonl").read_text()
+        check(not any(v in log + str(res.failures) for v in (LF_TOKEN, LF_PK, LF_SK, odd, "Ksynthetic")),
+              f"loyalfans session, {name}: the hit row names no value: {log[-300:]}", fails)
+
+    def audited(sid):
+        out = io.StringIO()
+        with patch.object(gate, "SITE", sites.LOYALFANS), contextlib.redirect_stdout(out):
+            return gate.cmd_audit(type("A", (), {"session": sid})(), r.root), out.getvalue()
+    r = lf_run(opened, {"m1": lf_me()}, {"assets.json": json.dumps([{"url": "u", "session": "s1", "ts": time.time()}])})[0]
+    now = {"session": "s2", "ts": time.time()}
+    shared = {"assets.json": [now], "skipped.json": [now], "unsettled.jsonl": {"session": "s2", "at": now["ts"]},
+              "pages/home.meta.json": {"session": "s2", "saved_at": now["ts"]}, "selftest.json": {"ts": now["ts"]}}
+    lf_run(opened, {"m1": lf_me()}, {f: json.dumps(row) for f, row in shared.items()}, r, "s2")
+    got = [audited(sid) for sid in ("s1", "s1", "s2", "s1")]
+    check([code for code, _ in got] == [0] * 4, f"loyalfans: a stopped session still passes after a later one: {got}", fails)
+    for f, row in (*shared.items(), ("sessions/s1/last_nav.json", {"ts": now["ts"]})):
+        if f == "selftest.json":
+            continue
+        keep = (r.root / f).read_text() if (r.root / f).exists() else "{}"
+        (r.root / f).write_text(json.dumps(row).replace('"s2"', '"s1"'))
+        code, said = audited("s1")
+        check(code == 1 and "1 row(s) written after the secret sweep" in said, f"loyalfans: a late write to {f}: {said!r}", fails)
+        (r.root / f).write_text(keep)
+    check(audited("s1")[0] == 0, "loyalfans: the late writes undone, the session passes again", fails)
+
+    r = Root()
+    with patch.object(gate, "SITE", sites.LOYALFANS):
+        g = gate.Gate(type("A", (), {"fan_account_id": None, "port": 9999})(), r.root, "s1", "b", LF_API)
+
+        async def last():
+            await asyncio.sleep(0.01)
+            g.event("last")
+
+        async def race():
+            for _ in range(5):
+                g.tasks = {asyncio.create_task(last())}
+                await g.sweep()
+        asyncio.run(race())
+    rows = [x for x in gate.read_jsonl(g.sdir / "gate.jsonl") if x["event"] in ("last", "sweep")]
+    pairs = [(a["ts"], b["start"]) for a, b in zip(rows[::2], rows[1::2])]
+    check(len(pairs) == 5 and all(ts < start for ts, start in pairs), f"loyalfans: the last awaited row is before the scan: {pairs}", fails)
+
+    r = Root()
+    late = req("GET", "continued", ts=98.7, host=LF_HOST)
+    for i, (name, lines, idents, want) in enumerate((
+            ("swept", [ARMED, SWEPT, STOPPED], 1, None),
+            ("no identity", [ARMED, SWEPT, STOPPED], 0, "no proved identity"),
+            ("gate dead", [ARMED, STOPPED], 1, "0 secret sweep(s)"),
+            ("two sweeps", [ARMED, SWEPT, SWEPT, STOPPED], 1, "2 secret sweep(s)"),
+            ("gate row after the sweep", [ARMED, SWEPT, late, STOPPED], 1, "after the secret sweep"),
+            ("watchdog row after the stop", [ARMED, SWEPT, STOPPED, {**late, "by": "watchdog"}], 1, "after the secret sweep"),
+            ("watchdog row during the scan", [ARMED, {**late, "by": "watchdog"}, SWEPT, STOPPED], 1, "after the secret sweep"),
+            ("row in the scan's first ms", [ARMED, {**late, "ts": 98.5004}, SWEPT, STOPPED], 1, "after the secret sweep"),
+            ("row just before the scan", [ARMED, {**late, "ts": 98.499}, SWEPT, STOPPED], 1, None),
+            *[(f"timestamp {ts!r}", [ARMED, {**late, "ts": ts}, SWEPT, STOPPED], 1, "after the secret sweep")
+              for ts in ("1.0", None, [1], True, float("nan"))],
+            ("hits missing", [ARMED, {k: v for k, v in SWEPT.items() if k != "hits"}, STOPPED], 1, "secret found"),
+            ("pending missing", [ARMED, {k: v for k, v in SWEPT.items() if k != "pending"}, STOPPED], 1, "still running"))):
+        res = gate.audit(r.session(f"lf-{i}", lines, UNREAD, idents=idents), 100.0, sites.LOYALFANS)
+        ok = res.passed if want is None else len(res.failures) == 1 and want in res.failures[0]
+        check(ok, f"loyalfans audit, {name}: {res.failures}", fails)
+
+    r, out = Root(), io.StringIO()
+    with patch.object(gate, "SITE", sites.LOYALFANS), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        g = gate.Gate(type("A", (), {"fan_account_id": None})(), r.root, "s1", "b", LF_API)
+        g.conn, g.armed_at = LfConn({}), 1.0
+        for url in (LF_SOCKET, LF_SOCKET.replace("wss:", "https:"), f"{LF_API}/x?token={LF_TOKEN}"):
+            asyncio.run(g.paused("S", lf_sent("w", url)[1]))
+        asyncio.run(g.ws_created("S", {"url": LF_SOCKET}))
+        g.log_f.close()
+        gate._refuse(f"tab on {LF_SOCKET}")
+    text = out.getvalue() + "".join(f.read_text() for f in r.root.rglob("*") if f.is_file())
+    check("interact.loyalfans.com" in text and "HALT" in text and LF_TOKEN not in text,
+          f"loyalfans socket url logs masked: {text[-400:]}", fails)
+    print("loyalfans: one identity a session, the log sweep, no token or adt value written or printed")
+
+
 def pv_room(n, unread=0, fan_id=None):
     return {"roomId": f"aaaaaaaaaaaaaaaaaaaaaa{n:02d}", "unreadCount": unread, "isPinned": False,
             "lastMessage": {"seen": unread == 0, "senderId": 1, "files": []},
@@ -1707,16 +2719,6 @@ def ledger(*steps):
                else led.unread_total(step, led.gen) if isinstance(step, dict)
                else led.unread_total(pv_total(step[1]), led.gen - 1) if step[0] == "old" else led.page(*step))
     return obs
-
-
-class DispatchConn:
-    def __init__(self, bodies):
-        self.bodies, self.sent = bodies, []
-
-    async def send(self, method, params=None, session_id=None, timeout=10.0):
-        self.sent.append((method, (params or {}).get("requestId")))
-        b = self.bodies.get((params or {}).get("requestId"))
-        return {"body": b if isinstance(b, str) else json.dumps(b), "base64Encoded": False}
 
 
 def _start(g, rid, url, method="GET"):
@@ -2448,6 +3450,10 @@ def main(argv) -> int:
     binds_table(fails)
     fanvue_table(fails)
     mym_table(fails)
+    loyalfans_table(fails)
+    read_post_table(fails)
+    never_list_table(fails)
+    evidence_table(fails)
     privacy_table(fails)
     log_line_table(fails)
     blank_table(fails)
@@ -2461,6 +3467,12 @@ def main(argv) -> int:
     mask_table(fails)
     shapes_gate_table(fails)
     privacy_readers_table(fails)
+    loyalfans_identity_table(fails)
+    loyalfans_session_table(fails)
+    loyalfans_own_fan_table(fails)
+    loyalfans_own_profile_table(fails)
+    loyalfans_profile_session(fails)
+    loyalfans_inbox_table(fails)
     cli_table(fails)
     plan_table(fails)
     for f in fails:

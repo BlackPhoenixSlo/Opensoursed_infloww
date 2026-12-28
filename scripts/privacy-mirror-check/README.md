@@ -1,7 +1,8 @@
 # privacy-mirror-check
 
 Headless checks for Privacy Manager (the mirrored privacy.com.br creator UI served in the frame under `/privacy-manager/`),
-copied from `scripts/fansly-mirror-check/`. They fake the login and the Relay with one Playwright route on the context
+copied from `scripts/fansly-mirror-check/`. `scripts/loyalfans-mirror-check/` imports this dir, so a change here needs both stacks.
+They fake the login and the Relay with one Playwright route on the context
 (`mocks.py`: `/auth/me`, `/chatter/me`, `/admin/employees`, `/admin/accounts` with one OnlyFans creator and no
 privacy.com.br creator (`Relay.privacy` adds two, Paula A and B), `/admin/settings/applied` with the `privacy_manager` flag, `/api/of/v2/users/me`, `/img`,
 `/events`), so no Relay and no privacy.com.br is needed. With no privacy.com.br creator the app's "privacy.com.br Login"
@@ -11,7 +12,8 @@ the run on every request to another host:port before it is sent; every non-GET t
 navigation, from a frame with a `/privacy-mirror/` ancestor (srcdoc and nested frames included), with a `/privacy-mirror/`
 Referer, or whose frame cannot be read; and every request from a frame with a `/privacy-mirror/` ancestor to a path
 outside `/privacy-mirror/` and `/img` (in prod it would hit the real Relay). A context `request` listener also fails any
-off-host request the route never sees (redirect hops, popups). A
+off-host request the route never sees (redirect hops, popups), and the browser resolves no host but localhost, so none
+leaves; a page the script fetches itself (plants, the dark boot script) is not followed to another host either. A
 WebSocket off localhost is held by `route_web_socket` and never connected (closing it in that handler deadlocks the
 sync API), service workers are blocked. Needs a Next dev
 server on port 3092 (env `PORT`; never Fansly's 3091). Each script exits non-zero on a failed check.
@@ -22,7 +24,7 @@ output `.scratch/privacy-mirror-check/fixture-capture`), generates into the app,
 (dist dir `.next/privacy-mock-check`, so it runs beside another dev server on the same app), runs the checks, stops Next
 (after a browser warm-up: a cold dev server serves the second load a half-written chunk) and restores the tree, the lib files and
 `app/tsconfig.json` (Next adds the dist dir's types to it) on any exit (a failed check, an exception, SIGINT, SIGTERM or SIGHUP). It refuses
-when port 3092 is taken, and exits 1 "busy" when another run holds `.scratch/privacy-mirror-check/lock` (taken before
+when port 3092 is taken, and exits 1 "busy" when another run, Privacy's or LoyalFans', holds `.scratch/mirror-check.lock` (taken before
 anything is moved). The backup lives in `.scratch/privacy-mirror-check/bak`; a leftover one (a killed run) is put back
 first when it matches git HEAD, otherwise the run exits 1 and leaves it for a manual restore. It exits 1 when `git status`
 of the guarded paths differs after the restore. With arguments it runs those check commands instead of the default four (`{X}` is the fixture):
@@ -76,6 +78,8 @@ routable page, States included, at desktop 1440x900 and phone 390x844 (touch), w
 shared chrome: the top bar's State openers are wired under home only, so its controls are clicked per page and listed with
 page globs. The two phone-menu States, skipped as Variant rows, are listed as `not-mirrored` with `sig: None`; they match
 nothing, and sweeping either page raises until its controls are listed. Stricter than the source:
+The pointer rests on a control until its hover effect has settled (3 s at most), so the effect is no reaction to the click.
+A mirror that sets `WORDS_ONLY` (LoyalFans) gets an `error` for a page with no control at all, or `words-only` when it shows text and its viewport and page are named there. Off here: 12 of Privacy's pages have none.
 `--strict` also fails on any `unreachable` row without a matching `covered` entry (`summary.uncovered_unreachable`). Report
 to `.scratch/privacy-mirror-check/clickall/`. `mock_stack.py` runs it by default:
 
@@ -95,6 +99,7 @@ Negative controls, each a switch that must make its run fail (`...` = render.py'
     render.py ... --plant-form         # an auto-submitted <form method=post target=_top>: non-GET navigation
     render.py ... --plant-preconnect   # <link rel=preconnect href=https://example.org>: off-host reference
     render.py ... --plant-srcdoc-post  # a srcdoc iframe doing a fetch POST: non-GET from a mirror descendant
+    render.py ... --plant-redirect     # the first page answers 302 to another host
     navigate.py --frame-flag-off       # a mirror iframe left mounted on the flag-off panel
     dark.py --force-light-paint        # the frame's dark boot script disabled
 

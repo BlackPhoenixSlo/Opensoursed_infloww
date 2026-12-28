@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn(), prefetch: vi.fn() }),
   useSearchParams: () => new URLSearchParams(search),
 }));
+vi.mock("@/lib/loyalfans-mirror-pages", () => ({ LOYALFANS_MIRROR_PAGES: { home: "Home", messages: "Messages" } }));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/relay")>()),
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -28,7 +29,7 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 let counts: Record<string, { unread: number; owe_reply: number }> = {};
 vi.mock("@/hooks/useRosterCounts", () => ({ useRosterCounts: () => counts }));
-const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false, privacy_manager: false } as { fansly_manager: boolean; leak_tracker: boolean; privacy_manager: boolean; fanvue_manager?: boolean } } };
+const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false, loyalfans_manager: false, privacy_manager: false } as { fansly_manager: boolean; leak_tracker: boolean; privacy_manager: boolean; fanvue_manager?: boolean; loyalfans_manager?: boolean } } };
 let settings: { data?: typeof resolvedSettings.data; isPlaceholderData?: boolean; isError?: boolean };
 vi.mock("@/lib/appliedSettings", () => ({ useAppliedSettings: () => settings }));
 // ScopeProvider pushes its scope to the SSE bus.
@@ -39,12 +40,13 @@ import PlatformSwitcher, { CreatorPlatformBadge, platformUnread } from "@/compon
 import Sidebar from "@/components/shell/Sidebar";
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
+import { firstPage } from "@/lib/nav";
 import { PLATFORMS, PLATFORM_KEY, resetPlatformForTests, setPlatform, usePlatform } from "@/lib/platform";
 import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
 
-type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "fanvue" | "privacy" | "newsite" | null; has_session?: boolean; session_dead_at?: string };
+type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "fanvue" | "privacy" | "loyalfans" | "newsite" | null; has_session?: boolean; session_dead_at?: string };
 let accounts: Acct[];
 let client: QueryClient;
 
@@ -113,7 +115,7 @@ describe("PlatformSwitcher", () => {
     expect(trigger()).toHaveTextContent("OnlyFans");
     fireEvent.click(trigger());
     const menu = screen.getByRole("menu", { name: "Platform" });
-    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+", "Fanvue", "privacy.com.br"]);
+    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+", "Fanvue", "privacy.com.br", "LoyalFans"]);
     expect(row("OnlyFans")).toHaveAttribute("aria-checked", "true");
     expect(row("Fansly")).toHaveAttribute("aria-checked", "false");
   });
@@ -135,6 +137,77 @@ describe("PlatformSwitcher", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("button", { name: "Privacy Manager" })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: "Dashboard" })).toBeNull();
+  });
+
+  describe("LoyalFans", () => {
+    const flag = (on: boolean) => { settings = { data: { flags: { ...resolvedSettings.data.flags, loyalfans_manager: on } } }; };
+    const nav = () => within(screen.getByRole("navigation", { name: "Main" }));
+    const platforms = () => within(screen.getByRole("menu", { name: "Platform" }));
+
+    it.each([true, false])("one row with its logo and unread count, loyalfans_manager %s", async (on) => {
+      flag(on);
+      accounts = [...accounts, { id: "lf-1", nickname: "Lena", platform: "loyalfans", has_session: true }];
+      counts = { "lf-1": { unread: 3, owe_reply: 0 } };
+      render(<Providers><PlatformSwitcher /></Providers>);
+      await waitFor(() => expect(screen.getByTestId("platform-unread-dot")).toBeInTheDocument());
+      fireEvent.click(trigger());
+      expect(platforms().getAllByText("LoyalFans")).toHaveLength(1);
+      expect(row("LoyalFans").textContent).toBe("LoyalFans3");
+      expect(within(row("LoyalFans")).getByTestId("platform-logo-loyalfans")).toBeInTheDocument();
+    });
+
+    it("flag on: picking it draws the LoyalFans Manager group and Messages Pro", () => {
+      flag(true);
+      render(<Providers><Sidebar /></Providers>);
+      fireEvent.click(trigger());
+      fireEvent.click(row("LoyalFans"));
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("loyalfans");
+      expect(nav().getByRole("button", { name: "LoyalFans Manager" })).toBeInTheDocument();
+      expect(nav().getByRole("link", { name: "Messages Pro" })).toBeInTheDocument();
+      expect(nav().queryByRole("link", { name: "Vault Pro" })).toBeNull();
+    });
+
+    it.each([["the flag off", false, "fansly,loyalfans,privacy"], ["no mirror in the build", true, "fansly,privacy"]])("%s: no Manager group, Messages Pro stays", (_, on, mirrors) => {
+      flag(on);
+      vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", mirrors);
+      try {
+        act(() => setPlatform("loyalfans"));
+        render(<Providers><Sidebar /></Providers>);
+        expect(nav().queryByRole("button", { name: "LoyalFans Manager" })).toBeNull();
+        expect(nav().getByRole("link", { name: "Messages Pro" })).toBeInTheDocument();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each(PLATFORMS.map((p) => p.key).filter((k) => k !== "loyalfans"))("from %s to LoyalFans and back, on a shared page", (other) => {
+      pathname = "/creators";
+      act(() => setPlatform(other));
+      render(<Providers><PlatformSync /><PlatformSwitcher /></Providers>);
+      const pick = (label: string) => {
+        fireEvent.click(screen.getByRole("button", { expanded: false }));
+        fireEvent.click(row(label));
+      };
+      pick("LoyalFans");
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("loyalfans");
+      pick(PLATFORMS.find((p) => p.key === other)!.label);
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe(other);
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it.each(["home", "notifications"])("/loyalfans-manager/%s switches the shell to LoyalFans; every other pick leaves for that Platform's first page", (page) => {
+      pathname = `/loyalfans-manager/${page}`;
+      render(<Providers><PlatformSync /><PlatformSwitcher /></Providers>);
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("loyalfans");
+      for (const { key, label } of PLATFORMS.filter((p) => p.key !== "loyalfans")) {
+        act(() => setPlatform("loyalfans"));
+        push.mockReset();
+        fireEvent.click(screen.getByRole("button", { name: /LoyalFans/ }));
+        expect(platforms().getAllByRole("menuitemradio", { checked: true }).map((r) => r.textContent)).toEqual(["LoyalFans"]);
+        fireEvent.click(row(label));
+        expect(push).toHaveBeenCalledExactlyOnceWith(firstPage(key));
+      }
+    });
   });
 
   it("lists mym after them as a disabled Coming soon row that picks nothing", async () => {
@@ -224,7 +297,7 @@ describe("PlatformSwitcher", () => {
 
   it("counts an account with an unregistered platform (mym) on no platform", () => {
     const out = platformUnread([{ id: "x-1", platform: "mym", has_session: true }], { "x-1": { unread: 4, owe_reply: 0 } });
-    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 }, fanvue: { count: 0 }, privacy: { count: 0 } });
+    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 }, fanvue: { count: 0 }, privacy: { count: 0 }, loyalfans: { count: 0 } });
   });
 
   it.each<[string, string, string | null, string]>([
@@ -581,6 +654,20 @@ describe("Sidebar per platform", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).queryByRole("button", { name: "Fanvue Manager" })).toBeNull();
     expect(within(nav).getByRole("button", { name: "Creators" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["expanded", false, "link"],
+    ["rail", true, "menuitem"],
+  ] as const)("%s: LoyalFans Manager links keep ?creator= on LoyalFans pages, common links do not", (_, collapsed, role) => {
+    settings = { data: { flags: { ...resolvedSettings.data.flags, loyalfans_manager: true } } };
+    pathname = "/loyalfans-manager/home";
+    search = "creator=lf-b";
+    act(() => setPlatform("loyalfans"));
+    render(<Providers><Sidebar collapsed={collapsed} /></Providers>);
+    if (collapsed) fireEvent.click(screen.getByRole("button", { name: "LoyalFans Manager" }));
+    expect(screen.getByRole(role, { name: "Messages" })).toHaveAttribute("href", "/loyalfans-manager/messages?creator=lf-b");
+    expect(document.querySelectorAll('a[href*="creator="]:not([href^="/loyalfans-manager/"])')).toHaveLength(0);
   });
 
   describe("carries the open Fanvue Creator", () => {

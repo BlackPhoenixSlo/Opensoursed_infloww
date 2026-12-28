@@ -446,6 +446,21 @@ describe("Combined Messages Pro", () => {
     }
   });
 
+  it.each([["desktop", 1440, 1], ["below lg", 800, 0]])("%s: picking a chat reads the fan panel's profile and media before the thread answers", async (_n, width, reads) => {
+    stubViewport(width);
+    relayGet.mockImplementation((path: string, opts?: { accountId?: string }) =>
+      (/\/messages([/?]|$)/.test(path) ? new Promise(() => {}) : fixture(path, opts)));
+    renderRoute("/messages-pro");
+    const name = await within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!).findByText(OF_FAN.name);
+    const count = (re: RegExp) => relayGet.mock.calls.filter(([path]) => re.test(String(path))).length;
+    const profile = () => count(new RegExp(`/api/of/v2/users/${OF_FAN.id}$`));
+    const media = () => count(new RegExp(`/chats/${OF_FAN.id}/media\\?limit=50`));
+    expect([profile(), media()]).toEqual([0, 0]);
+    await userEvent.click(name);
+    await vi.waitFor(() => expect(document.querySelector("[data-composer-area]")).not.toBeNull());
+    expect([profile(), media()]).toEqual([reads, reads]);
+  });
+
   it.each([
     ["pointercancel", () => fireEvent.pointerCancel(window, { pointerType: "mouse" })],
     ["release off the row", () => fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 })],

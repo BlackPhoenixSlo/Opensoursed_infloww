@@ -57,7 +57,7 @@ describe("Reason-parity fixture", () => {
   });
 
   it("covers every non-OnlyFans Platform row and every Capability", () => {
-    expect(Object.keys(FIXTURE.platforms).sort()).toEqual(["fansly", "fanvue", "privacy"]);
+    expect(Object.keys(FIXTURE.platforms).sort()).toEqual(["fansly", "fanvue", "loyalfans", "privacy"]);
     for (const caps of Object.values(FIXTURE.platforms)) expect(Object.keys(caps).sort()).toEqual([...CAPABILITIES].sort());
   });
 

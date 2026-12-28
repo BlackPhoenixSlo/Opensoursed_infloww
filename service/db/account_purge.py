@@ -347,6 +347,8 @@ async def _purge(aid: str, final_sweep_delay: float) -> dict[str, int]:
         await asyncio.sleep(final_sweep_delay)
     await _pass(aid, tables, frozen, counts)
     row = await _drop_account_row(aid, frozen)
+    import platforms
+    await asyncio.to_thread(platforms.forget_account, aid)
     await clear_mark(aid, stamp)
     if counts:
         import chatter_identity_cache

@@ -17,8 +17,8 @@ vi.mock("@/lib/perfLog", () => ({
 }));
 
 import { useChatMessages } from "@/hooks/useChatMessages";
-import { PREFETCH_QUIET_MS, useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
-import { USER_INPUT_EVENTS } from "@/lib/idle";
+import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
+import { PREFETCH_QUIET_MS, USER_INPUT_EVENTS } from "@/lib/idle";
 import { prefetchScreenBundle, relay, type OFChatItem } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
 const bundleGet = prefetchScreenBundle as unknown as Mock;

@@ -62,6 +62,7 @@ checks() {
   [ -f "$ROOT/scripts/tests/test_db_schema.py" ] && script_tests+=("$ROOT/scripts/tests/test_db_schema.py")
   [ -f "$ROOT/scripts/tests/test_wt_setup.py" ] && script_tests+=("$ROOT/scripts/tests/test_wt_setup.py")
   "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "${script_tests[@]}" || rc=1
+  [ -d "$ROOT/scripts/feature-videos" ] && { "$CPY" -m pytest -q "$ROOT/scripts/feature-videos" || rc=1; }
   if [ -f "$ROOT/scripts/tests/test_on_founder.py" ]; then
     "$CPY" -m pytest -q "$ROOT/scripts/tests/test_on_founder.py" || rc=1
   fi
@@ -83,6 +84,9 @@ checks() {
   echo "──────── Privacy (privacy/test_*.py) ────────"
   "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/privacy" \
     -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
+  echo "──────── LoyalFans (loyalfans/test_*.py) ────────"
+  "$PY" "$ROOT/scripts/run_tests_parallel.py" --pytest "$ROOT/loyalfans" \
+    -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
   "$CPY" "$ROOT/scripts/path_lanes.py" --root "$ROOT" -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" --run || rc=1
   return "$rc"
 }
@@ -102,6 +106,8 @@ frontend() {
   local rc=0
   echo "──────── Privacy mirror leak guard ────────"
   node "$ROOT/scripts/privacy-mirror.mjs" --check || rc=1
+  echo "──────── LoyalFans mirror leak guard ────────"
+  node "$ROOT/scripts/loyalfans-mirror.mjs" --check || rc=1
   echo "──────── Frontend (vitest, app/) ────────"
   if [ -f "$ROOT/app/vitest.config.ts" ] && [ -d "$ROOT/app/node_modules/vitest" ]; then
     ( cd "$ROOT/app" && pnpm test:run ${RUN_TESTS_VITEST_WORKERS:+--maxWorkers="$RUN_TESTS_VITEST_WORKERS"} ) || rc=1

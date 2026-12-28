@@ -7,6 +7,7 @@ describe("platform table row fields", () => {
     ["onlyfans", { label: "email", type: "email" }],
     ["fansly", { label: "username or email", type: "text" }],
     ["privacy", { label: "email or CPF", type: "text" }],
+    ["loyalfans", { label: "username or email", type: "text" }],
     ["fanvue", undefined],
   ])("%s loginId", (p, loginId) => {
     const row = platformRow(p);

@@ -202,6 +202,7 @@ export interface OFMessage {
   price?: number;
   currency?: string | null;
   isTip?: boolean;
+  tipAmount?: number | null;
   lockedText?: boolean;
   media: OFMedia[];
   mediaCount?: number;

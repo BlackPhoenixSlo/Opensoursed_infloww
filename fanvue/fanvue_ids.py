@@ -4,6 +4,7 @@ import contextlib
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta, timezone
+from time import time as _clock
 
 import sqlalchemy as sa
 
@@ -58,6 +59,14 @@ def clear_cache() -> None:
         _by_alias.clear()
 
 
+def forget(account: str) -> None:
+    account = str(account)
+    with _lock:
+        for cache in (_by_key, _by_alias):
+            for key in [k for k in cache if k[0] == account]:
+                del cache[key]
+
+
 def _kind(kind: str) -> str:
     if kind not in KINDS:
         raise ValueError(f"unknown Fanvue id kind {kind!r}")
@@ -104,7 +113,8 @@ def _next_message(con, account: str, sent_at_ms: int | None, older: bool) -> int
 
 def _next_counter(con, account: str) -> int:
     top = _span(con, account, COUNTER_LO, COUNTER_HI)[1]
-    alias = COUNTER_LO if top is None else top + 1
+    # Purge deletes the old rows: a removed Creator added again must not hand out her former numbers.
+    alias = COUNTER_LO + int(_clock()) * 1000 if top is None else top + 1
     if alias >= COUNTER_HI:
         raise ValueError(f"Fanvue alias counter of {account} is exhausted")
     return alias

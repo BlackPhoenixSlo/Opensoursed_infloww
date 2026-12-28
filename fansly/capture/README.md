@@ -49,6 +49,30 @@ own root `~/Downloads/mym-live-capture`; Sentry, RudderStack, GA4 and CookieFirs
 Live capture still needs On-open fakes, identity and unread readers, and plan coverage requirements.
 Thread navigation is refused until the gate can verify zero unread.
 
+## LoyalFans
+
+`CAPTURE_SITE=loyalfans` (`sites.LOYALFANS`): creator Chrome `PORT=9273`, fan Chrome
+`PORT=9274 PROFILE=~/.cache/capture-rig/loyalfans-fan-chrome-profile`; web and API share
+`https://www.loyalfans.com`; root `~/Downloads/loyalfans-live-capture`. GA4, player-log and Firebase beacons are
+faked. LoyalFans marks chats read and answers friend requests over GET, so `session_paths` refuses those.
+Its inbox, counters and earnings are POST reads; a POST halts the gate unless `read_posts` lists it (each entry
+needs a `read` row under "Read-POST evidence"). Routes and evidence: `docs/loyalfans-mirror-routes.md`.
+
+- `gate.py run --port 9273 --accounts <file>`: your own 0600 JSON file outside any git checkout,
+  `{"expect": {"role": "creator", "uid": "..."}, "own_fan": {"uid": "...", "slug": "..."}}` (`own_fan` optional).
+  Another account signed in stops the session; `save` is refused until the session proved exactly one identity.
+- A thread GET marks the chat read, so only `own_fan`'s exact uid passes (`own_thread` in the log); mark-read and gallery
+  calls stay refused for everyone.
+- The two profile tabs that put the handle in the path (`profile_reads`) load only for our own creator's exact handle (`own_profile` in the
+  log). The handle is never typed: it is the creator identity whose uid the session expected, proved in this session or an earlier one under
+  the same root (`proved_creator`; a fan session needs the earlier one). No proof, or two that differ, halts those POSTs like any
+  unlisted one. An `own_profile` key left in an old accounts file is ignored.
+- Unread comes from the inbox POST. An answer to a filtered or paged request, or one with an unreadable row, is stored `partial`: it can show that a chat
+  was read, but not that a missing chat is gone, and it never opens a chat page.
+- Chat pages open only by `nav '/messages/w/{slug}'` (typed as is; the rig fills in `own_fan`'s slug) at zero unread, once `thread_verifiable` is `True`. A click on a chat
+  link, inside a chat list, or anywhere under `/messages` while `inbox_list` is unset is refused.
+- `drive.py theme dark|light` sets the theme in the page only; a dark plan row saves dark only, every other row light only.
+
 ## Third site (privacy.com.br)
 
 `CAPTURE_SITE=privacy` (`sites.PRIVACY`): creator rig :9265, fan rig :9266, no default port, root

@@ -231,12 +231,36 @@ export const PRIVACY_PAGES = [
   { label: "Settings", href: "/privacy-manager/settings", of: "/of-manager/settings" },
 ] as const;
 
+const LOYALFANS_ENTRIES: readonly (readonly [label: string, id: string, permission: string])[] = [
+  ["Home", "home", "/of-manager/home"],
+  ["Messages", "messages", "/of-manager/messages"],
+  ["Media Cloud", "home/state-media-cloud", "/of-manager/vault"],
+  ["Mass message statistics", "mass-message-statistics", "/of-manager/statistics"],
+  ["Schedule", "schedule", "/of-manager/queue"],
+  ["Fans", "fans", "/of-manager/collections"],
+  ["Manage labels", "manage-labels", "/of-manager/profile"],
+  ["Analytics", "analytics", "/of-manager/statistics"],
+  ["Promotional campaigns", "subscription-discounts", "/growth/profile-promotion"],
+  ["Video store", "store", "/of-manager/vault"],
+  ["Image store", "image-store", "/of-manager/vault"],
+  ["Audio store", "audio-store", "/of-manager/vault"],
+  ["Referrals", "referrals", "/of-manager/statements"],
+  ["Settings", "settings", "/of-manager/settings"],
+  ["Earnings", "settings/earnings", "/of-manager/statements"],
+];
+
+export const LOYALFANS_MANAGER_LINKS: NavLinkData[] = LOYALFANS_ENTRIES.map(([label, id, permission]) => ({
+  label, href: `/loyalfans-manager/${id}`, flag: "loyalfans_manager", permission,
+  ...(permission === "/growth/profile-promotion" && { chatterHidden: true }),
+}));
+
 export interface ManagerNavData {
   group: string;
   tab: string;
   pages: readonly { label: string; href: string; of: string }[];
   links: NavLinkData[];
   fullAi?: boolean;
+  builtPages?: readonly string[];
 }
 
 const pageLinks = (p: ManagerPlatform, pages: readonly { label: string; href: string }[]): NavLinkData[] =>
@@ -245,12 +269,27 @@ const pageLinks = (p: ManagerPlatform, pages: readonly { label: string; href: st
 export const MANAGER_NAV_DATA = {
   fansly: { group: "Fansly Manager", tab: "Fansly", pages: FANSLY_PAGES, links: pageLinks("fansly", FANSLY_PAGES), fullAi: true },
   fanvue: { group: "Fanvue Manager", tab: "Fanvue", pages: FANVUE_PAGES, links: FANVUE_ENTRIES_DATA },
+  loyalfans: { group: "LoyalFans Manager", tab: "LoyalFans", pages: [], links: LOYALFANS_MANAGER_LINKS, builtPages: ["/messages-pro"] },
   privacy: { group: "Privacy Manager", tab: "Privacy", pages: PRIVACY_PAGES, links: pageLinks("privacy", PRIVACY_PAGES), fullAi: true },
 } as const satisfies Record<ManagerPlatform, ManagerNavData>;
 
 export const MANAGER_NAVS = MANAGER_PLATFORMS.map((p) => MANAGER_NAV_DATA[p]);
 
 export const MANAGER_PAGES = MANAGER_NAVS.flatMap((m): ManagerNavData["pages"] => m.pages);
+
+const LOYALFANS_UNLISTED: readonly (readonly [permission: string, ids: readonly string[]])[] = [
+  ["/of-manager/home", ["hashtags", "media-feed", "creators", "top", "search", "tutorials"]],
+  ["/of-manager/messages", ["home/state-mass-message"]],
+  ["/of-manager/profile", ["profile", "photo-gallery", "public-profile", "post", "media-kit"]],
+  ["/of-manager/queue", ["scheduled-posts"]],
+  ["/of-manager/notifications", ["notifications"]],
+  ["/of-manager/vault", ["video-store"]],
+  ["/of-manager/streaming", ["broadcast", "live-recorded-videos"]],
+  ["/of-manager/statements", ["payout", "analytics/referrals"]],
+  ["/of-manager/bank", ["settings/earnings/payout-method", "settings/forms"]],
+  ["/growth/tracking-links", ["tracking-links"]],
+  ["/growth/profile-promotion", ["tube-marketing", "my-shout-outs"]],
+];
 
 export const SIDEBAR_DATA: NavNodeData[] = [...ONLYFANS_NAV_DATA, { divider: true }, ...COMMON_NAV_DATA];
 
@@ -312,6 +351,7 @@ export const PERMISSION_PAGES: ReadonlySet<string> = new Set([
 const PERMISSION_OF: ReadonlyMap<string, string> = new Map([
   ...ALL_DATA_LINKS.flatMap((l) => (l.permission ? [[l.href, l.permission] as const] : [])),
   ["/privacy-manager/settings/refer", "/privacy-manager/myprivacy"],
+  ...LOYALFANS_UNLISTED.flatMap(([permission, ids]) => ids.map((id) => [`/loyalfans-manager/${id}`, permission] as const)),
 ]);
 
 const decodedPath = (pathname: string): string => {
@@ -321,6 +361,9 @@ const decodedPath = (pathname: string): string => {
     return pathname;
   }
 };
+
+const aliasCovers = (href: string, pathname: string): boolean =>
+  pathname.startsWith(`${href}/`) || (href.includes("/state-") && pathname.startsWith(`${href}-`));
 
 const FLAG_PAGES: ReadonlySet<string> = new Set(
   SIDEBAR_DATA.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
@@ -371,7 +414,7 @@ export function deniedPage(rawPathname: string, grantedPages: Set<string> | null
   if (!grantedPages) return null;
   const pathname = decodedPath(rawPathname);
   const alias = PERMISSION_OF.get(pathname)
-    ?? [...PERMISSION_OF].filter(([href]) => pathname.startsWith(`${href}/`)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
+    ?? [...PERMISSION_OF].filter(([href]) => aliasCovers(href, pathname)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
   if (alias) return grantedPages.has(alias) ? null : alias;
   let page: string | null = null;
   for (const href of PERMISSION_PAGES) {
@@ -379,6 +422,7 @@ export function deniedPage(rawPathname: string, grantedPages: Set<string> | null
     if (hit && (!page || href.length > page.length)) page = href;
   }
   if (!page && pathname.startsWith("/privacy-manager/")) return "/privacy-manager";
+  if (!page && pathname.startsWith("/loyalfans-manager/")) return "/loyalfans-manager";
   return page && !grantedPages.has(page) && !FLAG_PAGES.has(page) ? page : null;
 }
 

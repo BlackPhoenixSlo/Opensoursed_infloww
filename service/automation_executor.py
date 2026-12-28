@@ -951,6 +951,8 @@ async def park_restore(account_ids: list[str], cutoff: datetime, *, data_gen: in
             AutomationRule.is_enabled.is_(True), AutomationRule.account_id.in_(account_ids),
         ))).scalars().all()
         for rule in rules:
+            if platforms.early_kind_refusal(rule.account_id, rule.kind):
+                continue
             trigger = _rule_trigger(rule)
             if trigger is None:
                 continue

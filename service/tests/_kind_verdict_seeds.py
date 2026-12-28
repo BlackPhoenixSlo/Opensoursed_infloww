@@ -24,7 +24,7 @@ OWN_MESSAGE = "900000000000000302"
 CAST = 7101
 AUDIENCE_LIST = 702
 PLATFORM_MESSAGE = {"fansly": 900000000000000303, "onlyfans": 8_700_303, "fanvue": 1_600_000_000_000_303,
-                   "privacy": 900000000000000303}
+                   "privacy": 900000000000000303, "loyalfans": 1_600_000_000_000_303}
 
 HOST = "kind-verdicts"
 LLM_REPLY = "hey you, tell me more"

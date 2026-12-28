@@ -7,7 +7,7 @@ import { ChargebacksChart, EarningsHeatmap } from "@/components/home/CreatorPerf
 import { fmtDollars } from "@/components/stats/chart";
 import { EmptyState } from "@/components/ui/infloww";
 import { UncountedSales } from "@/components/ui/UncountedSales";
-import { nothingCounted } from "@/lib/uncounted";
+import { hasUncounted, nothingCounted } from "@/lib/uncounted";
 import type { ReferralsGap } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
 import { growthOf, isLoss } from "@/lib/format";
@@ -161,7 +161,7 @@ export default function CreatorPerformance({
           </div>
           {perfReady && picked && (
             <UncountedSales entries={uncounted} cents={pickedCents}>
-              {(picked.uncounted?.events ?? 0) > 0 && (
+              {hasUncounted(uncounted) && (
                 <span className="text-lg font-bold">Total earnings {cellText(TOTAL_EARNINGS_COL, picked, colCtx)}</span>
               )}
             </UncountedSales>

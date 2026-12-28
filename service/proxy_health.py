@@ -577,6 +577,21 @@ def assign_pool(account_id: str, rng: random.Random | None = None, *,
     return target, kept
 
 
+def _first_picks(platform: str) -> list[dict[str, Any]]:
+    skip = unusable_labels(bad_reasons()) | excluded_labels()
+    return [p for p in proxies.unbound_pool(platform) if p.get("label") not in skip]
+
+
+def first_pick(platform: str, rng: random.Random | None = None) -> dict[str, Any] | None:
+    return proxies.pick_answering(_first_picks(platform), proxies.load(), "", rng or random, like=None, geo=last_geo,
+                                  verify=lambda _p: True, checked={}, avoid=avoid_labels(), speed=fresh_ttfb,
+                                  deactivated=account_health.write_gate_snapshot())
+
+
+def first_pick_free(platform: str, label: str) -> bool:
+    return bool(label) and any(p.get("label") == label for p in _first_picks(platform))
+
+
 def _store_trace(label: str, result: dict[str, Any]) -> None:
     _state.setdefault(label, ph.blank())["trace"] = {k: result.get(k) for k in ("ip", "geo", "colo")}
 

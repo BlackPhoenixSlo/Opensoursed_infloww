@@ -20,7 +20,7 @@ describe("useFlags", () => {
     ["pending", { isPending: true }, undefined, undefined],
     ["no data", { isPending: false }, undefined, OFF],
     ["previous scope", { isPending: false, isPlaceholderData: true, data: { flags: ON } }, undefined, undefined],
-    ["failed refetch", { isPending: false, isError: true, data: { flags: ON } }, undefined, { ...OFF, fanvue_manager: true, leak_tracker: true, privacy_manager: false }],
+    ["failed refetch", { isPending: false, isError: true, data: { flags: ON } }, undefined, { ...OFF, fanvue_manager: true, leak_tracker: true, loyalfans_manager: false, privacy_manager: false }],
     ["stored off", { isPending: false, data: { flags: OFF } }, undefined, OFF],
     ["fanvue_manager unset reads on", { isPending: false, data: { flags: { fansly_manager: false, leak_tracker: false, privacy_manager: false } } }, undefined, { ...UNSET_ON, fansly_manager: false, privacy_manager: false }],
     ["no mirror in the build", { isPending: false }, "1", OFF],
@@ -28,7 +28,7 @@ describe("useFlags", () => {
     ["mirror present", { isPending: false, data: { flags: { ...OFF, fansly_manager: true } } }, "", { ...OFF, fansly_manager: true }],
   ])("%s", (_, value, absent, want) => {
     q.value = value;
-    if (absent !== undefined) vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", absent ? "privacy" : "fansly,privacy");
+    if (absent !== undefined) vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", absent ? "loyalfans,privacy" : "fansly,loyalfans,privacy");
     expect(useFlags()).toEqual(want);
   });
 
@@ -39,14 +39,24 @@ describe("useFlags", () => {
     ["both trees absent: both off", ON, "1", "1", { ...ON, privacy_manager: false, fansly_manager: false }],
   ])("%s", (_, flags, privacyAbsent, fanslyAbsent, want) => {
     q.value = { isPending: false, data: { flags } };
-    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", [fanslyAbsent ? "" : "fansly", privacyAbsent ? "" : "privacy"].filter(Boolean).join(","));
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", ["loyalfans", fanslyAbsent ? "" : "fansly", privacyAbsent ? "" : "privacy"].filter(Boolean).join(","));
+    expect(useFlags()).toEqual(want);
+  });
+
+  it.each([
+    ["LoyalFans tree absent: off, others kept", ON, "1", { ...ON, loyalfans_manager: false }],
+    ["LoyalFans tree present: on", ON, "", ON],
+    ["LoyalFans tree present, stored off: off", { ...ON, loyalfans_manager: false }, "", { ...ON, loyalfans_manager: false }],
+  ])("%s", (_, flags, absent, want) => {
+    q.value = { isPending: false, data: { flags } };
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", absent ? "fansly,privacy" : "fansly,loyalfans,privacy");
     expect(useFlags()).toEqual(want);
   });
 
   it("hands back the stored flags object itself when no mirror is absent", () => {
     const flags = { ...ON };
     q.value = { isPending: false, data: { flags } };
-    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", "fansly,privacy");
+    vi.stubEnv("NEXT_PUBLIC_MIRRORS_PRESENT", "fansly,loyalfans,privacy");
     expect(useFlags()).toBe(flags);
   });
 });
@@ -57,7 +67,7 @@ it("a manager flag an older relay leaves out reads on", () => {
 });
 
 describe("fanvue_manager reads on unless stored false", () => {
-  const older = { fansly_manager: true, leak_tracker: false, privacy_manager: false };
+  const older = { fansly_manager: true, leak_tracker: false, loyalfans_manager: false, privacy_manager: false };
   it.each([
     ["no data stays off, as for fansly_manager", { isPending: false }, false],
     ["applied settings failed", { isPending: false, isError: true }, false],

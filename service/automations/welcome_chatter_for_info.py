@@ -2300,6 +2300,11 @@ async def _turn_loss(t: _Turn, media: bool = False) -> _TurnLoss | None:
     return "media_withheld" if media and ev.fan_count else None
 
 
+def _turn_loss_stamp(t: _Turn) -> tuple:
+    return (read_cache.stamp((Message.__tablename__,), account_id=t.cfg.account_id, fan_id=t.c.fan_id),
+            read_cache.stamp((AutomationRule.__tablename__,)))
+
+
 async def _settle_wait(t: _Turn) -> float | None:
     if test_mode() or t.c.last_in_key is None:
         return None
@@ -2325,9 +2330,15 @@ async def _turn_bump(t: _Turn) -> None:
 
 async def _hold_turn(t: _Turn, delay: float, quiet: float,
                      stop: Callable[[], Awaitable[bool]] | None = None) -> bool:
+    seen: tuple | None = None
+
     async def check() -> _TurnLoss | Literal["stop"] | None:
-        if found := await _turn_loss(t):
-            return found
+        nonlocal seen
+        at = _turn_loss_stamp(t)
+        if at != seen:
+            if found := await _turn_loss(t):
+                return found
+            seen = at
         return "stop" if stop is not None and await stop() else None
 
     loss = await _turn_watch.watch_hold(

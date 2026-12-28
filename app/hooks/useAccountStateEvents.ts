@@ -185,6 +185,7 @@ export function useAccountStateEvents(): void {
   useEffect(() => {
     ensureMassQueueListening();
     dispatchRosterBumps(qc, { type: "reset" });
+    const routeCounts = throttle(() => void qc.invalidateQueries({ queryKey: ["roster-counts"] }), COALESCE_MS);
     const offs = [
       eventBus.on("creator_refreshed", (e: EventEnvelope) => {
         const now = Date.now();
@@ -201,6 +202,12 @@ export function useAccountStateEvents(): void {
         const bump = parseBump(e.chat_bumped, e.__account_id, Date.now());
         if (bump) dispatchRosterBumps(qc, bump);
       }),
+      eventBus.on("chat_read_changed", (e: EventEnvelope) => {
+        const held = e.__account_id ? readCreatorFreshness(qc, principalId)?.[e.__account_id] : undefined;
+        const platformLacksLiveTotal = held?.values.unread_total === null;
+        if (platformLacksLiveTotal && parseReadFlip(e.chat_read_changed)) routeCounts.call();
+      }),
+      routeCounts.cancel,
       eventBus.on("ping", (e: EventEnvelope) => {
         const fresh = e.fresh as Record<string, number>;
         const now = typeof e.ts === "number" ? Math.round(e.ts * 1000) : NaN;

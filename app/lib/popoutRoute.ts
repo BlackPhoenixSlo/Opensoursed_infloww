@@ -23,6 +23,9 @@ export function hasCreatorColumn(pathname: string): boolean {
 export const isFanvuePath = (pathname: string): boolean =>
   pathname === "/fanvue-manager" || pathname.startsWith("/fanvue-manager/");
 
+export const isLoyalfansPath = (pathname: string): boolean =>
+  pathname === "/loyalfans-manager" || pathname.startsWith("/loyalfans-manager/");
+
 export const POPOUT_WINDOW = "messages-pro";
 export const POPOUT_FEATURES = "popup,width=1470,height=915";
 const POPOUT_RAISE_MS = 300;

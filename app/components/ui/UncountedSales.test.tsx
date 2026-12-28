@@ -113,6 +113,46 @@ describe("UncountedSales", () => {
     expect(show([...entries], total).textContent).toBe(text);
   });
 
+  const odd = (over: Partial<UncountedEntry>): UncountedEntry => ({ ...read(0), ...over });
+  const gift = { type: "gift_card", events: 1, cents: 500 };
+  const HIGH = "changed or gone on the site, earnings may be too high by up to";
+  it.each([
+    ["one receipt with an amount", [odd({ events: 1, receipts: [gift] })], 500, "1 more receipt not counted: gift_card $5.00", "+1 not counted"],
+    ["a refund and an unreadable one", [odd({ events: 2, receipts: [{ type: "refund", events: 1, cents: -500 }, { type: "other", events: 1, cents: null }] })],
+      500, "2 more receipts not counted: refund -$5.00, other (amount not known)", "+2 not counted"],
+    ["one type on two Creators and a Fansly sale", [odd({ events: 1, receipts: [gift] }), odd({ events: 1, receipts: [gift] }), read(1)],
+      500, "1 more recent sale seen, amount not known yet; 2 more receipts not counted: 2 gift_card $10.00", "+3 not counted"],
+    ["a sale and a refund of one type on two Creators", [odd({ events: 1, receipts: [gift] }), odd({ events: 1, receipts: [{ ...gift, cents: -500 }] })],
+      500, "2 more receipts not counted: gift_card $5.00, gift_card -$5.00", "+2 not counted"],
+    ["a counted sale that vanished", [odd({ booked_off: { events: 1, high_cents: 550, low_cents: 0 } })], 500, `1 counted sale ${HIGH} $5.50`, "may be too high"],
+    ["a counted sale that grew", [odd({ booked_off: { events: 1, high_cents: 0, low_cents: 100 } })],
+      500, "1 counted sale changed or gone on the site, earnings may be too low by up to $1.00", "may be too low"],
+    ["a counted sale whose date or fan changed", [odd({ booked_off: { events: 1, high_cents: 0, low_cents: 0 } })],
+      500, "1 counted sale changed on the site, total unaffected", "changed, total unaffected"],
+    ["everything at once", [odd({ events: 1, receipts: [gift], booked_off: { events: 1, high_cents: 100, low_cents: 0 } }),
+      odd({ booked_off: { events: 1, high_cents: 50, low_cents: 200 } })], 500,
+      `1 more receipt not counted: gift_card $5.00; 2 counted sales ${HIGH} $1.50 or too low by up to $2.00`, "+1 not counted, may be too high, may be too low"],
+  ] as const)("LoyalFans: %s", (_name, entries, total, line, mark) => {
+    expect(show([...entries], total).textContent).toBe(`TOTAL${line}`);
+    cleanup();
+    const brief = show([...entries], total, true);
+    expect(brief.textContent).toBe(`TOTAL${mark}`);
+    expect(brief.querySelector("[data-uncounted]")?.getAttribute("title")).toBe(line);
+  });
+
+  const SOME = "Some sales not checked yet";
+  it.each([
+    ["before the first read", { ...UNREAD, unchecked: true }, 94900, `TOTAL${SOME}`, "TOTALnot checked yet"],
+    ["an old part not read", odd({ unchecked: true }), 94900, `TOTAL${SOME}`, "TOTALnot checked yet"],
+    ["nothing counted", odd({ unchecked: true }), 0, `${NONE}${SOME}`, NONE],
+    ["beside another sign", odd({ events: 1, receipts: [gift], unchecked: true }), 500,
+      "TOTAL1 more receipt not counted: gift_card $5.00; some sales not checked yet", "TOTAL+1 not counted, not checked yet"],
+  ] as const)("LoyalFans not all read, %s", (_name, e, total, full, brief) => {
+    expect(show([e as UncountedEntry, read(0)], total).textContent).toBe(full);
+    cleanup();
+    expect(show([e as UncountedEntry], total, true).textContent).toBe(brief);
+  });
+
   it("adds no markup when there is nothing to say", () => {
     expect(show([read(0)], 0).innerHTML).toBe("TOTAL");
   });
@@ -142,6 +182,7 @@ describe("uncountedIn", () => {
     ["ended yesterday: the relay already scoped it", read(3), yesterday, true],
     ["ended yesterday, not read", UNREAD, yesterday, false],
     ["includes today, not read", UNREAD, now, true],
+    ["ended yesterday, LoyalFans not all read", { ...UNREAD, unchecked: true } as UncountedEntry, yesterday, true],
   ] as const)("a range that %s", (_name, e, to, kept) => {
     expect(uncountedIn(e, to)).toEqual(kept ? e : undefined);
   });
@@ -345,6 +386,23 @@ describe("Creator reports", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Creator performance" }));
     await screen.findByRole("list", { name: "Earnings breakdown legend" });
     await waitFor(() => expect(earnings().textContent).toContain(`Total earnings $250${more(3)}`));
+  });
+
+  it("the picked Creator keeps the counted total beside a counted sale that changed", async () => {
+    models = [row("Counted", 25000, { ...read(0), booked_off: { events: 1, high_cents: 550, low_cents: 0 } })];
+    open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Creator performance" }));
+    await screen.findByRole("list", { name: "Earnings breakdown legend" });
+    await waitFor(() => expect(earnings().textContent).toContain(
+      "Total earnings $2501 counted sale changed or gone on the site, earnings may be too high by up to $5.50"));
+  });
+
+  it("the picked Creator keeps the counted total beside sales not all checked", async () => {
+    models = [row("Counted", 25000, { ...read(0), unchecked: true })];
+    open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Creator performance" }));
+    await screen.findByRole("list", { name: "Earnings breakdown legend" });
+    await waitFor(() => expect(earnings().textContent).toContain("Total earnings $250Some sales not checked yet"));
   });
 
   it("the picked Creator gets no extra total when nothing was missed", async () => {

@@ -361,7 +361,7 @@ async def dashboard_screen(
     to: str | None = Query(None, max_length=40),
     accounts: str | None = Query(None, max_length=4000),
     deadline_ms: int = Query(DEADLINE_MS, ge=0, le=DEADLINE_MAX_MS),
-    focus: str | None = Query(None, max_length=40),
+    focus: str | None = Query(None, max_length=128),
 ) -> dict[str, Any]:
     """The Dashboard's first paint in one call (module docstring)."""
     until = deadline_at(deadline_ms)
@@ -420,7 +420,7 @@ async def inbox_screen(
     cursor: int = Query(0, ge=0, le=100_000),
     accounts: str | None = Query(None, max_length=4000),
     deadline_ms: int = Query(DEADLINE_MS, ge=0, le=DEADLINE_MAX_MS),
-    focus: str | None = Query(None, max_length=40),
+    focus: str | None = Query(None, max_length=128),
 ) -> dict[str, Any]:
     """Messages Pro's All Models first paint in one call (module docstring). `cursor` is the
     unified list's offset, the same for every Creator (useChatList: allPages.length * 25)."""

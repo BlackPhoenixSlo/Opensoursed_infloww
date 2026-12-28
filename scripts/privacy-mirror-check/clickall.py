@@ -1,22 +1,23 @@
 import json, multiprocessing as mp, os, re, subprocess, sys, time
 from fnmatch import fnmatchcase
 from playwright.sync_api import sync_playwright
-from mocks import BASE, CREATOR, Relay, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in
+from mocks import BASE, CREATOR, LAUNCH, M, Relay, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in, watch
 HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.dirname(HERE))
 OUT=os.path.join(REPO,".scratch/privacy-mirror-check/clickall")
 VIEWPORTS={"desktop":{"viewport":{"width":1440,"height":900}},"phone":{"viewport":{"width":390,"height":844},"is_mobile":True,"has_touch":True}}
 MODAL="[data-radix-popper-content-wrapper], [role=dialog], [role=menu], .dialog-overlay, .el-overlay"
 SETTLE_MS=600
 NAV_WAIT_S=15
+ANSWER_S=5
 BOTH=("desktop","phone")
 PHONE=("phone",)
-DESKTOP=("desktop",)
 INERT=[
     {"pages":"*", "sig":"a [nav.sidebar]", "label":"Ajuda", "viewports":BOTH, "kind":"external", "reason":"sidebar help link, leaves for the off-site help centre"},
     {"pages":"*", "sig":"a [nav.sidebar]", "label":"Meu Privacy", "viewports":BOTH, "kind":"not-mirrored", "reason":"sidebar link to myprivacy; the capture holds no myprivacy page (plan row optional)"},
     {"pages":"home/index", "sig":"a [page]", "label":"Meu Privacy", "viewports":BOTH, "kind":"not-mirrored", "reason":"feed link to myprivacy; the capture holds no myprivacy page (plan row optional)"},
     {"pages":"profile/index", "sig":"button.subscribe [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"Assinar on the profile starts a paid subscription"},
     {"pages":"home/state-post-create", "sig":"button.dialog-submit [div.dialog-content]", "label":"Publicar", "viewports":BOTH, "kind":"covered", "covered_by":"frame a [div.dialog-overlay]", "reason":"capture CSS gives the dialog no position or z-index, so the State backdrop wire lies over it; Publicar would post (write)"},
+    {"pages":["home/state-avatar-menu","chat/state-filters","chat/state-thread-menu"], "sig":"div.menu-item [div.dropdown-menu]", "label":None, "viewports":BOTH, "kind":"covered", "covered_by":"frame a [page]", "reason":"the fixture's menus have no position or z-index, so the State backdrop wire lies over their items"},
     {"pages":"home/state-phone-menu", "sig":None, "label":None, "viewports":PHONE, "kind":"not-mirrored", "reason":"phone menu inicial: no viewport verb opens it, State skipped (routes doc Variant rows)"},
     {"pages":"chat/state-phone-floating-menu", "sig":None, "label":None, "viewports":PHONE, "kind":"not-mirrored", "reason":"phone menu flutuante: no viewport verb opens it, State skipped (routes doc Variant rows)"},
 ]
@@ -25,7 +26,7 @@ PICKER_HEADER="frame div.el-date-range-picker__header [div.el-popper]"
 INERT_REAL=[
     {"pages":"follow/subscriptions", "sig":"div.privacy-header--logo [page]", "label":"Privacy home page", "viewports":BOTH, "kind":"covered", "covered_by":"frame privacy-web-onboarding [page]", "reason":"this route opens the subscription manager as a modal over the whole viewport, header included, as on the live site"},
     {"pages":"settings/becomecreator", "sig":"div.privacy-header--logo [page]", "label":"Privacy home page", "viewports":BOTH, "kind":"covered", "covered_by":"frame privacy-web-stepflow [page]", "reason":"the become-creator step flow is full screen over the header, as on the live site"},
-    {"pages":"profile/index", "sig":"button.text-menu-profile.text-muted-tabs.view-switch [page]", "label":None, "viewports":DESKTOP, "kind":"not-mirrored", "reason":"posts/media view switch; only the posts view is captured"},
+    {"pages":"profile/index", "sig":"button.text-menu-profile.text-muted-tabs.view-switch [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"posts/media view switch; only the posts view is captured"},
     *({"pages":PERIOD, "sig":f"td.{c} [div.el-popper]", "label":None, "viewports":BOTH, "kind":"platform-disabled", "reason":"the date picker disables days outside the statement range; a disabled day takes no click on the live site either"} for c in ("disabled.normal","disabled.prev-month","disabled.next-month")),
     *({"pages":PERIOD, "sig":f"td.{c} [div.el-popper]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"picking a day changes the statement range; no picked-range State is captured"} for c in ("available","available.today","prev-month")),
     *({"pages":PERIOD, "sig":f"button.{a}.el-picker-panel__icon-btn [div.el-popper]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"month/year paging in the date picker; only the open month pair is captured"} for a in ("arrow-left","arrow-right","d-arrow-left","d-arrow-right")),
@@ -33,14 +34,17 @@ INERT_REAL=[
 ]
 def inert_for(args): return INERT_REAL if "--real-tree" in args else INERT
 
-SHARED="""const chrome = "nav, footer, aside, [data-oi-nav]";
-  const landOf = (e, modal) => { const l = e.closest(modal + ", " + chrome); return l ? l.localName + (l.classList[0] ? "." + l.classList[0] : "") : "page"; };"""
+CHROME="nav, footer, aside, [data-oi-nav]"
+SHARED="""const chrome = "CHROME";
+  const landOf = (e, modal) => { const l = e.closest(modal + ", " + chrome); return l ? l.localName + (l.classList[0] ? "." + l.classList[0] : "") : "page"; };""".replace("CHROME", CHROME)
 
+CONTROLS="a, button, summary, select, [role=button], [role^=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], [role=radio], [role=link], .btn, input:is([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio]), [tabindex]:not([tabindex='-1'])"
+CURRENT="[aria-current=page], [aria-selected=true]"
 COLLECT="""([modal, scope]) => {
   const root = (scope && document.querySelector(scope)) || document.body;
   const cur = (e) => e && e.nodeType === 1 ? getComputedStyle(e).cursor : "";
   const set = new Set();
-  for (const e of root.querySelectorAll("a, button, [role=button], .btn, input[type=checkbox], input[type=radio], select, [tabindex]:not([tabindex='-1'])"))
+  for (const e of root.querySelectorAll("CONTROLS"))
     set.add(e.matches("a.oi-state-link") && e.parentElement !== root ? e.parentElement : e);
   for (const e of root.querySelectorAll("*")) if (cur(e) === "pointer" && cur(e.parentElement) !== "pointer") set.add(e.matches("a.oi-state-link") ? e.parentElement : e);
   const same = (a, b) => { const r = a.getBoundingClientRect(), s = b.getBoundingClientRect(); return Math.abs(r.x - s.x) < 3 && Math.abs(r.y - s.y) < 3 && Math.abs(r.width - s.width) < 3 && Math.abs(r.height - s.height) < 3; };
@@ -51,7 +55,7 @@ COLLECT="""([modal, scope]) => {
   });
   window.__oiCA = els;
   SHARED
-  const current = "[aria-current=page], [aria-selected=true]";
+  const current = "CURRENT";
   const shown = new URL(parent.location.href);
   const samePage = (e) => {
     const a = e.closest("a[href]") || e.querySelector(":scope > a.oi-state-link[href]"), h = a?.getAttribute("href");
@@ -64,12 +68,16 @@ COLLECT="""([modal, scope]) => {
     for (let p = e; p !== t; p = p.parentElement) if (p.matches("a[href], button, [role=button], .btn, [tabindex]")) return false;
     return true;
   };
+  const wiring = (e) => JSON.stringify([!!e.disabled, !!e.checked, !!e.closest(".oi-dead"), [e.closest("a[href]"), ...e.querySelectorAll("a[href]")].map((a) => a && [a.getAttribute("href"), a.target]),
+    [...e.querySelectorAll("input")].map((i) => [i.type, i.disabled]),
+    [...e.attributes].filter((a) => /^(data-|aria-|on|href$|type$|name$|role$|for$)/.test(a.name)).map((a) => [a.name, a.value])]);
   return els.map((e) => {
     const own = e.matches("a.oi-state-backdrop") ? "backdrop" : (e.getAttribute("aria-label") || e.textContent || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim().slice(0, 40);
     return { tag: e.localName, classes: [...e.classList], landmark: landOf(e, modal),
-      label: own, modal: !!e.closest(modal), chrome: !!e.closest(chrome), select: e.localName === "select" && !e.disabled, same: samePage(e) };
+      label: own, modal: !!e.closest(modal), chrome: !!e.closest(chrome), select: e.localName === "select" && !e.disabled, same: samePage(e), wiring: wiring(e) };
   });
-}""".replace("SHARED", SHARED)
+}""".replace("SHARED", SHARED).replace("CONTROLS", CONTROLS).replace("CURRENT", CURRENT)
+def same_control(c): return (c["sig"], c["label"])
 
 PROBE="""([i, modal]) => {
   const e = window.__oiCA?.[i];
@@ -95,14 +103,17 @@ PROBE="""([i, modal]) => {
   SHARED
   const layer = "a.oi-state-backdrop, " + modal;
   const up = (h) => { for (; h; h = h.getRootNode().host) if (h.closest(layer)) return true; return false; };
+  const parkedIn = (e) => { for (let p = e; p; p = p.parentElement) if (getComputedStyle(p).position === "fixed") { const q = p.getBoundingClientRect(); return q.right <= 0 || q.left >= innerWidth || q.bottom <= 0 || q.top >= innerHeight ? p : null; } return null; };
   const mid = up(deepAt(innerWidth / 2, innerHeight / 2));
-  const m0 = misses.find((m) => m.hit) || misses[0], h = m0.hit;
-  return { why: "covered", where: m0.where, by: h ? { tag: h.localName, classes: [...h.classList], landmark: landOf(h, modal) } : null,
+  const m0 = misses.find((m) => m.hit) || misses[0], parked = m0.hit ? null : parkedIn(e), h = m0.hit || parked;
+  return { why: "covered", where: parked ? "parked" : m0.where, by: h ? { tag: h.localName, classes: [...h.classList], landmark: landOf(h, modal) } : null,
     behind: !e.closest(layer) && misses.every((m) => m.where === "frame" && (m.hit ? up(m.deep) : mid)) };
 }""".replace("SHARED", SHARED)
 
 SNAP="""() => { let n = 0, h = 0;
+  const endless = document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity).map((a) => a.effect.target);
   for (const e of document.body.querySelectorAll("*")) {
+    if (endless.some((t) => t?.contains(e))) continue;
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const r = e.getBoundingClientRect(); n++;
     const k = `${Math.round(r.x + scrollX)},${Math.round(r.y + scrollY)},${Math.round(r.width)},${Math.round(r.height)},${e.getAttribute("class")},${e.getAttribute("aria-selected")},${e.getAttribute("aria-expanded")};`;
@@ -116,11 +127,21 @@ def signature(tag, classes, landmark):
     return f"{tag}{''.join('.'+c for c in keep)} [{landmark}]"
 
 QUIET_MS=800
+HOVER_S=3
 FRAME_ERR=re.compile(r"detached|context was destroyed|Cannot find context|of null")
 class NoFrame(Exception): pass
 class Retry(Exception): pass
 def frame_err(e): return isinstance(e, Retry) or bool(FRAME_ERR.search(str(e)))
 def reason(e): return (str(e).splitlines() or [type(e).__name__])[0][:120]
+
+def go(pg, url):
+    for left in (3, 2, 1, 0):
+        try: return pg.goto(url, wait_until="load", timeout=90000)
+        except Exception as e:
+            if not left or not re.search(r"interrupted by another navigation|net::ERR_ABORTED", str(e)): raise
+            try: pg.wait_for_load_state("load", timeout=30000)
+            except Exception: pass
+            pg.wait_for_timeout(500)
 
 def settled(pg, key, timeout=20):
     last=None; since=time.time(); end=since+timeout
@@ -134,7 +155,7 @@ def settled(pg, key, timeout=20):
 def worker(jobs, results, claims, lock):
     failures=[]
     def fail(where, msg): failures.append(f"{where}: {msg}")
-    relay=Relay(fail); hits={"n":0}; ctxs={}; navigations={}
+    relay=Relay(fail); hits={"n":0}; ctxs={}; navigations={}; flying=set()
     def page_for(vp):
         if vp not in ctxs:
             ctx=new_context(b, relay, **VIEWPORTS[vp]); pg=ctx.new_page()
@@ -144,32 +165,38 @@ def worker(jobs, results, claims, lock):
                     navigations[request.frame] = (request, None)
                     if request.frame == pg.main_frame:
                         hits["n"] += 1
+                elif not navigations and request.resource_type != "eventsource":
+                    flying.add(request)
 
             def finished(request):
                 response = request.response() if request.is_navigation_request() else None
                 if response and navigations.get(request.frame, (None,))[0] == request:
                     navigations[request.frame] = (request, response)
 
+            watch(pg, relay)
             pg.on("request", started)
             pg.on("requestfinished", finished)
+            for ended in ("requestfinished", "requestfailed"): pg.on(ended, lambda request: flying.discard(request))
             pg.on("filechooser", lambda fc: hits.__setitem__("n", hits["n"]+1))
             pg.on("dialog", lambda d: (hits.__setitem__("n", hits["n"]+1), d.dismiss()))
-            sign_in(pg, f"{href_of('home/index')}?creator={CREATOR}"); ctxs[vp]=pg
+            sign_in(pg, f"{M}/home?creator={CREATOR}"); ctxs[vp]=pg
+            wide=pg.evaluate("document.documentElement.clientWidth") if VIEWPORTS[vp].get("is_mobile") else None
+            if wide and wide!=VIEWPORTS[vp]["viewport"]["width"]: raise RuntimeError(f"{vp}: the page is laid out {wide} px wide, so this is no phone run")
         return ctxs[vp]
     def run(job):
         vp, key=job; relay.current=f"{vp} {key}"
         pg=page_for(vp); rows=[]; behind=[]; here={"fr":None,"cur":[],"stale":False,"retries":0}
         path=href_of(key)
         def load():
-            pg.goto(f"{BASE}{path}?creator={CREATOR}", wait_until="load", timeout=90000)
-            if not mirror_frame(pg, key): pg.goto(f"{BASE}{path}?creator={CREATOR}", wait_until="load", timeout=90000)
+            go(pg, f"{BASE}{path}?creator={CREATOR}")
+            if not mirror_frame(pg, key): go(pg, f"{BASE}{path}?creator={CREATOR}")
             return settled(pg, key)
         def find(): return settled(pg, key, 10)
         def collect(fr):
             seen={}; out=[]
             for c in fr.evaluate(COLLECT, [MODAL, None]):
                 sig=signature(c["tag"], c["classes"], c["landmark"]); k=(sig, c["label"]); seen[k]=seen.get(k,0)+1
-                out.append({"sig":sig,"label":c["label"],"ord":seen[k],"modal":c["modal"],"chrome":c["chrome"],"select":c["select"],"same":c["same"]})
+                out.append({"sig":sig,"label":c["label"],"ord":seen[k],"modal":c["modal"],"chrome":c["chrome"],"select":c["select"],"same":c["same"],"wiring":c["wiring"]})
             return out
         def fresh(reload):
             fr=(None if reload else find()) or load()
@@ -181,14 +208,19 @@ def worker(jobs, results, claims, lock):
             return at
         def prep(fr, idx):
             at=probe(fr, idx)
-            if vp=="desktop" and "x" in at:
+            if "x" in at:
                 for _ in range(3):
                     pg.mouse.move(at["x"], at["y"]); pg.wait_for_timeout(120)
                     again=probe(fr, idx)
                     if "x" not in again or (again["x"], again["y"])==(at["x"], at["y"]): at=again; break
                     at=again
                 else: raise RuntimeError("target moves under the pointer")
-            return at, fr.evaluate(SNAP) if "x" in at else None
+            if "x" not in at: return at, None
+            before=fr.evaluate(SNAP); end=time.time()+HOVER_S
+            while time.time()<end:
+                pg.wait_for_timeout(120); last, before = before, fr.evaluate(SNAP)
+                if before==last: break
+            return at, before
         def moved(top, n0): return hits["n"]!=n0 or pg.url.split("#")[0]!=top
         def reacted(fr, before, top, n0, furl):
             if moved(top, n0): return True
@@ -239,15 +271,16 @@ def worker(jobs, results, claims, lock):
                                 if claim in claims: return "claimed", None
                                 claims[claim]=mine=1
                         top=pg.url.split("#")[0]; n0=hits["n"]; furl=here["fr"].url.split("#")[0]
-                        navigations.clear()
+                        navigations.clear(); flying.clear()
                         if vp=="phone": pg.touchscreen.tap(at["x"], at["y"])
                         else: pg.mouse.click(at["x"], at["y"])
                         alive, nav=settle(before, top, n0, furl, modal)
+                        end=time.time()+ANSWER_S
+                        while flying and time.time()<end: pg.wait_for_timeout(50)
                         return ("alive" if alive else "dead"), nav
                     finally:
-                        if vp=="desktop":
-                            try: pg.mouse.move(0, 0)
-                            except Exception: pass
+                        try: pg.mouse.move(0, 0)
+                        except Exception: pass
                 except Exception as e:
                     if tries or not frame_err(e): raise
         try:
@@ -257,11 +290,11 @@ def worker(jobs, results, claims, lock):
                 here["retries"]+=1; fresh(True)
         except NoFrame: return {"rows":[{"viewport":vp,"page":key,"signature":"-","label":"-","result":"no-frame"}],"behind":[],"retries":here["retries"]}
         cands=here["cur"]; seen=set(); dupes={}
+        if not cands and WORDS_ONLY is not None: return {"rows":[{"viewport":vp,"page":key,"signature":"-","label":"-",**no_controls(vp, key, here["fr"].evaluate("() => document.body.innerText"))}],"behind":[],"retries":here["retries"]}
         for c in cands: dupes[(c["sig"],c["label"])]=dupes.get((c["sig"],c["label"]),0)+1
         for c in cands:
             ident=(c["sig"], c["label"], c["ord"]); modal=c["modal"] and is_state(key)
-            claim=(vp, "" if c["chrome"] and not modal else key, c["sig"], c["label"])
-            if claim in seen: continue
+            claim=(vp, "" if c["chrome"] and not modal else key, *same_control(c))
             with lock:
                 if claim in claims: continue
             row={"viewport":vp,"page":key,"signature":c["sig"],"label":c["label"],"chrome":c["chrome"],"modal":modal,"dupes":dupes[(c["sig"],c["label"])]}
@@ -276,15 +309,17 @@ def worker(jobs, results, claims, lock):
             if out=="unreachable":
                 if at.get("behind") and is_state(key):
                     behind.append({k:row[k] for k in ("viewport","page","signature","label","chrome")}); continue
-                seen.add(claim); extra={"covered_by":f"{at['where']} {signature(**at['by'])}" if at.get("by") else f"{at['where']} offscreen"} if at["why"]=="covered" else {}
-                rows.append({**row,"result":"unreachable","why":at["why"],**extra}); continue
+                extra={"covered_by":f"{at['where']} {signature(**at['by'])}" if at.get("by") else f"{at['where']} offscreen"} if at["why"]=="covered" else {}
+                hidden=(claim, at["why"], extra.get("covered_by"))
+                if hidden not in seen: seen.add(hidden); rows.append({**row,"result":"unreachable","why":at["why"],**extra})
+                continue
             if out=="gone": rows.append({**row,"result":"gone"}); continue
             if out=="alive" or at: here["stale"]=True
             if c["same"]: row["same_page"]=True
             rows.append({**row,"result":"alive" if out=="alive" or (not at and (c["select"] or c["same"])) else "dead"})
         return {"rows":rows,"behind":behind,"retries":here["retries"]}
     with sync_playwright() as p:
-        b=p.chromium.launch()
+        b=p.chromium.launch(args=LAUNCH)
         while (job:=jobs.get()) is not None:
             t0=time.time()
             try: out=run(job)
@@ -297,6 +332,26 @@ def worker(jobs, results, claims, lock):
         for pg in ctxs.values(): pg.context.close()
         b.close()
     results.put({"exit":True,"failures":failures})
+
+def sweep(work, n, worker):
+    if n<1: sys.exit(f"FAIL: --jobs {n} would click nothing; give at least 1")
+    sp=mp.get_context("spawn"); man=sp.Manager(); claims=man.dict(); lock=man.Lock(); jobs=sp.Queue(); results=sp.Queue()
+    for w in work: jobs.put(w)
+    for _ in range(n): jobs.put(None)
+    procs=[sp.Process(target=worker, args=(jobs, results, claims, lock)) for _ in range(n)]
+    for pr in procs: pr.start()
+    rows=[]; behind=[]; failures=[]; done=0; exited=0; retries=0; t0=time.time()
+    while exited<n:
+        try: r=results.get(timeout=10)
+        except Exception:
+            if not any(pr.is_alive() for pr in procs): failures.append("every worker exited without finishing"); break
+            continue
+        failures+=r["failures"]
+        if r.get("exit"): exited+=1; continue
+        rows+=r["rows"]; behind+=r["behind"]; retries+=r["retries"]; done+=1
+        print(f"[{done}/{len(work)} {round(time.time()-t0)}s] {r['done']}: {sum(x['result']=='alive' for x in r['rows'])} alive, {sum(x['result']=='dead' for x in r['rows'])} no reaction, {r['retries']} retries ({r['secs']}s)", flush=True)
+    for pr in procs: pr.join()
+    return rows, [dict(t) for t in sorted({tuple(x.items()) for x in behind})], failures, retries
 
 def globs(e): return (e["pages"],) if isinstance(e["pages"], str) else tuple(e["pages"])
 
@@ -350,7 +405,12 @@ def scrub(rows, failures, inert, capture, plan):
             failures.append(f"inert entry {i} {k[0]} holds an identity value ({', '.join(h['kinds'])})")
     return masked
 
-RESULTS=("alive","dead-broken","inert-by-design","unreachable","gone","error","no-frame")
+RESULTS=("alive","dead-broken","inert-by-design","unreachable","gone","error","no-frame","words-only")
+
+WORDS_ONLY=None
+
+def no_controls(vp, key, words):
+    return {"result":"words-only"} if words.strip() and (vp, key) in WORDS_ONLY else {"result":"error","why":"no control on the page"}
 
 def groups(rows, result, extra=()):
     g={}
@@ -378,43 +438,11 @@ def strict_state_failures(rows, viewports):
     failures.extend(f"{vp}: no State modal controls clicked" for vp in viewports if vp not in clicked)
     return failures
 
+def unjudged(rows, vps):
+    return [f"{vp}: no control was judged" for vp in vps if not any(r["viewport"]==vp and r["result"] in ("alive","dead","dead-broken","inert-by-design") for r in rows)]
 
-def main():
-    args=sys.argv[1:]
-    def opt(name, default=None):
-        if name in args and args.index(name)+1 < len(args): return args[args.index(name)+1]
-        if default is None: sys.exit("usage: clickall.py --capture <capture dir> [--plan <mirror_plan.json>] [--jobs 4] [--viewports desktop,phone] [--pages <glob>] [--strict] [--strict-states] [--real-tree]")
-        return default
-    capture=opt("--capture"); plan=opt("--plan", os.path.join(REPO,"fansly/capture/mirror_plan.privacy.json"))
-    n=int(opt("--jobs","4")); vps=opt("--viewports","desktop,phone").split(","); only=opt("--pages","*")
-    strict="--strict" in args; strict_states="--strict-states" in args; inert=inert_for(args)
-    os.makedirs(OUT, exist_ok=True)
-    pages=mirror_pages()
-    if not pages: sys.exit("FAIL: the pages table lists no routable Privacy mirror page")
-    work=[(vp,k) for vp in vps for k in pages if fnmatchcase(k, only)]
-    if not work: sys.exit(f"FAIL: --pages {only} matches no page")
-    sp=mp.get_context("spawn"); man=sp.Manager(); claims=man.dict(); lock=man.Lock(); jobs=sp.Queue(); results=sp.Queue()
-    for w in work: jobs.put(w)
-    for _ in range(n): jobs.put(None)
-    procs=[sp.Process(target=worker, args=(jobs, results, claims, lock)) for _ in range(n)]
-    for pr in procs: pr.start()
-    rows=[]; behind=[]; failures=[]; done=0; exited=0; retries=0; t0=time.time()
-    while exited<n:
-        try: r=results.get(timeout=10)
-        except Exception:
-            if not any(pr.is_alive() for pr in procs): failures.append("every worker exited without finishing"); break
-            continue
-        failures+=r["failures"]
-        if r.get("exit"): exited+=1; continue
-        rows+=r["rows"]; behind+=r["behind"]; retries+=r["retries"]; done+=1
-        print(f"[{done}/{len(work)} {round(time.time()-t0)}s] {r['done']}: {sum(x['result']=='alive' for x in r['rows'])} alive, {sum(x['result']=='dead' for x in r['rows'])} no reaction, {r['retries']} retries ({r['secs']}s)", flush=True)
-    for pr in procs: pr.join()
-    behind=[dict(t) for t in sorted({tuple(x.items()) for x in behind})]
-    masked=scrub(rows+behind, failures, inert, capture, plan)
-    unused=classify(rows, inert, {(vp,k) for vp,k in work})
+def report(rows, behind, failures, retries, unused, summary, vps, strict, strict_states, masked=None):
     modal=[r for r in rows if r["result"]=="dead-broken" and r.get("modal")]
-    if strict_states: failures.extend(strict_state_failures(rows, vps))
-    summary=summarize(rows, unused, vps)
     with open(os.path.join(OUT,"report.json"),"w") as f: json.dump({"rows":rows,"failures":failures,"summary":summary,"behind":behind}, f, indent=1)
     cell=lambda t: str(t).replace("|","/")
     with open(os.path.join(OUT,"report.md"),"w") as f:
@@ -427,12 +455,12 @@ def main():
         f.write("\n## All rows\n\n| viewport | page | signature | label | result |\n|---|---|---|---|---|\n")
         for r in sorted(rows, key=lambda r: (r["viewport"], r["page"], r["result"])):
             f.write(f"| {r['viewport']} | {r['page']} | `{r['signature']}` | {cell(r['label'])} | {r['result']}{' (modal)' if r.get('modal') else ''} |\n")
-    print(f"masked: {masked}; report {os.path.relpath(OUT, REPO)}/report.md")
+    print(f"{'' if masked is None else f'masked: {masked}; '}report {os.path.relpath(OUT, REPO)}/report.md")
     line=lambda v: f"clickables: {sum(v[k] for k in ('alive','dead-broken','inert-by-design'))}, alive: {v['alive']}, dead-broken: {v['dead-broken']}, inert-by-design: {v['inert-by-design']}, unreachable: {v['unreachable']}"
     total={k:sum(v[k] for v in summary["viewports"].values()) for k in RESULTS}
     for vp in vps: print(f"  {vp}: {line(summary['viewports'][vp])}")
     print(line(total))
-    print(f"not counted: unreachable {total['unreachable']} (uncovered {summary['uncovered_unreachable']}), gone {total['gone']}, error {total['error']}, no-frame {total['no-frame']}")
+    print(f"not counted: unreachable {total['unreachable']} (uncovered {summary['uncovered_unreachable']}), gone {total['gone']}, error {total['error']}, no-frame {total['no-frame']}, pages of words only {total['words-only']}")
     print(f"retries: {retries}; behind a State's overlay, not rows: {len(behind)}")
     print(f"unused inert entries: {len(unused)}")
     for e in summary["unused_inert"]: print(f"unused inert entry: {e['pages']} {e['sig']} {e['label']} {e['kind']}")
@@ -440,5 +468,27 @@ def main():
     for r in modal: print(f"dead-broken in a State's modal: {r['viewport']} {r['page']} {r['signature']} {r['label']}")
     for m in failures: print("FAIL:", m)
     sys.exit(exit_code(summary, failures, strict, strict_states))
+
+def main():
+    args=sys.argv[1:]
+    def opt(name, default=None):
+        if name in args and args.index(name)+1 < len(args): return args[args.index(name)+1]
+        if default is None: sys.exit("usage: clickall.py --capture <capture dir> [--plan <mirror_plan.json>] [--jobs 4] [--viewports desktop,phone] [--pages <glob>] [--strict] [--strict-states] [--real-tree]")
+        return default
+    capture=opt("--capture"); plan=opt("--plan", os.path.join(REPO,"fansly/capture/mirror_plan.privacy.json"))
+    n=int(opt("--jobs","4")); vps=opt("--viewports","desktop,phone").split(","); only=opt("--pages","*")
+    strict="--strict" in args; strict_states="--strict-states" in args; inert=inert_for(args)
+    os.makedirs(OUT, exist_ok=True)
+    pages=mirror_pages()
+    if not pages: sys.exit("FAIL: the pages table lists no routable mirror page")
+    work=[(vp,k) for vp in vps for k in pages if fnmatchcase(k, only)]
+    if not work: sys.exit(f"FAIL: --pages {only} matches no page")
+    rows, behind, failures, retries=sweep(work, n, worker)
+    masked=scrub(rows+behind, failures, inert, capture, plan)
+    unused=classify(rows, inert, {(vp,k) for vp,k in work})
+    if strict_states: failures.extend(strict_state_failures(rows, vps))
+    failures.extend(unjudged(rows, vps))
+    summary=summarize(rows, unused, vps)
+    report(rows, behind, failures, retries, unused, summary, vps, strict, strict_states, masked)
 
 if __name__=="__main__": main()

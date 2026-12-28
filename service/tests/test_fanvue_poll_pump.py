@@ -728,7 +728,7 @@ async def case_a_lost_cursor_file_costs_one_capped_catch_up_with_no_duplicates_o
 async def case_a_write_that_lands_during_the_commit_check_is_never_replayed():
     landed = _uuid(0x7, 0x50)
     at = _THREAD_DAY + timedelta(days=15)
-    real_queue, real_committed = events_persist._persist_queue, fanvue_backend.committed
+    real_queue, real_committed = events_persist._persist_queue, events_persist.committed
     async with _pumping() as (ticker, _task):
         events_persist._persist_queue = lanes = events_persist._Lanes(100)
         try:
@@ -742,11 +742,11 @@ async def case_a_write_that_lands_during_the_commit_check_is_never_replayed():
                     await event_transcoder.transcode(item.event, item.prior)
                 return before
 
-            fanvue_backend.committed = lands_mid_check
+            events_persist.committed = lands_mid_check
             await ticker.tick()
             await _drain()
         finally:
-            events_persist._persist_queue, fanvue_backend.committed = real_queue, real_committed
+            events_persist._persist_queue, events_persist.committed = real_queue, real_committed
         await ticker.tick()
         await _drain()
     assert _frame_ids() == [_msg(landed)], _frame_ids()
@@ -778,7 +778,7 @@ async def _raw(mid: int) -> str:
 async def case_a_replay_after_its_original_wrote_the_row_fires_no_second_hook_or_receipt():
     landed = _uuid(0x7, 0x51)
     at = _THREAD_DAY + timedelta(days=15, hours=1)
-    real_committed, lied = fanvue_backend.committed, []
+    real_committed, lied = events_persist.committed, []
 
     async def stale(aid, ids):
         got = await real_committed(aid, ids)
@@ -792,12 +792,12 @@ async def case_a_replay_after_its_original_wrote_the_row_fires_no_second_hook_or
             FAKE.add_message(A, FAN2, landed, at, from_creator=False, text="landed already")
             await ticker.tick()
             await _drain()
-            fanvue_backend.committed = stale
+            events_persist.committed = stale
             try:
                 await ticker.tick()
                 await _drain()
             finally:
-                fanvue_backend.committed = real_committed
+                events_persist.committed = real_committed
             await ticker.tick()
             await _drain()
     assert lied and _frame_ids() == [_msg(landed)] * 2, _frame_ids()

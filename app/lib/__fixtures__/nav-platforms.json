@@ -614,6 +614,111 @@
      }
     ]
    }
+  ],
+  "loyalfans": [
+   {
+    "label": "LoyalFans Manager",
+    "icon": "HeartHandshake",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/loyalfans-manager/home",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/home"
+     },
+     {
+      "label": "Messages",
+      "href": "/loyalfans-manager/messages",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/messages"
+     },
+     {
+      "label": "Media Cloud",
+      "href": "/loyalfans-manager/home/state-media-cloud",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Mass message statistics",
+      "href": "/loyalfans-manager/mass-message-statistics",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statistics"
+     },
+     {
+      "label": "Schedule",
+      "href": "/loyalfans-manager/schedule",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/queue"
+     },
+     {
+      "label": "Fans",
+      "href": "/loyalfans-manager/fans",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/collections"
+     },
+     {
+      "label": "Manage labels",
+      "href": "/loyalfans-manager/manage-labels",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/profile"
+     },
+     {
+      "label": "Analytics",
+      "href": "/loyalfans-manager/analytics",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statistics"
+     },
+     {
+      "label": "Promotional campaigns",
+      "href": "/loyalfans-manager/subscription-discounts",
+      "flag": "loyalfans_manager",
+      "permission": "/growth/profile-promotion",
+      "chatterHidden": true
+     },
+     {
+      "label": "Video store",
+      "href": "/loyalfans-manager/store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Image store",
+      "href": "/loyalfans-manager/image-store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Audio store",
+      "href": "/loyalfans-manager/audio-store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Referrals",
+      "href": "/loyalfans-manager/referrals",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statements"
+     },
+     {
+      "label": "Settings",
+      "href": "/loyalfans-manager/settings",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/settings"
+     },
+     {
+      "label": "Earnings",
+      "href": "/loyalfans-manager/settings/earnings",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statements"
+     }
+    ]
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   }
   ]
  },
  "sidebarFor": {
@@ -1391,13 +1496,159 @@
     ],
     "icon": "EmployeeLine"
    }
+  ],
+  "loyalfans": [
+   {
+    "label": "LoyalFans Manager",
+    "icon": "HeartHandshake",
+    "children": [
+     {
+      "label": "Home",
+      "href": "/loyalfans-manager/home",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/home"
+     },
+     {
+      "label": "Messages",
+      "href": "/loyalfans-manager/messages",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/messages"
+     },
+     {
+      "label": "Media Cloud",
+      "href": "/loyalfans-manager/home/state-media-cloud",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Mass message statistics",
+      "href": "/loyalfans-manager/mass-message-statistics",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statistics"
+     },
+     {
+      "label": "Schedule",
+      "href": "/loyalfans-manager/schedule",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/queue"
+     },
+     {
+      "label": "Fans",
+      "href": "/loyalfans-manager/fans",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/collections"
+     },
+     {
+      "label": "Manage labels",
+      "href": "/loyalfans-manager/manage-labels",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/profile"
+     },
+     {
+      "label": "Analytics",
+      "href": "/loyalfans-manager/analytics",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statistics"
+     },
+     {
+      "label": "Promotional campaigns",
+      "href": "/loyalfans-manager/subscription-discounts",
+      "flag": "loyalfans_manager",
+      "permission": "/growth/profile-promotion",
+      "chatterHidden": true
+     },
+     {
+      "label": "Video store",
+      "href": "/loyalfans-manager/store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Image store",
+      "href": "/loyalfans-manager/image-store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Audio store",
+      "href": "/loyalfans-manager/audio-store",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/vault"
+     },
+     {
+      "label": "Referrals",
+      "href": "/loyalfans-manager/referrals",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statements"
+     },
+     {
+      "label": "Settings",
+      "href": "/loyalfans-manager/settings",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/settings"
+     },
+     {
+      "label": "Earnings",
+      "href": "/loyalfans-manager/settings/earnings",
+      "flag": "loyalfans_manager",
+      "permission": "/of-manager/statements"
+     }
+    ]
+   },
+   {
+    "label": "Messages Pro",
+    "href": "/messages-pro",
+    "popout": true,
+    "icon": "MessagesSquare"
+   },
+   {
+    "divider": true
+   },
+   {
+    "label": "Creators",
+    "children": [
+     {
+      "label": "Manage creators",
+      "href": "/creators",
+      "chatterHidden": true
+     },
+     {
+      "label": "Custom proxy",
+      "href": "/creators/proxy",
+      "chatterHidden": true
+     },
+     {
+      "label": "Leak tracker",
+      "href": "/creators/leaks",
+      "flag": "leak_tracker",
+      "flagIncludesPermission": true
+     }
+    ],
+    "icon": "UserSquareLine"
+   },
+   {
+    "label": "Employees",
+    "chatterHidden": true,
+    "children": [
+     {
+      "label": "Manage employees",
+      "href": "/employees"
+     },
+     {
+      "label": "Shift schedule",
+      "href": "/employees/shifts"
+     }
+    ],
+    "icon": "EmployeeLine"
+   }
   ]
  },
  "firstPage": {
   "onlyfans": "/",
   "fansly": "/growth/scripts",
   "fanvue": "/fanvue-manager/home",
-  "privacy": "/growth/scripts"
+  "privacy": "/growth/scripts",
+  "loyalfans": "/creators"
  },
  "allNavLinks": [
   {
@@ -1883,6 +2134,97 @@
    "label": "Settings",
    "href": "/privacy-manager/settings",
    "flag": "privacy_manager"
+  },
+  {
+   "label": "Home",
+   "href": "/loyalfans-manager/home",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/home"
+  },
+  {
+   "label": "Messages",
+   "href": "/loyalfans-manager/messages",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/messages"
+  },
+  {
+   "label": "Media Cloud",
+   "href": "/loyalfans-manager/home/state-media-cloud",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/vault"
+  },
+  {
+   "label": "Mass message statistics",
+   "href": "/loyalfans-manager/mass-message-statistics",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/statistics"
+  },
+  {
+   "label": "Schedule",
+   "href": "/loyalfans-manager/schedule",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/queue"
+  },
+  {
+   "label": "Fans",
+   "href": "/loyalfans-manager/fans",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/collections"
+  },
+  {
+   "label": "Manage labels",
+   "href": "/loyalfans-manager/manage-labels",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/profile"
+  },
+  {
+   "label": "Analytics",
+   "href": "/loyalfans-manager/analytics",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/statistics"
+  },
+  {
+   "label": "Promotional campaigns",
+   "href": "/loyalfans-manager/subscription-discounts",
+   "flag": "loyalfans_manager",
+   "permission": "/growth/profile-promotion",
+   "chatterHidden": true
+  },
+  {
+   "label": "Video store",
+   "href": "/loyalfans-manager/store",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/vault"
+  },
+  {
+   "label": "Image store",
+   "href": "/loyalfans-manager/image-store",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/vault"
+  },
+  {
+   "label": "Audio store",
+   "href": "/loyalfans-manager/audio-store",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/vault"
+  },
+  {
+   "label": "Referrals",
+   "href": "/loyalfans-manager/referrals",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/statements"
+  },
+  {
+   "label": "Settings",
+   "href": "/loyalfans-manager/settings",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/settings"
+  },
+  {
+   "label": "Earnings",
+   "href": "/loyalfans-manager/settings/earnings",
+   "flag": "loyalfans_manager",
+   "permission": "/of-manager/statements"
   },
   {
    "label": "Settings",
@@ -2884,6 +3226,7 @@
   "onlyfans": true,
   "fansly": true,
   "fanvue": true,
-  "privacy": true
+  "privacy": true,
+  "loyalfans": true
  }
 }

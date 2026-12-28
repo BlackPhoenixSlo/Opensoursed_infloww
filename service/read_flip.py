@@ -52,18 +52,55 @@ def acked_fans(result: Any) -> list[int] | None:
     return [int(f) for f in result.get("acked_fan_ids") or [] if str(f).lstrip("-").isdigit()]
 
 
+async def _stored_unread(aid: str, fans: set[int]) -> dict[int, int]:
+    from db.engine import get_session as _gs
+    from db.models import Chat as _Chat
+    from sqlalchemy import select as _select
+    async with _gs() as s:
+        return {f: n for f, n in (await s.execute(_select(_Chat.fan_id, _Chat.unread_count).where(
+            _Chat.account_id == aid, _Chat.fan_id.in_(fans)))).all() if n is not None}
+
+
+def starts_read(aid: str, row: dict, before: datetime | None) -> bool:
+    if str(((row.get("lastMessage") or {}).get("fromUser") or {}).get("id")) == aid:
+        return True
+    head = Head.from_row(row)
+    return bool(before and head and head.last_message_at and head.last_message_at < before)
+
+
+async def _lay_ours(aid: str, resp: dict) -> dict:
+    import accounts
+    import events_persist
+    import unread_total_decide as utd
+    rows = resp.get("list") or []
+    queued_before_read = {str(m) for m in events_persist.queued_message_ids(aid)}
+    before = accounts.read_before(aid)
+    try:
+        local = await _stored_unread(aid, {f for r in rows if (f := utd.window_fan_id(r)) is not None})
+    except Exception:
+        log.warning("mirror_unread read failed account=%s", aid, exc_info=True)
+        return resp
+
+    def lay(row: dict) -> dict:
+        fan, last = utd.window_fan_id(row), row.get("lastMessage") or {}
+        n = local.get(fan)
+        if n is None and starts_read(aid, row, before):
+            n = 0
+        if str(last.get("id")) in queued_before_read and str((last.get("fromUser") or {}).get("id")) == str(fan):
+            n = max(1, n or 0)
+        return row if n is None else {**row, "unreadMessagesCount": n, "hasUnreadMessages": n > 0, "hasUnread": n > 0}
+    return {**resp, "list": [lay(r) for r in rows]}
+
+
 async def mirror_unread(aid: str, resp: dict) -> dict:
+    if unread_is_ours(aid):
+        return await _lay_ours(aid, resp)
     rows = resp.get("list") or []
     fans = {f for r in rows if isinstance(f := (r.get("withUser") or {}).get("id"), int)}
     if not fans or not follows_api(aid):
         return resp
     try:
-        from db.engine import get_session as _gs
-        from db.models import Chat as _Chat
-        from sqlalchemy import select as _select
-        async with _gs() as s:
-            local = {f: n for f, n in (await s.execute(_select(_Chat.fan_id, _Chat.unread_count).where(
-                _Chat.account_id == aid, _Chat.fan_id.in_(fans)))).all() if n is not None}
+        local = await _stored_unread(aid, fans)
     except Exception:
         log.warning("mirror_unread read failed account=%s", aid, exc_info=True)
         return resp
@@ -168,6 +205,11 @@ def follows_api(aid: str) -> bool:
         return platforms.for_account(aid).unread_follows_api
     except Exception:  # noqa: BLE001
         return False
+
+
+def unread_is_ours(aid: str) -> bool:
+    import platforms  # noqa: PLC0415 — deferred: keeps this module's import light for the automations
+    return platforms.for_account(aid).unread_is_ours
 
 
 def _begin(aid: str, fan_id: int | None) -> _Flip:
@@ -509,6 +551,56 @@ def _after_flip(aid: str, fid: int | None, unread: int, at: int | None, *, lists
     _move_amber(aid, fid, unread, at)
     bust_chat_list_and_badges(aid, fid, lists=lists)
     publish(aid, fid, unread, at)
+
+
+def ours_cleared(aid: str, fan_id: int | None, at: int) -> None:
+    _after_flip(aid, fan_id, 0, at, lists=False)
+
+
+async def clear_seen(page_stored: Awaitable[None], aid: str, fan_id: int, rows: list[dict], at: int) -> None:
+    from db import of_writer
+    from unread_ours import write_seen
+    await page_stored
+    newest = max(((sent, int(m["id"])) for m in rows if m.get("id") and (sent := parse_iso(m.get("createdAt")))),
+                 default=None)
+    if newest is None:
+        return
+    seen = {"account_id": aid, "fan_id": fan_id, "created_at": newest[0], "message_id": newest[1]}
+    try:
+        if await of_writer.write(write_seen, seen, key=(aid, fan_id)):
+            ours_cleared(aid, fan_id, at)
+    except Exception as e:  # noqa: BLE001
+        log.warning("clear on thread read failed account=%s fan=%s: %s", aid, fan_id, e)
+
+
+COUNTER_LAG_MS = 90_000
+
+
+async def clear_all_ours(aid: str, at: int) -> None:
+    from db import of_writer
+    from unread_ours import write_all_read
+    if await of_writer.write(write_all_read, (aid, at), key=("all_read", aid)):
+        ours_cleared(aid, None, at)
+
+
+async def clear_ours(aid: str, fan_id: int) -> None:
+    import messages
+    from db import of_writer
+    from unread_ours import write_read
+    at = now_ms()
+    messages.forget_reconciled_chat(aid, fan_id)
+    if await of_writer.write(write_read, (aid, fan_id), key=(aid, fan_id)):
+        ours_cleared(aid, fan_id, at)
+
+
+async def mark_all_ours(aid: str) -> None:
+    import accounts
+    import platforms
+    at = now_ms()
+    before = await asyncio.to_thread(platforms.for_account(aid).backend.settled_before, aid)
+    await clear_all_ours(aid, at)
+    if before is not None:
+        await asyncio.to_thread(accounts.keep_read_before, aid, before)
 
 
 async def after_write(aid: str, fan_id: int | None, unread: int, result: Any, *, at: int | None = None) -> bool:

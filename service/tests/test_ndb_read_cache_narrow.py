@@ -328,9 +328,123 @@ def case_conservative_fallbacks_still_invalidate():
         assert read_cache.get(tags, (label,))[0] is False, f"{label} failed to invalidate conservatively"
 
 
+def case_one_fan_updates_leave_other_fans_cached():
+    pairs = [(AID_A, 401), (AID_A, 402), (AID_B, 401)]
+    tables = ("messages", "fans", "vault_sends")
+    raw = "UPDATE messages SET raw_json=? WHERE account_id=? AND fan_id=? AND message_id=? AND raw_json IS NULL"
+
+    def _bumped(run):
+        before = {p: read_cache.stamp(tables, account_id=p[0], fan_id=p[1]) for p in pairs}
+
+        async def _go():
+            async with get_session() as s:
+                await run(s)
+                await s.commit()
+
+        asyncio.run(_go())
+        return {p for p in pairs if read_cache.stamp(tables, account_id=p[0], fan_id=p[1]) != before[p]}
+
+    def _orm(stmt, *args):
+        return lambda s: s.execute(stmt, *args)
+
+    def _raw(sql, params):
+        async def _go(s):
+            await (await s.connection()).exec_driver_sql(sql, params)
+        return _go
+
+    msg = update(Message).values(raw_json="{}")
+    one = {pairs[0]}
+    everyone = set(pairs)
+    cols = (("messages", "raw_json"), ("fans", "custom_fields"), ("vault_sends", "price_cents"))
+    for label, run, want in (
+        ("orm", _orm(msg.where(Message.account_id == AID_A, Message.fan_id == 401, Message.raw_json.is_(None))), one),
+        ("orm and_", _orm(msg.where((Message.account_id == AID_A) & (Message.fan_id == 401))), one),
+        ("orm fans", _orm(update(Fan).values(custom_fields="{}").where(Fan.account_id == AID_A, Fan.fan_id == 401)), one),
+        ("raw", _raw(raw, ("{}", AID_A, 401, 1)), one),
+        ("raw many", _raw(raw, [("{}", AID_A, 401, 1), ("{}", AID_A, 402, 1)]), {pairs[0], pairs[1]}),
+        ("orm account only", _orm(msg.where(Message.account_id == AID_A)), everyone),
+        ("orm or", _orm(msg.where((Message.account_id == AID_A) | (Message.fan_id == 401))), everyone),
+        ("orm nested or", _orm(msg.where(
+            Message.account_id == AID_A, (Message.fan_id == 401) | (Message.fan_id == 402))), everyone),
+        ("orm not", _orm(msg.where(Message.account_id == AID_A, Message.fan_id != 401)), everyone),
+        ("raw or", _raw("UPDATE messages SET raw_json=? WHERE account_id=? AND fan_id=? OR message_id=?",
+                        ("{}", AID_A, 401, 1)), everyone),
+        ("raw not", _raw("UPDATE messages SET raw_json=? WHERE NOT (message_id=? AND account_id=? AND fan_id=?)",
+                         ("{}", 1, AID_A, 401)), everyone),
+        ("raw moves the row", _raw("UPDATE messages SET fan_id=? WHERE account_id=? AND fan_id=? AND message_id=?",
+                                   (402, AID_A, 401, 1)), everyone),
+        ("raw in list", _raw("UPDATE messages SET raw_json=? WHERE message_id IN (?, ?) AND account_id=? AND fan_id=?",
+                             ("{}", 1, 2, AID_A, 401)), one),
+        ("raw vault_sends", _raw("UPDATE vault_sends SET price_cents=? WHERE account_id=? AND fan_id=?",
+                                 (1, AID_A, 401)), one),
+        *((f"orm vault_sends {i}", _orm(update(VaultSend).values(was_purchased=True).where(
+            VaultSend.account_id == AID_A, VaultSend.fan_id == 401, *more)), one)
+          for i, more in enumerate(((VaultSend.message_id == 1, VaultSend.was_purchased.is_not(True)),
+                                    (VaultSend.media_id.in_([1, 2]),)))),
+        ("orm vault_sends account only", _orm(
+            update(VaultSend).values(was_purchased=True).where(VaultSend.account_id == AID_A)), everyone),
+        *((f"{table}: {where}", _raw(f"UPDATE {table} SET {col}=? WHERE {where}", (0, AID_A, 401)), everyone)
+          for table, col in cols
+          for where in ("(account_id=?) IS NOT 1 AND (fan_id=?) IS 1",
+                        "(account_id=?) = 0 AND fan_id=?",
+                        "(account_id = ?) < 1 AND (fan_id = ?)",
+                        "(account_id = ?) IS NULL AND fan_id = ?",
+                        "account_id=? RETURNING account_id=1 AND fan_id=?")),
+        *((f"{table}: {sql}", _raw(f"UPDATE {table} SET {sql.replace('COL', col)}", params), everyone)
+          for table, col in cols
+          for sql, params in (("COL=?3 WHERE account_id=?1 AND fan_id=?2", (AID_A, 401, 0)),
+                              ("COL=?3 WHERE fan_id=?2 AND account_id=?1", (AID_A, 401, 0)))),
+    ):
+        got = _bumped(run)
+        assert got == want, f"{label}: invalidated {sorted(got)}, want {sorted(want)}"
+
+
+def case_only_known_update_shapes_narrow():
+    params = (0, AID_A, 401)
+    for table in ("messages", "fans", "vault_sends"):
+        for where, want in (
+            ("account_id = ? AND fan_id = ?", (1, 2, 3)),
+            (f"{table}.account_id = ? AND {table}.fan_id = ?", (1, 2, 3)),
+            ("account_id=? AND message_id=? AND fan_id=?", (1, 3, 4)),
+            ("message_id IN (?, ?) AND account_id=? AND fan_id=?", (3, 4, 5)),
+            ("account_id = ? AND fan_id = ? AND direction = ? AND price_cents > ?", (1, 2, 5)),
+            ("account_id = ? AND fan_id = ? AND raw_json IS NULL", (1, 2, 3)),
+            ("account_id = ? AND fan_id = ? AND of_username IS NOT ?", (1, 2, 4)),
+            ("account_id = ? AND fan_id = ? AND was_purchased IS NOT 1", (1, 2, 3)),
+            ("account_id = ? AND fan_id = ? AND message_id = ? RETURNING created_at", (1, 2, 4)),
+            ("account_id=? RETURNING id AND fan_id=?", None),
+            ("account_id=? RETURNING id, account_id=? AND fan_id=?", None),
+            ("account_id=? ORDER BY id AND fan_id=?", None),
+            ("account_id=? ORDER BY id=1 AND fan_id=? LIMIT 5", None),
+            ("account_id=? LIMIT 1 AND fan_id=?", None),
+            ("account_id=? AND fan_id=? LIMIT 1", None),
+            ("account_id=?2 AND fan_id=?3", None),
+            ("account_id=? AND fan_id=?3", None),
+            ("account_id=:a AND fan_id=:f", None),
+            ("account_id=@a AND fan_id=@f", None),
+            ("account_id=$a AND fan_id=$f", None),
+            ("message_id=:m AND account_id=? AND fan_id=?", None),
+            ("account_id=? AND fan_id=? COLLATE NOCASE", None),
+            ("account_id=? AND fan_id=? + 1", None),
+            ("account_id=? AND fan_id=? = 0", None),
+            ("account_id=? AND fan_id=? AND fan_id=?", None),
+            ("account_id=? AND fan_id=? /* x */", None),
+            ("account_id=? AND other.fan_id=?", None),
+            ("account_id=? AND fan_id IN (?)", None),
+            ("account_id=? AND fan_id>?", None),
+        ):
+            sql = f"UPDATE {table} SET price_cents=? WHERE {where}"
+            assert read_cache._update_pair_plan(sql, table) == want, sql
+        for sets in ("price_cents=?3", "price_cents=:p", "price_cents=@p", "price_cents=$p", "price_cents=?, body='?'"):
+            sql = f"UPDATE {table} SET {sets} WHERE account_id=? AND fan_id=?"
+            assert read_cache._scopes_from_update_sql(sql, table, params, False) is None, sql
+
+
 _harness.run(
     case_vault_media_stats_ignores_non_mass_messages_and_invalidates_on_mass,
     case_per_model_ignores_inbound_dm_and_fan_notes_but_invalidates_on_chatter_and_sub,
     case_fan_identities_and_thread_heads_per_fan_caching,
     case_conservative_fallbacks_still_invalidate,
+    case_one_fan_updates_leave_other_fans_cached,
+    case_only_known_update_shapes_narrow,
 )

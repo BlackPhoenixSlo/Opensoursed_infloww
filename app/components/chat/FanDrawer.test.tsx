@@ -252,7 +252,7 @@ describe("FanDrawer handle line", () => {
 });
 
 describe("FanDrawer chat_media OF diet", () => {
-  it("defers purchased=1 chat_media until Sales tab and requests 50 items without auto-paging past page 1", async () => {
+  it("pinned: defers purchased=1 chat_media until Sales tab and requests 50 items without auto-paging past page 1", async () => {
     const fetchNextPage = vi.fn();
     ppv.items = [{ transaction_id: 1, message_id: 10, price_cents: 1000, purchased_at: "2026-12-01T00:00:00Z" }];
     chatMediaMock.mockImplementation(() => ({
@@ -264,7 +264,7 @@ describe("FanDrawer chat_media OF diet", () => {
       hasNextPage: true,
     }));
 
-    render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    render(<FanDrawer open pinned onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
     await screen.findAllByText("Fan Seven");
 
     const calls = () => chatMediaMock.mock.calls.map(([, , opts]) => opts as { purchased?: boolean; limit?: number; enabled?: boolean });
@@ -274,6 +274,27 @@ describe("FanDrawer chat_media OF diet", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Sales" }));
     await waitFor(() => expect(calls().some((o) => o.purchased === true && o.enabled === true)).toBe(true));
+  });
+
+  it("slide-over (no hover to warm it): reads purchased=1 at open, never while deferred or for a fan who bought nothing", async () => {
+    chatMediaMock.mockImplementation(() => ({ data: { pages: [] }, isFetching: false, isError: false, hasNextPage: false }));
+    const boughtRead = () => chatMediaMock.mock.calls.some(([, , o]) => {
+      const opts = o as { purchased?: boolean; enabled?: boolean };
+      return opts.purchased === true && opts.enabled === true;
+    });
+    const drawer = (defer: boolean) => <FanDrawer open defer={defer} onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />;
+    chatMediaMock.mockClear();
+    ppv.items = [];
+    const none = render(drawer(false), { wrapper: Wrap });
+    await screen.findAllByText("Fan Seven");
+    expect(boughtRead()).toBe(false);
+    none.unmount();
+    ppv.items = [{ transaction_id: 1, message_id: 10, price_cents: 1000, purchased_at: "2026-12-01T00:00:00Z" }];
+    const { rerender } = render(drawer(true), { wrapper: Wrap });
+    await screen.findAllByText("Fan Seven");
+    expect(boughtRead()).toBe(false);
+    rerender(drawer(false));
+    expect(boughtRead()).toBe(true);
   });
 });
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import _harness
 
 ROOT = Path(__file__).resolve().parents[2]
-FANVUE = ROOT / "fanvue"
+PLATFORMS = ("fanvue", "loyalfans")
 KEY_VARS = ("FANVUE_CLIENT_ID", "FANVUE_CLIENT_SECRET", "FANVUE_REDIRECT_URIS", "FANVUE_TOKEN_KEY")
 
 
@@ -22,45 +22,56 @@ def _imported(path: Path) -> set[str]:
     return names
 
 
-def _relay_fanvue_modules() -> set[str]:
+def _relay_modules(platform: str) -> set[str]:
     todo = [p for p in (ROOT / "service").rglob("*.py") if "tests" not in p.relative_to(ROOT / "service").parts]
     seen: set[str] = set()
     while todo:
         for name in _imported(todo.pop()):
-            if name not in seen and (FANVUE / f"{name}.py").is_file():
+            if name not in seen and (ROOT / platform / f"{name}.py").is_file():
                 seen.add(name)
-                todo.append(FANVUE / f"{name}.py")
+                todo.append(ROOT / platform / f"{name}.py")
     return seen
 
 
-def _dockerfile_fanvue() -> list[str]:
+def _dockerfile(platform: str) -> list[str]:
     copies = [ln for ln in re.sub(r"\\\n\s*", " ", (ROOT / "Dockerfile").read_text()).splitlines()
-              if ln.startswith("COPY ") and "fanvue" in ln]
+              if ln.startswith("COPY ") and f"{platform}/" in ln]
     assert len(copies) == 1, copies
     *srcs, dest = copies[0].split()[1:]
-    assert dest == "fanvue/", dest
+    assert dest == f"{platform}/", dest
     return srcs
+
+
+def _demo(platform: str) -> list[str]:
+    return re.findall(rf"(?<![\w/]){platform}/\w+\.py", (ROOT / "demo" / "deploy.sh").read_text())
 
 
 def _dockerignore() -> list[str]:
     return [ln.strip() for ln in (ROOT / ".dockerignore").read_text().splitlines() if ln.strip() and not ln.startswith("#")]
 
 
-def case_the_image_ships_every_fanvue_module_the_relay_imports_by_name():
-    srcs = _dockerfile_fanvue()
-    assert all(re.fullmatch(r"fanvue/fanvue_\w+\.py", s) for s in srcs), srcs
-    missing = sorted({f"fanvue/{m}.py" for m in _relay_fanvue_modules()} - set(srcs))
-    assert not missing, f"Dockerfile lacks {missing}: the relay would die on ModuleNotFoundError in the image"
-    assert len(srcs) == len(set(srcs)), srcs
+def case_the_image_ships_every_platform_module_the_relay_imports_by_name():
+    for platform in PLATFORMS:
+        srcs = _dockerfile(platform)
+        assert all(re.fullmatch(rf"{platform}/{platform}_\w+\.py", s) for s in srcs), srcs
+        missing = sorted({f"{platform}/{m}.py" for m in _relay_modules(platform)} - set(srcs))
+        assert not missing, f"Dockerfile lacks {missing}: the relay would die on ModuleNotFoundError in the image"
+        assert len(srcs) == len(set(srcs)), srcs
 
 
-def case_the_build_context_sends_only_the_copied_fanvue_modules_and_no_secrets():
+def case_the_build_context_sends_only_the_copied_platform_modules_and_no_secrets():
     lines = _dockerignore()
     assert "service/secrets/" in lines
-    assert "fanvue/*" in lines
-    allowed = sorted(ln[1:] for ln in lines if ln.startswith("!fanvue/"))
-    assert allowed == sorted(_dockerfile_fanvue()), (allowed, _dockerfile_fanvue())
-    assert not any("fake" in a for a in allowed), allowed
+    for platform in PLATFORMS:
+        assert f"{platform}/*" in lines
+        allowed = sorted(ln[1:] for ln in lines if ln.startswith(f"!{platform}/"))
+        assert allowed == sorted(_dockerfile(platform)), (allowed, _dockerfile(platform))
+        assert not any("fake" in a for a in allowed), allowed
+
+
+def case_the_demo_tree_carries_every_copied_platform_module():
+    for platform in PLATFORMS:
+        assert sorted(_demo(platform)) == sorted(_dockerfile(platform)), (_demo(platform), _dockerfile(platform))
 
 
 def case_compose_hands_the_relay_the_four_fanvue_env_vars():

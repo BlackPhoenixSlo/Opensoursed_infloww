@@ -241,6 +241,15 @@ def case_thumbs_fresh_photos_newest_first_at_most_six():
     assert vault_stills.signed_url_expired("https://x/a.jpg?Expires=10", now)
 
 
+def case_a_loyalfans_length_creator_id_reaches_the_ownership_check():
+    for size in (40, 47, 128):
+        assert _chat(OWNER_A, account="L" * size).status_code == 403, size
+    assert _chat(OWNER_A, account="L" * 129).status_code == 422
+    for screen in ("inbox", "dashboard"):
+        r = OWNER_A.get(f"/admin/screens/{screen}", params={"focus": "L" * 128})
+        assert r.status_code == 200, (screen, r.status_code, r.text[:200])
+
+
 def case_the_backfill_answers_the_new_history():
     item = {"message_id": 777, "media_ids": [55], "price_cents": 500, "was_purchased": True}
     r = OWNER_A.post("/admin/vault/sends/backfill", json={"account_id": A1, "fan_id": FAN, "items": [item]})

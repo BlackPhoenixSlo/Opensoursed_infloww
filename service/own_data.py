@@ -173,7 +173,7 @@ TABLES = {
         ""),
     "fan_media_syncs": ("",
         "",
-        "account_id fan_id synced_at last_attempt_at pages complete"),
+        "account_id fan_id synced_at last_attempt_at pages complete bought_checked_at"),
     "fan_profiles": ("account_id",
         "account_id fan_id original_name message_count_at_gen total_spend_at_gen_cents nickname short_bio "
         "bullet_points q1 q2 q3 tease1 tease2 tease3 applied_notes notes_applied_successfully last_applied_at "

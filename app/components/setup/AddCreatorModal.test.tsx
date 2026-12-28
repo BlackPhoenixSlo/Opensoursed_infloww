@@ -131,3 +131,40 @@ describe("AddCreatorModal privacy.com.br sign-ins", () => {
     expect(container.ownerDocument.querySelector('label[for="bb-privacy-email"]')).toHaveTextContent(/email or CPF/i);
   });
 });
+
+describe("AddCreatorModal LoyalFans", () => {
+  const LF = "LfMadeUpUid_0123456789-abcdefghijklmnopqrstuv";
+  const shown = (dialog: HTMLElement) => {
+    const section = dialog.querySelector("#add-creator-loyalfans") as HTMLElement;
+    expect(section.hidden).toBe(false);
+    expect(within(dialog).queryByRole("radiogroup", { name: "Login method" })).toBeNull();
+    expect(section.textContent).not.toMatch(/extension|paste/i);
+    return section;
+  };
+
+  it("a new creator who picks LoyalFans gets the browser login as the only method", () => {
+    renderWithProviders(<AddCreatorModal extInstalled={null} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getAllByRole("textbox")[0], { target: { value: "Lena" } });
+    fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "Female" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "LoyalFans" }));
+    expect(dialog.textContent).not.toMatch(/paste session/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const id = shown(dialog).querySelector<HTMLInputElement>("#bb-loyalfans-email")!;
+    expect(id.type).toBe("text");
+    expect(dialog.querySelector('label[for="bb-loyalfans-email"]')).toHaveTextContent(/username or email/i);
+  });
+
+  it("a Relink pins the login to the creator it was opened for", async () => {
+    const post = (relay.post as unknown as Mock).mockReset().mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<AddCreatorModal extInstalled={null} at="loyalfans" accountId={LF} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    const section = shown(dialog);
+    fireEvent.change(section.querySelector("#bb-loyalfans-email")!, { target: { value: "lena" } });
+    fireEvent.change(section.querySelector('input[type="password"]')!, { target: { value: "made-up" } });
+    fireEvent.submit(section.querySelector("form")!);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      "/admin/login/remote/start", expect.objectContaining({ platform: "loyalfans", expected_account_id: LF }), expect.anything()));
+  });
+});

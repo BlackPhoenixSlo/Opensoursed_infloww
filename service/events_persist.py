@@ -6,9 +6,13 @@ import logging
 import time
 from collections import deque
 
+from sqlalchemy import select
+
 import event_transcode_decide as td
 import events_decide as ed
 from db import of_writer, write_telemetry
+from db.engine import get_session
+from db.models import Message
 from db.repo import insert_events
 
 log = logging.getLogger("of-relay.events")
@@ -16,6 +20,7 @@ log = logging.getLogger("of-relay.events")
 _PERSIST_QUEUE_MAX = 2000
 _PERSIST_BATCH_MAX = 200
 _STOP_DRAIN_S = 5.0
+_COMMITTED_CHUNK = 500
 _persist_queue: "_Lanes | None" = None
 _persist_worker_task: asyncio.Task | None = None
 _persist_drops = 0
@@ -110,6 +115,15 @@ def queued_message_ids(account_id: str) -> set:
     evs = [it.event for it in items if str(it.account_id) == str(account_id)]
     evs += [ev for ev in _early.values() if str(ev.get("__account_id")) == str(account_id)]
     return {r[2].get("id") for ev in evs if (r := td.route(ev)) is not None and r[0] == "chat_message"}
+
+
+async def committed(account_id: str, ids: list[int]) -> set[int]:
+    found: set[int] = set()
+    async with get_session() as s:
+        for i in range(0, len(ids), _COMMITTED_CHUNK):
+            found.update((await s.execute(select(Message.message_id).where(
+                Message.account_id == account_id, Message.message_id.in_(ids[i:i + _COMMITTED_CHUNK])))).scalars())
+    return found
 
 
 def _scrape_dropped_dm(account_id: str | None, event: dict) -> None:

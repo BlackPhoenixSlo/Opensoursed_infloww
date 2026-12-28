@@ -1,0 +1,200 @@
+{
+ "success": true,
+ "httpCode": 200,
+ "page_meta": {
+  "total": 3,
+  "per_page": 10,
+  "current_page": 1,
+  "last_page": 1,
+  "from": 1,
+  "to": 3
+ },
+ "transactions": [
+  {
+   "dateKey": "2026-01-02",
+   "transactions": [
+    {
+     "id": "695738aa0000000000000e02",
+     "member": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+      "user_type": "member",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": false,
+      "profile_photo": {
+       "images": {
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+        "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+       },
+       "default": true
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "_membership": {
+       "label": "synthetic label",
+       "id": 0,
+       "bonus": 0,
+       "code": "synthetic code"
+      },
+      "is_online": false
+     },
+     "type": "audio_store",
+     "anonymous": false,
+     "payout": 0.8,
+     "payout_base": 0.8,
+     "charge": 1,
+     "created_at": "2026-01-02T13:22:24.000000Z",
+     "fee": 0.2,
+     "rate": 80,
+     "is_affiliate": false,
+     "is_referral": false,
+     "is_referred": false,
+     "version": 1,
+     "nice_time": 5,
+     "attached_to": {
+      "uid": "00000000-0000-4000-8000-000000000003",
+      "title": "synthetic title",
+      "price": 1,
+      "audio_object": {
+       "src": "https://lcm-cdn2.loyalfans.com/synthetic/item.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+      }
+     }
+    },
+    {
+     "id": "695738aa0000000000000e01",
+     "member": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+      "user_type": "member",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": false,
+      "profile_photo": {
+       "images": {
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+        "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+       },
+       "default": true
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "_membership": {
+       "label": "synthetic label",
+       "id": 0,
+       "bonus": 0,
+       "code": "synthetic code"
+      },
+      "is_online": false
+     },
+     "type": "bundle",
+     "anonymous": false,
+     "payout": 0.8,
+     "payout_base": 0.8,
+     "charge": 1,
+     "created_at": "2026-01-02T13:21:24.000000Z",
+     "fee": 0.2,
+     "rate": 80,
+     "is_affiliate": false,
+     "is_referral": false,
+     "is_referred": false,
+     "version": 1,
+     "nice_time": 5,
+     "attached_to": {
+      "uid": "00000000-0000-4000-8000-000000000002",
+      "title": "synthetic title",
+      "price": 1,
+      "photos": {
+       "total": 1,
+       "photos": [
+        {
+         "images": {
+          "original": "https://lcm-cdn2.loyalfans.com/synthetic/item.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "695738aa0000000000000e00",
+     "member": {
+      "name": "synthetic-user",
+      "display_name": "Synthetic User",
+      "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+      "user_type": "member",
+      "slug": "synthetic-user",
+      "online_activity_at": "2026-01-02 03:04:05",
+      "sensitive_content": false,
+      "profile_photo": {
+       "images": {
+        "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+        "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+        "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+        "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+        "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+        "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+        "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+        "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+       },
+       "default": true
+      },
+      "created_at": {
+       "date": "2026-01-02 03:04:05",
+       "timezone_type": 3,
+       "timezone": "UTC"
+      },
+      "_membership": {
+       "label": "synthetic label",
+       "id": 0,
+       "bonus": 0,
+       "code": "synthetic code"
+      },
+      "is_online": false
+     },
+     "type": "clip_store",
+     "anonymous": false,
+     "payout": 0.8,
+     "payout_base": 0.8,
+     "charge": 1,
+     "created_at": "2026-01-02T13:20:24.000000Z",
+     "fee": 0.2,
+     "rate": 80,
+     "is_affiliate": false,
+     "is_referral": false,
+     "is_referred": false,
+     "version": 1,
+     "nice_time": 5,
+     "attached_to": {
+      "uid": "00000000-0000-4000-8000-000000000001",
+      "title": "synthetic title",
+      "price": 1,
+      "video_object": {
+       "src": "https://lcm-cdn2.loyalfans.com/synthetic/item.jpg?Expires=1767344645&Signature=synthetic&Key-Pair-Id=synthetic"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

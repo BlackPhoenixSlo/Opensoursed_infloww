@@ -27,15 +27,15 @@ def test_assignment_route_preserves_winner_and_rejects_alias(tmp_path, monkeypat
         proxies.upsert({"host": host, "port": 8000, "label": label, "password": "fixture-secret"})
     client = TestClient(app)
     for aid, platform in [("1", "onlyfans"), ("2", "fansly"), ("3", "fanvue"), ("4", "privacy"),
-                          ("5", "onlyfans")]:
+                          ("5", "onlyfans"), ("6", "loyalfans")]:
         accounts.upsert_account(aid, platform=platform)
-    for aid in ("1", "2", "3", "4", "1"):
+    for aid in ("1", "2", "3", "4", "6", "1"):
         assert client.post("/admin/proxies/assign", json={"label": "primary", "account_id": aid}).status_code == 200
     before = proxies.REGISTRY_PATH.read_text()
     response = client.post("/admin/proxies/assign", json={"label": "alias", "account_id": "5"})
     assert response.status_code == 409
     assert "fixture-secret" not in response.text
-    assert json.loads(before)["proxies"][0]["assigned_account_ids"] == ["1", "2", "3", "4"]
+    assert json.loads(before)["proxies"][0]["assigned_account_ids"] == ["1", "2", "3", "4", "6"]
     assert proxies.REGISTRY_PATH.read_text() == before
 
 
@@ -223,7 +223,7 @@ def test_fanvue_official_http_uses_binding_and_fails_closed(tmp_path, monkeypatc
 
 
 def test_required_egress_refuses_missing_binding():
-    for platform in ("onlyfans", "fansly", "privacy"):
+    for platform in ("onlyfans", "fansly", "privacy", "loyalfans"):
         assert isinstance(proxies.egress(proxies.Ok({"proxies": []}), "1", platform=platform), proxies.Refuse)
     assert isinstance(proxies.egress(proxies.Ok({"proxies": []}), "1", platform="fanvue"), proxies.Direct)
 

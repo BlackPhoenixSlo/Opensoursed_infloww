@@ -120,11 +120,11 @@ function noteReload(prev: StaleReloads, ids: string[], at: number): boolean {
   }
 }
 
-function readStamp(now: number): LiveBuild | null {
+function readStamp(now: number): { build: LiveBuild; at: number } | null {
   try {
     const v = JSON.parse(localStorage.getItem(LIVE_KEY) ?? "null") as { id?: unknown; staleReload?: unknown; at?: unknown } | null;
     if (typeof v?.id !== "string" || typeof v.staleReload !== "boolean" || typeof v.at !== "number") return null;
-    return v.at <= now && now - v.at < STALE_FETCH_GAP_MS ? { id: v.id, staleReload: v.staleReload } : null;
+    return v.at <= now && now - v.at < STALE_FETCH_GAP_MS ? { build: { id: v.id, staleReload: v.staleReload }, at: v.at } : null;
   } catch {
     return null;
   }
@@ -167,8 +167,13 @@ export function watchStaleBuild(deps: StaleWatchDeps = {}): () => void {
 
   const latest = async (now: number): Promise<{ build: LiveBuild | null; fresh: boolean }> => {
     if (flagged) return { build: flagged, fresh: false };
-    const shared = readStamp(now);
-    if (shared) return { build: shared, fresh: false };
+    if (now - askedAt >= STALE_FETCH_GAP_MS || !lastAnswer) {
+      const shared = readStamp(now);
+      if (shared) {
+        askedAt = shared.at;
+        lastAnswer = shared.build;
+      }
+    }
     if (now - askedAt < STALE_FETCH_GAP_MS) return { build: lastAnswer, fresh: false };
     return { build: await ask(now), fresh: true };
   };
@@ -188,7 +193,7 @@ export function watchStaleBuild(deps: StaleWatchDeps = {}): () => void {
     try {
       const first = await latest(Date.now());
       let build = first.build;
-      if (stopped || !build) return;
+      if (stopped || !build || build.id === mine) return;
       let now = Date.now();
       const reloaded = readReloads();
       let verdict = judge(build, reloaded, now);

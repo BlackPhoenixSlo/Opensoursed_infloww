@@ -7,11 +7,15 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import gate
 from blank import SW_PATTERNS, blank_web_pages, freeze_tracked
 from gate import (API_ORIGIN, STALE_AFTER, SW_FROZEN, WATCH_POLL, Conn, _worker_fetch_runs_in_parent_page,
                   apply_verdict, arm_stub, auto_attach, connect, decide, gate_alive,
-                  is_stale, known_identities, log_event, read_beat, read_ports, redact_path,
+                  is_stale, known_identities, log_event, profile_owner, read_beat, read_ports, redact_path,
                   request_line, session_dir, sw_where, write_json)
+from audit import read_records
+from policy import in_thread, proved_fan
+from store import session_accounts
 
 
 class Backstop:
@@ -23,6 +27,7 @@ class Backstop:
         self.by_tid: dict[str, str] = {}
         self.types: dict[str, str] = {}
         self.deny_all = False
+        self.own_fan: dict = {}
         self.sw_pending: set[str] = set()
         self.sw_failed = False
         self.wrote_halt = False
@@ -35,6 +40,12 @@ class Backstop:
     @property
     def sdir(self) -> Path | None:
         return session_dir(self.root, self.session) if self.session else None
+
+    def fan_for(self, url: str) -> dict:
+        if not (self.own_fan and self.sdir and in_thread(gate.SITE, url)):
+            return {}
+        obs, bad = read_records(self.sdir / "unread.jsonl")
+        return proved_fan(self.own_fan, [] if bad else obs)
 
     def on_event(self, msg: dict) -> None:
         handler = {"Target.attachedToTarget": self.arm, "Target.detachedFromTarget": self.detached,
@@ -100,13 +111,14 @@ class Backstop:
         rid, req = p["requestId"], p.get("request") or {}
         sw = self.types.get(sid) == "service_worker"
         v = SW_FROZEN if sw else decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
-                                        self.deny_all, self.api_origin)
+                                        self.deny_all, self.api_origin, self.fan_for(req.get("url", "")),
+                                        profile_owner(self.sdir, req.get("url", ""), self.api_origin))
         if v.halt:
             self.deny_all = True
             self.trip_reason = self.trip_reason or f"watchdog backstop: {v.reason}"
         await apply_verdict(self.conn, sid, rid, req, v)
         sdir = self.sdir
-        if v.action == "continue" or sdir is None:
+        if v.decision == "continued" or sdir is None:
             return
         ids = known_identities(self.root)
         line = request_line(time.time(), self.session, self.types.get(sid, "?"), req,
@@ -160,6 +172,7 @@ async def watch(port: int, root: Path) -> int:
         if seen is None:
             seen = backstop.session = ports["session"]
             backstop.api_origin = (ports.get("api_origin") or API_ORIGIN).rstrip("/")
+            backstop.own_fan = session_accounts(session_dir(root, seen)).get("own_fan") or {}
             backstop.flush_sw_failed()
         sdir = session_dir(root, seen)
         ports_seen_at = ports_seen_at or now

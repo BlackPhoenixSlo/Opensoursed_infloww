@@ -18,7 +18,7 @@ from sqlalchemy import select
 import fansly_backend
 from db.engine import get_session
 from db.models import Transaction
-from revenue_tick import TickResult, mark_scanned
+from revenue_tick import TickResult, UnbookedReceipt, mark_scanned
 from fansly_client import FanslyAPIError
 from fansly_shim import _BANKING_SET
 
@@ -145,7 +145,8 @@ async def run_one_tick(account_id: str) -> TickResult:
         level = logging.WARNING if dropped else logging.INFO
         log.log(level, "fansly_revenue_unbanked_seen account=%s counts=%s",
                 account_id, json.dumps(seen, sort_keys=True))
-    uncounted = [(_occurred_at(at), _UNCOUNTED.get(key, "unreadable")) for key, at in unbanked if key not in _GIFT_CODE_FREE_TRIALS]
+    uncounted = [UnbookedReceipt(_occurred_at(at), _UNCOUNTED.get(key, "unreadable"))
+                 for key, at in unbanked if key not in _GIFT_CODE_FREE_TRIALS]
     if not sales:
         await mark_scanned(account_id, inserted=0, uncounted=uncounted)
         return TickResult(rows_inserted=0)

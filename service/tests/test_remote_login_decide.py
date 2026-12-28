@@ -64,6 +64,22 @@ def case_otp_prompt() -> None:
     assert login_step(Drive(T - 0.5), Poll(T, otp=True, shown=STATE_OTP), 0.3) == (Drive(), AskAgain(OTP_REJECTED))
 
 
+def case_a_second_code_step_is_not_a_refused_first_code() -> None:
+    v = OTP_VERIFY_S
+    asks_next = "OnlyFans asks for one more code — enter it here or in the live view"
+    for sent, shown, code_refused, eff in [
+        (T - 3, STATE_TYPING, False, Show(STATE_OTP, asks_next)),
+        (T - 3, STATE_TYPING, True, Show(STATE_OTP, OTP_REJECTED)),
+        (T - 3, STATE_TYPING, None, Show(STATE_OTP, OTP_REJECTED)),
+        (T - v, STATE_OTP, False, AskAgain(asks_next)),
+        (T - v, STATE_OTP, True, AskAgain(OTP_REJECTED)),
+        (T - v, STATE_OTP, None, AskAgain(OTP_REJECTED)),
+        (None, STATE_TYPING, False, Show(STATE_OTP, OTP_ASK)),
+    ]:
+        got = login_step(Drive(sent), Poll(T, otp=True, shown=shown, code_refused=code_refused))
+        assert got == (Drive(None), eff), (sent, shown, code_refused, got)
+
+
 def case_typed() -> None:
     for st in (Drive(), Drive(T - 20)):
         assert login_step(st, Typed(True, T)) == (Drive(T), Idle())

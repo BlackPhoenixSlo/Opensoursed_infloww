@@ -42,15 +42,27 @@ if (outer) {
   Object.defineProperty(inner, "adoptedStyleSheets", {value: [{cssRules: [{cssText: "nav { color: red; }"}]}]});
   d.querySelector("x-closed").attachShadow({mode: "closed"}).innerHTML = "<p>closed content</p>";
 }
+const sheets = () => {
+  d.head.insertAdjacentHTML("beforeend", process.argv[5]);
+  Object.defineProperty(d.body.appendChild(d.createElement("form")), "matches", {value: "an input named matches"});
+  outer.shadowRoot.append(Object.assign(d.createElement("link"), {rel: "stylesheet", href: "css/shadow.css"}));
+  return w.eval(snapJs).sheets;
+};
 const before = built;
 const snap = w.eval(snapJs);
 console.log(JSON.stringify({plain: JSON.parse(plain), snap, outer: d.documentElement.outerHTML,
-                            upgraded: built - before}));
+                            upgraded: built - before, sheets: sheets()}));
 """
 
 SHADOW_PAGE = ('<!DOCTYPE html><html><head><script src="https://fansly.com/main.3f9a2c1d.js"></script></head>'
                '<body style="background:#fff"><x-outer><span slot="s">light text</span></x-outer>'
                '<x-closed></x-closed><canvas></canvas><iframe></iframe></body></html>')
+
+SHEET_LINKS = ('<base href="https://www.loyalfans.com/">'
+               '<link rel="stylesheet" href="https://FONTS.googleapis.com:443/css?family=Open Sans#x">'
+               '<link rel="preload stylesheet" href="css/lazy.css?v=2"><link rel="stylesheet" href="off.css" disabled>'
+               '<link rel="stylesheet" href="data:text/css,a"><link rel="stylesheet"><link rel="preload" href="b.css">'
+               '<template><link rel="stylesheet" href="inert.css"></template>')
 
 
 def snapshot_js_table(fails):
@@ -60,7 +72,7 @@ def snapshot_js_table(fails):
         return
     with tempfile.NamedTemporaryFile("w", suffix=".cjs", dir=TMP.name, delete=False) as f:
         f.write(SNAPSHOT_HARNESS)
-    p = subprocess.run([node, f.name, str(JSDOM), drive.SNAPSHOT_JS, SHADOW_PAGE],
+    p = subprocess.run([node, f.name, str(JSDOM), drive.SNAPSHOT_JS, SHADOW_PAGE, SHEET_LINKS],
                        capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
         fails.append(f"snapshot_js harness failed: {p.stderr[-400:]}")
@@ -82,6 +94,9 @@ def snapshot_js_table(fails):
     check("closed content" not in snap["html"] and "<x-closed></x-closed>" in snap["html"],
           f"a closed root's content is never guessed: {snap['html']}", fails)
     check(snap["shadow_roots"] == 2, f"open roots counted through nesting: {snap['shadow_roots']}", fails)
+    check(out.get("sheets") == ["https://fonts.googleapis.com/css?family=Open%20Sans", "https://www.loyalfans.com/css/lazy.css?v=2",
+                                "https://www.loyalfans.com/css/shadow.css"],
+          f"the browser's own urls of the enabled stylesheets, shadow roots included: {out.get('sheets')}", fails)
     check(out["upgraded"] == 0, f"serialising runs no custom element constructor: {out['upgraded']}", fails)
     print("snapshot: open shadow roots as nested declarative templates, light DOM in place, closed never read")
 
@@ -141,13 +156,14 @@ const {JSDOM} = require(process.argv[2]);
 const exprs = JSON.parse(process.argv[3]);
 const dom = new JSDOM('<!DOCTYPE html><html><body><button class="b">Light</button><x-host></x-host>' +
   '<x-closed></x-closed><button class="h" data-hidden>Hidden</button><button class="v" data-hidden>V hidden</button>' +
-  '<button class="v">V shown</button><div class="cover"></div></body></html>', {runScripts: "outside-only"});
+  '<button class="v">V shown</button><p class="h2"></p><div class="cover"></div></body></html>', {runScripts: "outside-only"});
 const w = dom.window, d = w.document;
 const hidden = e => e === d.body || e.hasAttribute("data-hidden");
 w.Element.prototype.getClientRects = function () { return hidden(this) ? [] : [{width: 10, height: 10}]; };
 w.Element.prototype.getBoundingClientRect = function () {
   return hidden(this) ? {left: 0, top: 0, width: 0, height: 0} : {left: 5, top: 5, width: 10, height: 10}; };
-w.Element.prototype.scrollIntoView = function () {};
+let after = null, moves = [];
+w.Element.prototype.scrollIntoView = function (o) { moves.push(o.block); if (o.block === after) hit = this; };
 Object.defineProperty(w.HTMLElement.prototype, "innerText", {get() { return this.textContent; }});
 const host = d.querySelector("x-host").attachShadow({mode: "open"});
 host.innerHTML = '<button class="b f" aria-label="Filters">F1</button><x-nested></x-nested>';
@@ -161,7 +177,9 @@ const retarget = (root) => { let n = hit; while (n && n.getRootNode() !== root) 
 d.elementFromPoint = () => retarget(d);
 w.ShadowRoot.prototype.elementFromPoint = function () { return retarget(this); };
 const out = {};
-for (const [k, [js, at]] of Object.entries(exprs)) { hit = at && find(d, at); out[k] = w.eval(js); }
+for (const [k, [js, at]] of Object.entries(exprs)) {
+  after = at && at.after; hit = at && !after && find(d, at); moves = []; out[k] = w.eval(js);
+  if (after) out[k].moves = moves; }
 console.log(JSON.stringify(out));
 """
 
@@ -178,6 +196,7 @@ def deep_query_table(fails):
               "click host, hit in its shadow": ("x-host", ".only-deep"), "click nothing at the centre": (".b", None),
               "click first covered, later clear": (".b", ".f")}
     exprs = {k: (drive.tclick_js(sel), at) for k, (sel, at) in clicks.items()}
+    exprs |= {f"scroll {m}": (drive.tclick_js(".h2"), {"after": m}) for m in ("nearest", "center", "never")}
     exprs |= {k: (js, None) for k, js in {
         "wait nested": drive.wait_js(".only-deep"), "wait hidden": drive.wait_js(".h"),
         "wait body": drive.wait_js("body"), "wait html": drive.wait_js("html"),
@@ -206,6 +225,9 @@ def deep_query_table(fails):
                    "click covered": False, "click host, hit in its shadow": True,
                    "click nothing at the centre": False, "click first covered, later clear": True},
           f"tclick: the centre hit is the target or inside it through shadow roots, else not: {hits}", fails)
+    moves = {m: ((got[f"scroll {m}"] or {}).get("hit"), (got[f"scroll {m}"] or {}).get("moves")) for m in ("nearest", "center", "never")}
+    check(moves["nearest"] == (True, ["nearest"]) and moves["center"] == (True, ["nearest", "center"]) and moves["never"][0] is False,
+          f"tclick scrolls only a covered target, to the edge first, then to the middle: {moves}", fails)
     waits = {k: got[k] for k in exprs if k.startswith("wait")}
     check(waits == {"wait nested": True, "wait hidden": False, "wait body": True, "wait html": True,
                     "wait closed": False},

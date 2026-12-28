@@ -87,6 +87,7 @@ _IMG_CACHE_BUDGET_BYTES = 2 * 1024 * 1024 * 1024
 # private: a Creator's media is kept by the browser, never by a shared cache.
 _CACHE_CONTROL = "private, max-age=604800, stale-while-revalidate=86400, immutable"
 _NO_STORE = "private, no-store"
+_WRONG_ACCOUNT = "host not allowed for this account"
 IMG_RESIGN = "img_resign"
 _img_cache_hits: int = 0
 _img_cache_misses: int = 0
@@ -397,6 +398,19 @@ def admin_streams() -> dict:
     }
 
 
+def _own_media_only(request: Request, account: str | None) -> bool:
+    aid = account or request.headers.get("x-account-id") or getattr(request, "query_params", {}).get("account_id")
+    return bool(aid) and platforms.own_media_only(aid)
+
+
+def _log_name(u: str) -> str:
+    return "signed picture" if platforms.names_secret_media(u) else u[:120]
+
+
+def _warn(what: str, u: str) -> None:
+    log.warning("%s (u=%s)", what, _log_name(u), exc_info=not platforms.names_secret_media(u))
+
+
 @router.get("/img")
 async def proxy_image(
     request: Request,
@@ -431,12 +445,14 @@ async def proxy_image(
 
     direct = bool(_DIRECT_CDN_HOST.fullmatch(host))
     account = None if direct else await run_in_threadpool(_gate_request_account, request)
+    if not media and _own_media_only(request, account):
+        raise HTTPException(status_code=400, detail=_WRONG_ACCOUNT)
     client = None
     scope = ""
     if media:
         client = await run_in_threadpool(_get_client, request)
         if not isinstance(client, media.Shim):
-            raise HTTPException(status_code=400, detail="host not allowed for this account")
+            raise HTTPException(status_code=400, detail=_WRONG_ACCOUNT)
         account = client.account_id
         if host == media.AUTH_HOST:
             scope = f"{client.account_id}?{parsed.query}"
@@ -455,6 +471,8 @@ async def proxy_image(
             http, timeout_s = _DIRECT_HTTP, DEFAULT_TIMEOUT_S
         else:
             client = await run_in_threadpool(_get_client, request)
+            if platforms.own_media_client(client):
+                raise HTTPException(status_code=400, detail=_WRONG_ACCOUNT)
             http, timeout_s = client.http, client.timeout_s
         fetch_sync = functools.partial(http.get, timeout=timeout_s, stream=True)
     resign_aid = str(getattr(client, "account_id", "") or "")
@@ -470,7 +488,7 @@ async def proxy_image(
         upstream_headers["Range"] = range_hdr
 
     held = admission.VIDEO_STREAM if range_hdr else admission.IMG_FETCH
-    if not await held.enter_async(u[:80]):
+    if not await held.enter_async(_log_name(u)[:80]):
         raise HTTPException(
             status_code=503,
             detail=f"too many {held.name} requests in flight; retry shortly",
@@ -478,6 +496,7 @@ async def proxy_image(
 
     # The slot is held by this frame until the StreamingResponse; a leaked slot drains the lane to zero and rejects forever, and the unwind closes the upstream response (an unclosed 403 holds its socket).
     slot = _SlotOnce(held)
+    hash_aid = "" if platforms.names_secret_media(u) else request.headers.get("x-account-id") or ""
     r = None
     try:
         # Re-read inside the slot: a herd of tiles on one media all miss and queue, and would each pay an OF round-trip for bytes the first waiter wrote.
@@ -521,12 +540,12 @@ async def proxy_image(
                 stale, r = r, None
                 return await run_in_threadpool(
                     _buffer_or_stream_webp, stale, u, slot,
-                    account_id_hdr=request.headers.get("x-account-id") or "",
+                    account_id_hdr=hash_aid,
                     account=account, scope=scope, width=width, fit=fit, advertised=advertised,
                 )
         return _stream_upstream(
             r, u, slot, range_hdr,
-            account_id_hdr=request.headers.get("x-account-id") or "", account=account, scope=scope)
+            account_id_hdr=hash_aid, account=account, scope=scope)
     except BaseException:
         try:
             # Default executor, NOT the anyio pool: a token-needing close while the slot is held is a deadlock cycle; closing a streamed response joins its thread, a cancelled frame cannot await.
@@ -782,7 +801,7 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
             aborted = True
         except Exception:
             aborted = True
-            log.warning("upstream stream error mid-flight (u=%s)", u[:120], exc_info=True)
+            _warn("upstream stream error mid-flight", u)
         finally:
             if aborted:
                 _img_total_aborted += 1
@@ -795,7 +814,7 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
                 try:
                     _img_cache_write(u, ct, bytes(local_buf), account, scope)
                 except Exception:
-                    log.warning("img cache write failed (u=%s)", u[:120], exc_info=True)
+                    _warn("img cache write failed", u)
             held.exit()
 
     return StreamingResponse(

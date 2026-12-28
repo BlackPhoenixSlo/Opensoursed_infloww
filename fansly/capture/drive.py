@@ -25,6 +25,8 @@ Mirror capture verbs (refused unless `gate.py run` holds a fresh armed gate on P
   drive.py wait [--gone] <sel> [--timeout s]
   drive.py save <id> --state <page|name> --opener <sel> --settled <sel> [--reset-key K --reset-gone <sel>]
                                               [--settle-cap s] [--no-settle]
+  drive.py theme <dark|light>                 the site's own theme, set in the page only
+  drive.py size <desktop|phone>               the rig window; LoyalFans draws other controls below 1280 px
   drive.py assets                             CSS, fonts, SVG of the tab into static/
   drive.py skip <id> --reason <text> --tried <sel> [<sel> ...]
 
@@ -55,9 +57,11 @@ import sites
 import store
 from secret_mask import mask_text
 from audit import read_records
-from mirror import WEB_ORIGIN, fill, load_plan, passed_sessions, read_audits, url_matches
+from mirror import FONT_EXTS, WEB_ORIGIN, asset_gaps, fill, load_plan, passed_sessions, read_audits, url_matches
+from policy import hidden_path, plain_path, proved_fan
+from record import mask_text as mask_secrets
 
-MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip"})
+MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip", "theme", "size"})
 SESSION_VERBS = MIRROR_VERBS | {"nav", "list", "shot", "links", "text", "probe"}
 KEYS = {"Escape": 27, "Tab": 9, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
 
@@ -84,7 +88,7 @@ def guard(port, verb: str, root: Path, now: float):
     if ports is None:
         if port == gate.SITE.capture_port:
             return f"no armed gate on :{port}, the creator capture port: every verb needs gate.py run", None
-        if fail_closed() or verb in MIRROR_VERBS:
+        if fail_closed() or (gate.SITE.strict and verb != "list") or verb in MIRROR_VERBS:
             return f"no armed gate on :{port}: {verb} needs gate.py run", None
         return None, None
     if verb not in SESSION_VERBS:
@@ -136,20 +140,60 @@ def thread_refused(group_id: str, unread_obs: list) -> bool:
     return not thread_allowed(group_id, unread_obs) or (fail_closed() and not fence_open(unread_obs))
 
 
-def nav_refusal(url: str, unread_obs: list, bad: int = 0):
+def chat_page(path: str) -> bool:
+    prefix = gate.SITE.thread_prefix
+    plain = plain_path(path).lower()
+    if gate.SITE.thread_pages and any(c in plain for c in ";()"):
+        return True
+    segs = [x for x in plain.split("/") if x]
+    return len(segs) > len(prefix) and tuple(segs[:len(prefix)]) == prefix
+
+
+def own_chat_page(url: str, own_fan: dict | None) -> bool:
+    site = gate.SITE
+    return bool(own_fan) and url in {f"{site.web_origin}{p}/{own_fan['slug']}" for p in site.thread_pages}
+
+
+def stray_chat(url: str, own_fan: dict | None) -> bool:
+    return chat_page(urllib.parse.urlsplit(url).path) and not (
+        gate.SITE.thread_verifiable and own_chat_page(url.partition("?")[0].partition("#")[0], own_fan))
+
+
+def own_chat_refusal(own_fan: dict, unread_obs: list, bad: int = 0):
+    if bad:
+        return unread_refusal(bad, "")
+    if "slug" not in proved_fan(own_fan, unread_obs):
+        return ("no inbox row of this session ties that handle to our own fan; "
+                f"nav /{'/'.join(gate.SITE.thread_prefix)} first")
+    whole = max((i for i, o in enumerate(unread_obs) if o.get("partial") is False), default=None)
+    seen = unread_obs[whole:] if whole is not None else []
+    if (seen and thread_allowed(own_fan["uid"], seen[:1])
+            and all(o.get("dropped") == 0 and (o.get("groups") or {}).get(own_fan["uid"], 0) == 0 for o in seen)):
+        return None
+    return ("our own fan's chat is not at zero unread in the gate's latest whole-inbox observation; "
+            f"nav /{'/'.join(gate.SITE.thread_prefix)} first")
+
+
+def nav_refusal(url: str, unread_obs: list, bad: int = 0, own_fan: dict | None = None):
     s = urllib.parse.urlsplit((url or "").strip())
     site = gate.SITE
     if f"{s.scheme}://{s.netloc}".lower() != site.web_origin:
         return f"nav under the gate goes to {site.web_origin} only, not {s.scheme}://{s.netloc.rpartition('@')[2]}"
-    if gate.hidden_path(s.path):
+    if hidden_path(s.path):
         return f"nav refused: {HIDDEN_PATH}"
-    segs = gate.plain_path(s.path).split("/")[1:]
+    segs = plain_path(s.path).split("/")[1:]
     prefix = site.thread_prefix
+    if site.thread_pages and any(c in plain_path(s.path) for c in ";()"):
+        return "nav refused: the site's router reads ; and ( ) as more routes, which can hide a chat"
     if not prefix:
         return f"{site.name} navigation is refused until its thread route is configured"
     if tuple(x.lower() for x in segs[:len(prefix)]) != prefix:
         return None
     root = "/".join(prefix)
+    if site.thread_pages and site.thread_verifiable and chat_page(s.path):
+        if not own_chat_page(url.strip(), own_fan):
+            return f"only our own fan's chat opens on {site.name}, by its plain address"
+        return own_chat_refusal(own_fan, unread_obs, bad)
     if site.thread_query and len(segs) == len(prefix):
         chats = urllib.parse.parse_qs(s.query).get(site.thread_query, [])
         if chats and not site.thread_verifiable:
@@ -178,7 +222,7 @@ def plan_thread_query(entry):
 
 
 def click_verb(cmd: str, a):
-    if not fail_closed():
+    if not (fail_closed() or gate.SITE.thread_pages):
         return None
     if cmd in ("tclick", "key"):
         return cmd
@@ -187,19 +231,40 @@ def click_verb(cmd: str, a):
     return None
 
 
-def click_refusal(verb: str, tab_url, unread_obs: list, bad: int = 0):
+def click_refusal(verb: str, tab_url, unread_obs: list, bad: int = 0, own_fan: dict | None = None):
     if not isinstance(tab_url, str):
         return f"{verb} refused: the tab url could not be read"
     path = urllib.parse.urlsplit(tab_url).path
-    if gate.hidden_path(path):
+    if hidden_path(path):
         return f"{verb} refused: {HIDDEN_PATH}"
+    if gate.SITE.thread_pages and stray_chat(tab_url, own_fan):
+        return f"{verb} refused: the tab is on a chat that is not our own fan's"
     prefix = gate.SITE.thread_prefix
-    if tuple(x.lower() for x in gate.plain_path(path).split("/")[1:1 + len(prefix)]) != prefix:
+    if tuple(x.lower() for x in plain_path(path).split("/")[1:1 + len(prefix)]) != prefix:
         return None
+    if gate.SITE.thread_pages:
+        return f"{verb} refused: {unread_refusal(bad, '')}" if bad else None
     if fence_open(unread_obs):
         return None
     return unread_refusal(bad, f"{verb} under the thread root /{'/'.join(prefix)} needs every chat at zero unread "
                                "in the gate's latest unread observation")
+
+
+def target_refusal(at: dict, tab_url):
+    if not isinstance(tab_url, str) or not isinstance(at.get("links"), list):
+        return "the click target could not be read"
+    for href in at["links"]:
+        path = urllib.parse.urlsplit(urllib.parse.urljoin(tab_url, str(href))).path
+        if hidden_path(path) or chat_page(path):
+            return "the click target links to a chat; a chat opens only by nav"
+    if at.get("in_chats") is not False:
+        return "the click target sits in a list of chats"
+    site, segs = gate.SITE, plain_path(urllib.parse.urlsplit(tab_url).path).lower().split("/")[1:]
+    if tuple(segs[:len(site.thread_prefix)]) != site.thread_prefix:
+        return None
+    if not site.inbox_list:
+        return f"{site.name}'s inbox list is not known yet (sites.py inbox_list), so a click could open a chat"
+    return None if at.get("inbox_seen") is True else "the inbox list is not on the page, so a click could open a chat"
 
 
 def _redirected(tab_url: str, last_nav) -> bool:
@@ -213,7 +278,7 @@ LOGIN_ROUTES = ("/login", "/signin", "/sign-in")
 
 
 def out_route(path: str):
-    low = gate.plain_path(path).lower()
+    low = plain_path(path).lower()
     return next((r for r in (*gate.SITE.out_routes, *LOGIN_ROUTES) if low == r.lower() or low.startswith(r.lower() + "/")),
                 None)
 
@@ -238,8 +303,33 @@ def save_allowed(entry, tab_url: str, last_nav, identities=()):
     return f"the tab is on {where}, not {want}"
 
 
-def theme_refusal(theme: str):
-    return None if theme == "light" else f"the page shows theme {theme!r}; capture is light only"
+def row_theme(entry) -> str:
+    return "dark" if gate.SITE.dark_key and entry.get("variant") == "dark" else "light"
+
+
+def theme_refusal(theme: str, want: str = "light"):
+    if theme == want:
+        return None
+    return f"the page shows theme {theme!r}; " + ("capture is light only" if want == "light" else "this row is dark only")
+
+
+WINDOWS = {"desktop": (1440, 980), "phone": (500, 980)}
+
+
+def width_refusal(width, entry):
+    if not gate.SITE.strict:
+        return None
+    phone = entry.get("variant") == "phone"
+    if isinstance(width, (int, float)) and (width < 768 if phone else width >= 1280):
+        return None
+    return f"the page is {width!r} px wide; this row needs size {'phone' if phone else 'desktop'}"
+
+
+def theme_js(key: str, theme: str) -> str:
+    dark = json.dumps(theme == "dark")
+    return (f"(()=>{{localStorage.setItem({json.dumps(key)},{json.dumps(theme)});"
+            f"document.body.classList.toggle('darkMode',{dark});"
+            f"document.documentElement.classList.toggle('dark',{dark});return true;}})()")
 
 
 def key_refusal(key: str):
@@ -268,7 +358,6 @@ def asset_file(url: str) -> str:
     return "/".join(["static", host, *segs])
 
 
-FONT_EXTS = (".woff2", ".woff", ".ttf", ".otf")
 _CSS_URL = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.S)
 
 
@@ -283,7 +372,8 @@ def css_font_urls(css: str, base: str) -> list[str]:
 
 
 def save_args_refusal(entry, a):
-    if entry["kind"] == "state" and not a.reset_gone:
+    whole_page = row_theme(entry) == "dark" or gate.SITE.strict and entry.get("variant") == "phone"
+    if entry["kind"] == "state" and not a.reset_gone and not whole_page:
         return f"save {a.id}: a State needs --reset-key or --reset-click, and --reset-gone"
     return key_refusal(a.reset_key) if a.reset_key else None
 
@@ -295,7 +385,7 @@ def save_meta(entry, a, tab_url: str, last_nav, snap: dict, session: str, now: f
             if a.reset_gone else None,
             "bundle_hash": snap["bundle_hash"], "theme": snap["theme"], "session": session,
             "canvases": snap["canvases"], "shadow_roots": snap["shadow_roots"], "iframes": snap["iframes"],
-            "saved_at": now}
+            "saved_at": now, **({"sheets": snap.get("sheets")} if gate.SITE.strict else {})}
 
 
 TOKEN_PLACEHOLDER = "capture-token-removed"
@@ -448,7 +538,7 @@ async def evaluate(ws, mid: int, expr: str):
 
 def bundle_hash(assets: list, web_origin: str = WEB_ORIGIN) -> str:
     for src in assets:
-        if m := re.search(r"/main[.-]([0-9a-f]{6,})(?:[.-][^/]*)?$", urllib.parse.urlsplit(src).path):
+        if m := re.search(r"/main[.-]([0-9a-f]{6,}|[A-Z2-7]{8})(?:[.-][^/]*)?$", urllib.parse.urlsplit(src).path):
             return m.group(1)
     host = urllib.parse.urlsplit(web_origin).hostname
     builds = {v for src in assets if urllib.parse.urlsplit(src).hostname == host
@@ -463,8 +553,11 @@ SNAPSHOT_JS = """(() => {
   const bg = rgb(document.body) || rgb(document.documentElement) || [255, 255, 255];
   const inert = document.implementation.createHTMLDocument('');
   let shadow = 0;
+  const sheets = [];
   const copy = node => {
     const c = inert.importNode(node, false);
+    if (node instanceof HTMLLinkElement && node.isConnected && node.matches('link[rel~=stylesheet]:not([disabled])')
+        && node.href && !node.href.startsWith('data:')) sheets.push(node.href.split('#')[0]);
     const root = node.nodeType === 1 && node.shadowRoot;
     if (root) {
       shadow++;
@@ -487,7 +580,7 @@ SNAPSHOT_JS = """(() => {
     [...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.href)).filter(Boolean);
   return {html: dt + html,
           theme: (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]) / 255 >= 0.5 ? 'light' : 'dark',
-          assets, canvases: document.querySelectorAll('canvas').length,
+          width: innerWidth, assets, sheets, canvases: document.querySelectorAll('canvas').length,
           shadow_roots: shadow, iframes: document.querySelectorAll('iframe').length};
 })()"""
 
@@ -604,6 +697,10 @@ def _verb_args(cmd: str, rest: list):
         ap.add_argument("--tried", nargs="+", required=True)
     elif cmd in ("tclick", "key"):
         ap.add_argument("arg")
+    elif cmd == "theme":
+        ap.add_argument("theme", choices=("dark", "light"))
+    elif cmd == "size":
+        ap.add_argument("size", choices=tuple(WINDOWS))
     return ap.parse_args(rest)
 
 
@@ -613,8 +710,8 @@ def _plan_entry(entry_id: str, root: Path):
     if entry is None:
         return None
     creator = next((i for i in store.known_identities(root) if i.get("role") == "creator"), {})
-    return {**entry, "template": entry["url"],
-            "url": fill(entry["url"], {"username": creator.get("username")} if creator else {})}
+    values = {"username": creator.get("username")} if creator else {}
+    return {**entry, "template": entry["url"], "url": fill(entry["url"], values)}
 
 
 def cmd_skip(a, root: Path, session: str) -> int:
@@ -647,15 +744,31 @@ def wait_js(selector: str) -> str:
     return deep_js(selector, "return deep(sel,true).some(vis);")
 
 
+def _chat_target_js() -> str:
+    site = gate.SITE
+    if not site.thread_pages:
+        return ""
+    lists = ",".join(filter(None, [*site.chat_lists, site.inbox_list])) or ":not(*)"
+    return ("const links=[];let c=false;for(let p=h;p;p=p.parentNode||p.host||null){if(!p.matches)continue;"
+            "if(p.hasAttribute('href')){let u=p.getAttribute('href');try{u=new URL(u,document.baseURI).href;}catch(e){}"
+            "links.push(u);}"
+            f"if(p.matches({json.dumps(lists)}))c=true;}}"
+            f"const seen=deep({json.dumps(site.inbox_list or ':not(*)')},true).length>0;")
+
+
 def tclick_js(selector: str) -> str:
+    chats = _chat_target_js()
     return deep_js(selector, "const sized=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0"
-                             "&&e.getClientRects().length>0;};const at=e=>{"
-                             "e.scrollIntoView({block:'center',inline:'center'});const r=e.getBoundingClientRect();"
+                             "&&e.getClientRects().length>0;};const aim=(e,move)=>{"
+                             "if(move)e.scrollIntoView({block:move,inline:move});const r=e.getBoundingClientRect();"
                              "const x=r.left+r.width/2,y=r.top+r.height/2;let h=document.elementFromPoint(x,y);"
                              "while(h&&h.shadowRoot){const i=h.shadowRoot.elementFromPoint(x,y);if(!i||i===h)break;h=i;}"
                              "let n=h;while(n&&n!==e)n=n.parentNode||n.host||null;"
+                             + chats +
                              "return {x,y,hit:n===e,by:h?h.tagName:'',"
+                             + ("links,in_chats:c,inbox_seen:seen," if chats else "") +
                              "label:(e.innerText||e.getAttribute('aria-label')||e.tagName).slice(0,40)};};"
+                             "const at=e=>{let p;for(const m of ['','nearest','center'])if((p=aim(e,m)).hit)break;return p;};"
                              "const all=deep(sel,true).filter(sized);if(!all.length)return null;"
                              "for(const e of all){const p=at(e);if(p.hit)return p;}return at(all[0]);")
 
@@ -681,6 +794,7 @@ LINKS_JS = deep_js('a,button,[role="button"],[role="tab"]',
                    "return out;")
 
 
+CLICK_LANDS = 1.0
 SETTLE_WINDOW = 1.0
 SETTLE_KEYS = frozenset({"net", "skeletons", "text_len", "text_hash"})
 
@@ -773,20 +887,41 @@ async def tclick(ws, selector: str, recheck):
         raise ClickRefused(f"{at.get('label')!r} is covered or hidden at its centre; {at.get('by') or 'nothing'} would get the click")
     if r := await recheck():
         raise ClickRefused(r)
+    before = await evaluate(ws, 47, "location.href") if gate.SITE.thread_pages else None
+    if gate.SITE.thread_pages and (r := target_refusal(at, before)):
+        raise ClickRefused(r)
     # Chrome drops synthetic clicks on a background tab; the rig keeps many tabs open.
     await call(ws, 46, "Page.bringToFront")
     base = {"x": at["x"], "y": at["y"], "button": "left", "clickCount": 1}
     await call(ws, 43, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": at["x"], "y": at["y"]})
     await call(ws, 44, "Input.dispatchMouseEvent", {"type": "mousePressed", **base})
     await call(ws, 45, "Input.dispatchMouseEvent", {"type": "mouseReleased", **base})
+    if gate.SITE.thread_pages:
+        await asyncio.sleep(CLICK_LANDS)
+        after = await evaluate(ws, 48, "location.href")
+        if not isinstance(after, str) or after != before and chat_page(urllib.parse.urlsplit(after).path):
+            await leave_chat(ws)
+            raise ClickRefused("the click opened a chat; the tab was sent back to the home page")
     return at["label"]
+
+
+async def leave_chat(ws) -> None:
+    await call(ws, 49, "Page.navigate", {"url": gate.SITE.web_origin + "/"})
+
+
+def _proved_refusal(sdir: Path):
+    ids = store.read_json(sdir / "identities.json") or []
+    if len(ids) != 1:
+        return f"the session saw {len(ids)} different identities" if ids else "no proved identity in this session yet"
+    return None
 
 
 async def reset_state(ws, a, sdir: Path) -> bool:
     verb = click_verb("save", a)
 
     async def refusal():
-        return verb and click_refusal(verb, await evaluate(ws, 53, "location.href"), *read_unread(sdir / "unread.jsonl"))
+        return verb and click_refusal(verb, await evaluate(ws, 53, "location.href"), *read_unread(sdir / "unread.jsonl"),
+                                      store.session_accounts(sdir).get("own_fan"))
     if r := await refusal():
         print(f"refused: reset {r}", file=sys.stderr)
         return False
@@ -804,10 +939,17 @@ async def reset_state(ws, a, sdir: Path) -> bool:
 
 async def cmd_save(ws, a, root: Path, session: str) -> int:
     sid = strip_tokens(a.id)
+    sdir = store.session_dir(root, session)
+    if gate.SITE.strict and (r := _proved_refusal(sdir)):
+        return _refuse(f"save {sid}: {r}")
     entry = _plan_entry(a.id, root)
+    own_fan = store.session_accounts(sdir).get("own_fan")
+    if entry and own_fan and entry["url"].rpartition("/")[0] in gate.SITE.thread_pages:
+        entry = {**entry, "url": fill(entry["url"], {"slug": own_fan["slug"]})}
     if entry and "{username}" in entry["url"]:
         return _refuse("the creator username is not read yet; open a page so /account/me is seen")
-    sdir = store.session_dir(root, session)
+    if entry and gate.SITE.thread_pages and "{slug}" in entry["url"] and chat_page(entry["url"]):
+        return _refuse(f"save {sid}: this session was given no fan of our own, so no chat is saved")
     tab_url = await evaluate(ws, 50, "location.href")
     last_nav = store.read_json(sdir / "last_nav.json")
     ids = store.known_identities(root)
@@ -833,12 +975,16 @@ async def cmd_save(ws, a, root: Path, session: str) -> int:
     if snap.pop("href", None) != tab_url:
         return _refuse(f"save {sid}: the tab moved while its document was read; nothing written")
     snap["bundle_hash"] = bundle_hash(snap.pop("assets"))
-    if r := theme_refusal(snap["theme"]):
+    if gate.SITE.strict and not snap["bundle_hash"]:
+        return _refuse(f"save {sid}: the page names no build id; nothing written")
+    if r := theme_refusal(snap["theme"], row_theme(entry)) or width_refusal(snap.pop("width", None), entry):
         return _refuse(f"save {sid}: {r}")
     closed = closed_shadow_hosts((await call(ws, 54, "DOM.getDocument", {"depth": -1, "pierce": True}))["root"])
     png = base64.b64decode((await call(ws, 52, "Page.captureScreenshot", {"format": "png"}))["data"])
     if await evaluate(ws, 58, "location.href") != tab_url:
         return _refuse(f"save {sid}: the tab moved before its screenshot was kept; nothing written")
+    if gate.SITE.strict and (r := "the session halted" if (sdir / "HALT").exists() else _proved_refusal(sdir)):
+        return _refuse(f"save {sid}: {r}; nothing written")
     meta = save_meta(entry, a, tab_url, last_nav, snap, session, time.time())
 
     try:
@@ -859,6 +1005,11 @@ def _frames(tree: dict):
         yield from _frames(child)
 
 
+NOT_KEPT = "No resource with given URL"
+ERROR_TYPES = ("text/html", "application/xhtml+xml", "application/json")
+_ERROR_BODY = re.compile(rb"(?:\xef\xbb\xbf)?\s*(?:\{|(?:<\?xml[^>]*>\s*|<!--.*?-->\s*)*<(?:!doctype\s+html|html|head|body)\b)", re.I | re.S)
+
+
 async def fetch_resource(ws, frame_id: str, url: str) -> bytes:
     r = (await call(ws, 62, "Network.loadNetworkResource", {
         "frameId": frame_id, "url": url, "options": {"disableCache": False, "includeCredentials": False},
@@ -868,6 +1019,9 @@ async def fetch_resource(ws, frame_id: str, url: str) -> bytes:
     try:
         if not r.get("success") or not stream or (status is not None and not 200 <= status < 300):
             raise RuntimeError(r.get("netErrorName") or f"http {status}")
+        kind = next((str(v) for k, v in (r.get("headers") or {}).items() if k.lower() == "content-type"), "")
+        if kind.partition(";")[0].strip().lower() in ERROR_TYPES:
+            raise RuntimeError("the answer's type says it is a page or an error, not an asset")
         while True:
             c = await call(ws, 63, "IO.read", {"handle": stream})
             d = c.get("data", "")
@@ -877,7 +1031,10 @@ async def fetch_resource(ws, frame_id: str, url: str) -> bytes:
     finally:
         if stream:
             await call(ws, 64, "IO.close", {"handle": stream})
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    if _ERROR_BODY.match(data):
+        raise RuntimeError("the answer's body is a page or an error, not an asset")
+    return data
 
 
 _URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
@@ -907,7 +1064,8 @@ def _keep(root: Path, rows: list, have: set, url: str, data: bytes, session: str
     rel = asset_file(url)
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
     (root / rel).write_bytes(data)
-    rows[:] = [r for r in rows if r.get("url") != url and r.get("file") != rel]
+    rows[:] = [r for r in rows if r.get("url") != url and r.get("file") != rel
+               or r.get("failed") and r.get("session") != session]
     rows.append({"url": url, "file": rel, "session": session})
     have.add(url)
 
@@ -917,7 +1075,8 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
     path = root / "assets.json"
     rows = store.read_json(path) or []
     kept = passed_sessions(read_audits(root)) | {session}
-    have = {r.get("url") for r in rows if r.get("session") in kept and isinstance(r.get("file"), str)
+    bad = {r["url"] for r in rows if r.get("failed") and r.get("session") in kept}
+    have = {r.get("url") for r in rows if r.get("session") in kept and r.get("url") not in bad and isinstance(r.get("file"), str)
             and r["file"].startswith("static/") and (root / r["file"]).is_file()
             and (root / r["file"]).stat().st_size > 0}
     ids = store.known_identities(root)
@@ -937,17 +1096,22 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
             url, rtype = res.get("url", ""), res.get("type", "")
             if not asset_wanted(url, rtype, res.get("mimeType", "")):
                 continue
-            if url in have:
+            if url in have and not (gate.SITE.strict and res.get("failed")):
                 continue
             if res.get("failed") or res.get("canceled"):
                 fail(url, "canceled" if res.get("canceled") else "load failed")
                 continue
             try:
-                c = await call(ws, 61, "Page.getResourceContent", {"frameId": fid, "url": url})
+                try:
+                    c = await call(ws, 61, "Page.getResourceContent", {"frameId": fid, "url": url})
+                    data = base64.b64decode(c["content"]) if c.get("base64Encoded") else c["content"].encode()
+                except RuntimeError as e:
+                    if NOT_KEPT not in str(e):
+                        raise
+                    data = await fetch_resource(ws, fid, url)
             except RuntimeError as e:
                 fail(url, log_error(e, ids))
                 continue
-            data = base64.b64decode(c["content"]) if c.get("base64Encoded") else c["content"].encode()
             if not data:
                 fail(url, "empty body")
                 continue
@@ -968,11 +1132,16 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
                 fail(font, "empty body")
                 continue
             keep(font, data)
+    if gate.SITE.strict:
+        rows = [r for r in rows if not (r.get("failed") and r["session"] == session and r["url"] in failed)]
+        rows += [{"url": url, "session": session, "failed": True} for url in failed]
+        rows = [{"ts": time.time(), **r} for r in rows]
     store.write_json(path, rows)
     for url, why in failed.items():
         print(f"assets: failed {log_url(url, ids)}: {why}", file=sys.stderr)
-    print(f"assets: {new} new, {len(rows)} total, {len(failed)} failed")
-    return 1 if failed else 0
+    gaps = asset_gaps([r for r in rows if r.get("session") in kept]) if gate.SITE.strict else []
+    print(", ".join([f"assets: {new} new, {sum('file' in r for r in rows)} total, {len(failed)} failed", *gaps]))
+    return 1 if failed or gaps else 0
 
 
 async def main() -> int:
@@ -992,6 +1161,9 @@ async def main() -> int:
     session = str(ports["session"]) if ports else ""
     if cmd == "skip":
         return cmd_skip(a, root, session)
+    if cmd == "theme" and not gate.SITE.dark_key:
+        return _refuse(f"{gate.SITE.name} has no theme switch configured")
+    own_fan = store.session_accounts(store.session_dir(root, session)).get("own_fan") if ports else None
 
     targets = page_targets(port)
     if not targets:
@@ -1012,11 +1184,14 @@ async def main() -> int:
     else:
         tgt = next((t for t in targets if gate.SITE.host_suffix in (t.get("url") or "")), targets[0])
 
+    if cmd == "nav" and own_fan and gate.SITE.thread_pages:
+        arg = arg.replace("{slug}", own_fan["slug"])
     if cmd == "nav" and arg.startswith("/"):
         arg = gate.SITE.web_origin + arg
-    if cmd == "nav" and (ports or not gate.SITE.thread_verifiable or not gate.SITE.thread_prefix):
+    if cmd == "nav" and (ports or not gate.SITE.thread_verifiable or not gate.SITE.thread_prefix
+                         or gate.SITE.thread_pages):
         unread, bad = read_unread(store.session_dir(root, session) / "unread.jsonl") if ports else ([], 0)
-        if r := nav_refusal(arg, unread, bad):
+        if r := nav_refusal(arg, unread, bad, own_fan):
             return _refuse(r)
 
     async with websockets.connect(tgt["webSocketDebuggerUrl"],
@@ -1028,7 +1203,7 @@ async def main() -> int:
 
         async def refusal():
             return verb and click_refusal(verb, await evaluate(ws, 3, "location.href"),
-                                          *read_unread(store.session_dir(root, session) / "unread.jsonl"))
+                                          *read_unread(store.session_dir(root, session) / "unread.jsonl"), own_fan)
         if r := await refusal():
             return _refuse(r)
 
@@ -1036,6 +1211,10 @@ async def main() -> int:
             await call(ws, 2, "Page.navigate", {"url": arg})
             await asyncio.sleep(3.0)
             final = await settled_href(ws)
+            if gate.SITE.thread_pages and (stray_chat(final, own_fan) or chat_page(urllib.parse.urlsplit(final).path)
+                                           and not own_chat_page(arg, own_fan)):
+                await leave_chat(ws)
+                return _refuse("nav landed on a chat it did not ask for; the tab was sent back to the home page")
             nav = {"url": strip_tokens(arg), "final_url": strip_tokens(final), "ts": time.time()}
             if kinds := token_kinds(json.dumps(nav).encode()):
                 return _refuse(f"nav: {' and '.join(kinds)} left in the url; last_nav.json not written")
@@ -1057,6 +1236,20 @@ async def main() -> int:
         elif cmd == "key":
             await press(ws, a.arg)
             print(f"key {a.arg}")
+
+        elif cmd == "theme":
+            if not str(await evaluate(ws, 5, "location.href")).startswith(gate.SITE.web_origin + "/"):
+                return _refuse(f"theme needs a {gate.SITE.name} page in the tab")
+            if await evaluate(ws, 6, theme_js(gate.SITE.dark_key, a.theme)) is not True:
+                return _refuse("the page did not take the theme")
+            print(f"theme {a.theme}")
+
+        elif cmd == "size":
+            width, height = WINDOWS[a.size]
+            window = (await call(ws, 5, "Browser.getWindowForTarget"))["windowId"]
+            await call(ws, 6, "Browser.setWindowBounds", {"windowId": window, "bounds": {"width": width, "height": height}})
+            await asyncio.sleep(1.0)
+            print(f"size {a.size}: {await evaluate(ws, 7, 'innerWidth')} px")
 
         elif cmd == "wait":
             ok = await wait_for(ws, a.selector, a.gone, a.timeout)
@@ -1147,7 +1340,7 @@ class MaskedStream:
         self.inner = inner
 
     def write(self, s: str) -> int:
-        return self.inner.write(mask_text(s))
+        return self.inner.write(mask_text(mask_secrets(s)))
 
     def __getattr__(self, name):
         return getattr(self.inner, name)

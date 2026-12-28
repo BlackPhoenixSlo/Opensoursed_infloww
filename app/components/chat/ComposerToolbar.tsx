@@ -6,6 +6,7 @@ import { Briefcase, CalendarDays, CircleDollarSign, Image as ImageIcon, Language
 
 import { MP } from "@/lib/messagesPro";
 import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
+import { useHoverIntent } from "@/hooks/useHoverIntent";
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
@@ -110,7 +111,7 @@ export interface ComposerToolbarProps {
   disabled?: boolean;
   onUploadFiles: (files: File[]) => void;
   onVault: () => void;
-  onVaultPointerDown?: () => void;
+  onWarmVault?: () => void;
   onCalendar: () => void;
   onSend: () => void;
   onClear?: () => void;
@@ -126,11 +127,12 @@ export interface ComposerToolbarProps {
 export const ComposerToolbar = memo(function ComposerToolbar({
   gif, tag,
   vaultOn, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, inflight, disabled,
-  onUploadFiles, onVault, onVaultPointerDown, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa, mediaOffReason,
+  onUploadFiles, onVault, onWarmVault, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa, mediaOffReason,
 }: ComposerToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const uploadTap = useGreyTap(mediaOffReason);
   const vaultTap = useGreyTap(mediaOffReason);
+  const vaultHover = useHoverIntent(onWarmVault);
   const mediaOffClass = mediaOffReason && "opacity-40 cursor-not-allowed";
   return (
     <div
@@ -179,9 +181,10 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           disabled={vaultDisabled && !mediaOffReason}
           aria-label="Vault"
           {...(vaultTap.props ?? {
-            onPointerEnter: preloadVault,
+            onPointerEnter: () => { preloadVault(); vaultHover.enter(); },
+            onPointerLeave: vaultHover.leave,
             onFocus: preloadVault,
-            onPointerDown: () => { preloadVault(); onVaultPointerDown?.(); },
+            onPointerDown: () => { preloadVault(); onWarmVault?.(); },
             onClick: onVault,
             title: "Pick from vault",
           })}

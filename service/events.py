@@ -428,6 +428,11 @@ def _admit(event: dict, account_id: Any, event_type: str | None) -> bool:
     if counter is not None and account_id is not None:
         import unread_total  # noqa: PLC0415 — lazy: unread_total → shared_refresher → events
         unread_total.observe_counter(account_id, counter, int(time.time() * 1000))
+        if counter == 0:
+            import read_flip  # noqa: PLC0415 — lazy: read_flip → events
+            if read_flip.unread_is_ours(str(account_id)):
+                at = read_flip.now_ms() - read_flip.COUNTER_LAG_MS
+                _spawn(read_flip.clear_all_ours(str(account_id), at), "unread clear")
     return True
 
 

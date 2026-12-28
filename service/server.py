@@ -86,6 +86,7 @@ def positive_reply_id(value: Any) -> int | None:
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
 import client_pool  # noqa: E402 — the relay's one OFClient pool
 import platforms  # noqa: E402
+import fanvue_ids  # noqa: E402
 import relay_shim  # noqa: E402
 from relay_shim import ListGone, LiveCheckRefused  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402  # proxy/network error types
@@ -651,12 +652,8 @@ async def _account_isolation_middleware(request: Request, call_next):
         return await call_next(request)
 
     named = split_account_ids(request.headers.get("x-account-id"), *request.query_params.getlist("account_id"))
-    candidates = {_account_candidate(v) for v in named if v}
-    for seg in path.split("/"):
-        if (seg.isdigit() and 5 <= len(seg) <= 12) or account_registry.UUID_SHAPE.fullmatch(seg):
-            candidates.add(_account_candidate(seg))
-    if not candidates:
-        return await call_next(request)
+    # Every segment is asked: a Platform's own account id has no shape of its own.
+    candidates = {_account_candidate(v) for v in (*named, *path.split("/")) if v}
 
     # `is_account` raises rather than guess if it can't read the tree: a gate that can't answer must not allow.
     # A Creator a data Cell doesn't own is route_guard's 409 not_owner: the app reloads Placement on it, not on 403.
@@ -664,7 +661,7 @@ async def _account_isolation_middleware(request: Request, call_next):
     if _CELL_BOOT and cell_mode.cells_on() and not cell_mode.is_control():
         stray = {_account_candidate(v) for v in (*named, cell_mode.account_path_param(request)) if v} \
             - cell_mode.owned_ids()
-    foreign = candidates - allowed_ids - stray
+    foreign = candidates.difference(allowed_ids, stray)
     hits = {c for c in foreign if account_registry.is_account(c)}
     if hits and hits - _fan_path_values(request, {_account_candidate(v) for v in named if v}):
         if (hidden := _leak_hidden_if_owned(path)) is not None:
@@ -908,21 +905,23 @@ def _is_callback(path: str) -> bool:
     return _unquote(path).rstrip("/").lower() == _FANVUE_CALLBACK
 
 
-def _strip_query(path: str) -> bool:
+def _strip_query(path: str, query: str) -> bool:
     p = _unquote(path).rstrip("/").lower()
-    return p == _FANVUE_CALLBACK or p.startswith("/admin/clara/")
+    return p == _FANVUE_CALLBACK or p.startswith("/admin/clara/") or (
+        p == "/img" and platforms.names_secret_media(query))
 
 
 def redact_url(target: str) -> str:
     target = redact_share_secret(target)
-    head, sep, _ = target.partition("?")
-    return head if sep and _strip_query(head if head.startswith("/") else _urlsplit(head).path) else target
+    head, sep, query = target.partition("?")
+    return head if sep and _strip_query(head if head.startswith("/") else _urlsplit(head).path, query) else target
 
 
 def _redact_arg(arg: object) -> object:
     if isinstance(arg, (str, httpx.URL)):
         return redact_url(str(arg))
-    if isinstance(arg, dict) and arg.get("query_string") and _strip_query(str(arg.get("path") or "")):
+    if isinstance(arg, dict) and arg.get("query_string") and _strip_query(
+            str(arg.get("path") or ""), str(arg["query_string"])):
         return {**arg, "query_string": b""}
     return arg
 
@@ -1433,11 +1432,11 @@ async def _reconcile_pumps() -> None:
     if _CELLS:
         with_session = cell_mode.owned_only(with_session)
     parked = set(await account_health.dead_session_map())
-    import privacy_backend
     for aid, run in list(_pump_runs.items()):
         stamp = _session_stamp(aid)
         if run.session != stamp:
-            if stamp is not None and privacy_backend.is_own_refresh(aid, stamp):
+            own_refresh = getattr(platforms.for_account(aid).backend, "is_own_refresh", None)
+            if stamp is not None and own_refresh is not None and own_refresh(aid, stamp):
                 run.session = stamp
                 continue
             log.info("ws-pump[%s]: session changed on disk, reloading the client", aid)
@@ -1538,6 +1537,7 @@ async def _start_event_pumps() -> None:
 
     async def _lead() -> None:
         _start_stats_files()
+        fanvue_ids.clear_cache()
         if defer:
             await _boot_db(b)
             if _boot_failed:
@@ -4011,11 +4011,11 @@ async def get_messages(
                 own_user_id = None
             if own_user_id:
                 from automations.scrape_chats import save_thread_page  # noqa: PLC0415
-                asyncio.create_task(
-                    save_thread_page(str(aid), int(chat_id), own_user_id, of_rows,
-                                     peek_head=peek and before_id is None),
-                    name=f"thread-page-{aid}-{chat_id}",
-                )
+                save = save_thread_page(str(aid), int(chat_id), own_user_id, of_rows,
+                                        peek_head=peek and (before_id is None or read_flip.unread_is_ours(str(aid))))
+                if before_id is None and not peek and order == "desc" and read_flip.unread_is_ours(str(aid)):
+                    save = read_flip.clear_seen(save, str(aid), int(chat_id), of_rows, click_at)
+                asyncio.create_task(save, name=f"thread-page-{aid}-{chat_id}")
             if of_rows and not held:
                 # persist swallows its own exceptions: in a bare create_task an escaping error would only be an unretrieved-task warning.
                 asyncio.create_task(
@@ -5486,9 +5486,10 @@ async def of_get_chat(chat_id: int):
         ))
 
     with _of_read_timing("chat", aid, chat_id):
-        return of_chat_vault_slim.slim_chat_row(await relay_cache.get_or_fetch(
-            "get_chat", aid, (chat_id,), ttl_seconds=_GET_CHAT_TTL, fetcher=_fetch,
-        ))
+        row = await relay_cache.get_or_fetch("get_chat", aid, (chat_id,), ttl_seconds=_GET_CHAT_TTL, fetcher=_fetch)
+        if isinstance(row, dict) and read_flip.unread_is_ours(aid):
+            row = (await read_flip.mirror_unread(aid, {"list": [row]}))["list"][0]
+        return of_chat_vault_slim.slim_chat_row(row)
 
 
 def _bust_chat_detail(aid: str | None, chat_id: int | None = None) -> None:
@@ -5840,6 +5841,9 @@ async def of_mark_all_chats_read():
     if platforms.for_account(aid).unread_follows_api:
         read_flip.mark_all_in_background(aid, _get_client().mark_all_chats_read)
         return {"success": True, "background": True}
+    if read_flip.unread_is_ours(aid):
+        await read_flip.mark_all_ours(aid)
+        return {"success": True}
     result, at = await read_flip.write(aid, None, lambda: _proxy(lambda: _get_client().mark_all_chats_read()))
     if not await read_flip.after_write(aid, None, 0, result, at=at):
         raise _read_not_landed(result)
@@ -5858,6 +5862,9 @@ async def of_mark_chat_read(chat_id: int):
     would reserve an 11 s write slot per chat ahead of the automations' fan
     sends."""
     aid = _current_aid()
+    if read_flip.unread_is_ours(aid):
+        await read_flip.clear_ours(aid, chat_id)
+        return {"success": True}
     result, at = await read_flip.write(aid, chat_id, lambda: _proxy(lambda: _get_client().mark_chat_read(chat_id)))
     if not await read_flip.after_write(aid, chat_id, 0, result, at=at):
         raise _read_not_landed(result)

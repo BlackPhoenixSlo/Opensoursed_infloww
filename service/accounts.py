@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from atomic_json import write_atomic
 from platform_metadata import ONLYFANS
 
 HERE = Path(__file__).resolve().parent
@@ -24,7 +25,7 @@ MIGRATED_MARKER = SESSIONS_DIR / ".migrated"
 _CELLS = bool(os.environ.get("OI_CELL_MAP"))
 
 log = logging.getLogger("of-relay.accounts")
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 UUID_SHAPE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
@@ -212,6 +213,29 @@ def save_meta(account_id: str, meta: dict[str, Any]) -> None:
         (adir / "meta.json").write_text(json.dumps(meta, indent=2))
 
 
+READ_BEFORE_FILE = "read_before.json"
+
+
+def _read_before_ms(account_id: str) -> int | None:
+    p = _account_path(account_id, READ_BEFORE_FILE)
+    try:
+        ms = json.loads(p.read_text()) if p is not None else None
+    except (OSError, ValueError):
+        return None
+    return ms if isinstance(ms, int) else None
+
+
+def keep_read_before(account_id: str, ms: int) -> None:
+    with _lock:
+        if load_meta(account_id) is not None and ms > (_read_before_ms(account_id) or 0):
+            write_atomic(account_dir(account_id) / READ_BEFORE_FILE, ms)
+
+
+def read_before(account_id: str) -> datetime | None:
+    ms = _read_before_ms(account_id)
+    return None if ms is None else datetime.fromtimestamp(ms / 1000, timezone.utc).replace(tzinfo=None)
+
+
 # role "watcher" = fan account, no Creator: left out of every roster (no pump/scrape/ingest).
 ROLE_WATCHER = "watcher"
 ROLES = (ROLE_WATCHER,)
@@ -310,32 +334,33 @@ def upsert_account(account_id: str, *,
                    translate: bool | None = None,
                    translate_days: int | None = None) -> dict[str, Any]:
     import platforms
-    existing = load_meta(account_id) or {}
-    meta = {
-        "id": account_id,
-        "nickname": nickname if nickname is not None else existing.get("nickname") or f"Account {account_id}",
-        "color": color if color is not None else existing.get("color") or _COLORS[abs(hash(account_id)) % len(_COLORS)],
-        "platform": (platform if platform is not None
-                     else existing.get("platform") or "onlyfans"),
-        "name": name if name is not None else existing.get("name"),
-        "created_at": existing.get("created_at") or _utc_now(),
-        "last_used_at": existing.get("last_used_at"),
-    }
-    kept_role = existing.get("role") if role is None else role
-    if kept_role:
-        meta["role"] = kept_role
-    if translate is None:
-        kept_translate, kept_until = existing.get("translate") is True, existing.get("translate_until")
-    else:
-        kept_translate = translate
-        kept_until = (datetime.now(timezone.utc) + timedelta(days=translate_days)).strftime("%Y-%m-%dT%H:%M:%SZ") \
-            if translate and translate_days else None
-    if kept_translate:
-        meta["translate"] = True
-        if kept_until:
-            meta["translate_until"] = kept_until
-    meta["platform"] = platforms.require(meta["platform"]).key
-    save_meta(account_id, meta)
+    with _lock:
+        existing = load_meta(account_id) or {}
+        meta = {
+            "id": account_id,
+            "nickname": nickname if nickname is not None else existing.get("nickname") or f"Account {account_id}",
+            "color": color if color is not None else existing.get("color") or _COLORS[abs(hash(account_id)) % len(_COLORS)],
+            "platform": (platform if platform is not None
+                         else existing.get("platform") or "onlyfans"),
+            "name": name if name is not None else existing.get("name"),
+            "created_at": existing.get("created_at") or _utc_now(),
+            "last_used_at": existing.get("last_used_at"),
+        }
+        kept_role = existing.get("role") if role is None else role
+        if kept_role:
+            meta["role"] = kept_role
+        if translate is None:
+            kept_translate, kept_until = existing.get("translate") is True, existing.get("translate_until")
+        else:
+            kept_translate = translate
+            kept_until = (datetime.now(timezone.utc) + timedelta(days=translate_days)).strftime("%Y-%m-%dT%H:%M:%SZ") \
+                if translate and translate_days else None
+        if kept_translate:
+            meta["translate"] = True
+            if kept_until:
+                meta["translate_until"] = kept_until
+        meta["platform"] = platforms.require(meta["platform"]).key
+        save_meta(account_id, meta)
     return meta
 
 

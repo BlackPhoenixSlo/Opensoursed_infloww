@@ -1,0 +1,13 @@
+{
+ "success": true,
+ "httpCode": 200,
+ "response": {
+  "user": {
+   "uid": "SYNTHETIC-creator-uid-000000000000000000000b2",
+   "slug": "synthetic-user",
+   "user_type": "model",
+   "display_name": "Synthetic User",
+   "name": "synthetic-user"
+  }
+ }
+}

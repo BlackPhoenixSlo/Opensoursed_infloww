@@ -1,0 +1,73 @@
+{
+ "success": true,
+ "httpCode": 200,
+ "conversations": [
+  {
+   "mute": false,
+   "block": false,
+   "blocked": false,
+   "read": false,
+   "last_message": {
+    "sent_at": {
+     "date": "2026-01-02 03:04:05",
+     "timestamp": "1767323045187",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "message": "synthetic message",
+    "message_uid": "695735a50000000000000f00",
+    "sent_by": 1,
+    "is_lcm": false,
+    "has_images": false,
+    "has_videos": false,
+    "has_gifs": false,
+    "has_audios": false,
+    "has_tips": false,
+    "is_missed_call": false,
+    "is_video_call": false
+   },
+   "mid": "1001_2002",
+   "last_message_at": {
+    "date": "2026-01-02 03:04:05",
+    "timezone_type": 3,
+    "timezone": "UTC"
+   },
+   "expiration_date": null,
+   "is_expired": null,
+   "partner": {
+    "name": "synthetic-user",
+    "display_name": "Synthetic User",
+    "uid": "SYNTHETIC-fan-uid-0000000000000000000000000a1",
+    "user_type": "member",
+    "slug": "synthetic-user",
+    "online_activity_at": "2026-01-02 03:04:05",
+    "sensitive_content": false,
+    "profile_photo": {
+     "images": {
+      "hd": "https://public-cdn2.loyalfans.com/synthetic/hd.jpg",
+      "large": "https://public-cdn2.loyalfans.com/synthetic/large.jpg",
+      "large-landscape": "https://public-cdn2.loyalfans.com/synthetic/large-landscape.jpg",
+      "medium": "https://public-cdn2.loyalfans.com/synthetic/medium.jpg",
+      "original": "https://public-cdn2.loyalfans.com/synthetic/original.jpg",
+      "small": "https://public-cdn2.loyalfans.com/synthetic/small.jpg",
+      "xsmall": "https://public-cdn2.loyalfans.com/synthetic/xsmall.jpg",
+      "square": "https://public-cdn2.loyalfans.com/synthetic/square.jpg"
+     },
+     "default": true
+    },
+    "created_at": {
+     "date": "2026-01-02 03:04:05",
+     "timezone_type": 3,
+     "timezone": "UTC"
+    },
+    "_membership": {
+     "label": "synthetic label",
+     "id": 0,
+     "bonus": 0,
+     "code": "synthetic code"
+    },
+    "is_online": false
+   }
+  }
+ ]
+}

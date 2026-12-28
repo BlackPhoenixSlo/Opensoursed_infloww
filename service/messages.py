@@ -733,7 +733,8 @@ async def _filter_unchanged_reconcile(
     keep_newer: bool,
 ) -> tuple[list[dict], list[tuple[int, int, _ChatFp]], list[tuple[int, int, _ChatFp]]]:
     from attribution import is_mass_placeholder_msg_id, is_synthetic_msg_id, mass_placeholder_msg_id_clause
-    fan_ids = [fid for fid, _, _ in dirty_fps]
+    from read_flip import unread_is_ours
+    fan_ids, ours = [fid for fid, _, _ in dirty_fps], unread_is_ours(own)
     try:
         async with get_session() as s:
             chat_rows = (await s.execute(
@@ -753,7 +754,7 @@ async def _filter_unchanged_reconcile(
                 cur_unread, cur_mid = cur
                 head_mid = fp.head.last_message_id if fp.head else None
                 is_synth = cur_mid is not None and is_synthetic_msg_id(cur_mid)
-                unread_diff = cur_unread != fp.unread and (
+                unread_diff = not ours and cur_unread != fp.unread and (
                     not (keep_newer and head_mid is not None)
                     or cur_mid is None or is_synth or cur_mid <= head_mid
                 )
@@ -795,7 +796,8 @@ async def _filter_unchanged_reconcile(
     for c, item in zip(dirty_chats, dirty_fps):
         fid, _, fp = item
         lm_id, from_id = fp.lm_id, fp.from_id
-        needs_msg = lm_id is not None and from_id is not None and (fid, int(lm_id)) not in existing_msgs
+        needs_msg = (lm_id is not None and from_id is not None and (fid, int(lm_id)) not in existing_msgs
+                     and not ours)
         needs_stub = lm_id is not None and from_id is not None and str(from_id) == own and fid in stub_fans
         if needs_msg or needs_stub:
             write_chats.append(c)
@@ -935,11 +937,15 @@ async def _reconcile_chats(conn, items: list) -> list:
         mass_placeholder_msg_id_clause,
         synthetic_msg_id_clause,
     )
-    from read_flip import Head
+    import accounts
+    from read_flip import Head, starts_read, unread_is_ours
+    from unread_ours import seeded_heads
 
     out = []
     for own, of_chats, fence, keep_newer in items:
         msgs, rows, outbound = [], [], []
+        ours = unread_is_ours(own)
+        read_before = accounts.read_before(own) if ours else None
         queue_flag = platforms.for_account(own).unsends_mass_by_record
         for c in of_chats:
             fan_id = (c.get("withUser") or {}).get("id")
@@ -952,15 +958,18 @@ async def _reconcile_chats(conn, items: list) -> list:
             # do_nothing: never clobber a fuller row the WS/scrape wrote.
             if lm_id is not None and from_id is not None:
                 direction = "out" if str(from_id) == own else "in"
-                msgs.append(dict(account_id=own, fan_id=fan_id, message_id=int(lm_id),
-                                 direction=direction, body=(lm.get("text") or ""),
-                                 created_at=parse_iso(lm.get("createdAt"), utc=False) or datetime.utcnow(),
-                                 raw_json=slim_frame(lm, inbound=direction == "in", queue_flag=queue_flag)))
+                if not ours:
+                    msgs.append(dict(account_id=own, fan_id=fan_id, message_id=int(lm_id),
+                                     direction=direction, body=(lm.get("text") or ""),
+                                     created_at=parse_iso(lm.get("createdAt"), utc=False) or datetime.utcnow(),
+                                     raw_json=slim_frame(lm, inbound=direction == "in", queue_flag=queue_flag)))
                 # Fastest place we see OF's real id for an un-echoed optimistic send (scrape is hours behind).
                 if direction == "out":
                     outbound.append(fan_id)
             head = Head.from_row(c)
-            rows.append(dict(account_id=own, fan_id=fan_id, unread_count=int(c.get("unreadMessagesCount") or 0),
+            read = ours and starts_read(own, c, read_before)
+            rows.append(dict(account_id=own, fan_id=fan_id,
+                             unread_count=0 if read else int(c.get("unreadMessagesCount") or 0),
                              **(head._asdict() if head else dict.fromkeys(Head._fields))))
         for chunk in _chunks(msgs, _MSG_INSERT_CHUNK):
             await conn.execute(sqlite_insert(Message).values(chunk).on_conflict_do_nothing(
@@ -993,14 +1002,15 @@ async def _reconcile_chats(conn, items: list) -> list:
                     # Adoption is this fetch's own write: the follow below runs from the rev it left, not a stranger's.
                     adopted = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
                         Chat.account_id == own, Chat.fan_id.in_(list(stub_fans))))).all())
-        if rows and fence is not None:
+        if rows and (fence is not None or ours):
             for chunk in _chunks(rows, _CHAT_INSERT_CHUNK):
                 await conn.execute(
                     sqlite_insert(Chat).values(chunk).on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))
-        elif rows:
-            guarded = [r for r in rows if keep_newer and r["last_message_id"] is not None]
+        if rows and fence is None:
+            settled = [] if ours else rows
+            guarded = [r for r in settled if keep_newer and r["last_message_id"] is not None]
             unread = [{k: r[k] for k in ("account_id", "fan_id", "unread_count")}
-                      for r in rows if not (keep_newer and r["last_message_id"] is not None)]
+                      for r in settled if not (keep_newer and r["last_message_id"] is not None)]
             for chunk in _chunks(unread, _CHAT_INSERT_CHUNK):
                 ins = sqlite_insert(Chat).values(chunk)
                 await conn.execute(ins.on_conflict_do_update(
@@ -1020,7 +1030,9 @@ async def _reconcile_chats(conn, items: list) -> list:
                             ~synthetic & (Chat.last_message_id <= ex.last_message_id),
                             synthetic & or_(Chat.last_message_at.is_(None),
                                             Chat.last_message_at <= ex.last_message_at)))))
-            last = [r for r in rows if r["last_message_id"] is not None]
+            # Such a chat keeps the head its unread came with until a message is counted (event_transcoder._write_dms).
+            waiting = await seeded_heads(conn, own, [r["fan_id"] for r in rows]) if ours else {}
+            last = [r for r in rows if r["last_message_id"] is not None and r["fan_id"] not in waiting]
             for chunk in _chunks(last, _CHAT_INSERT_CHUNK):
                 ins = sqlite_insert(Chat).values(chunk)
                 ex = ins.excluded
@@ -1049,14 +1061,17 @@ async def mark_chat_read(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     # Read state goes through the OF-cache writer, in order with this chat's queued DMs.
     from db import of_writer  # noqa: PLC0415
-    key = (account_id, int(fan_id))
+    import read_flip  # noqa: PLC0415
+    from unread_ours import write_read  # noqa: PLC0415
+    key, at = (account_id, int(fan_id)), read_flip.now_ms()
     forget_reconciled_chat(account_id, int(fan_id))
-    of_writer.submit(_clear_unread, key, key=key).add_done_callback(
-        lambda fut: _after_clear(account_id, fan_id, fut))
+    clear = write_read if read_flip.unread_is_ours(account_id) else _clear_unread
+    of_writer.submit(clear, key, key=key).add_done_callback(
+        lambda fut: _after_clear(account_id, fan_id, fut, at))
     return {"account_id": account_id, "fan_id": fan_id, "queued": True}
 
 
-def _after_clear(account_id: str, fan_id: int, fut: asyncio.Future) -> None:
+def _after_clear(account_id: str, fan_id: int, fut: asyncio.Future, at: int) -> None:
     if fut.cancelled():
         return
     if (exc := fut.exception()) is not None:
@@ -1066,6 +1081,9 @@ def _after_clear(account_id: str, fan_id: int, fut: asyncio.Future) -> None:
         # Roster unread badge is a 5-min OF cache only the WS pump busts; a read isn't a message, so bust it.
         import relay_cache  # noqa: PLC0415 — defer; avoids an import cycle at module load
         relay_cache.invalidate("roster_count", account_id)
+        import read_flip  # noqa: PLC0415
+        if read_flip.unread_is_ours(account_id):
+            read_flip.ours_cleared(account_id, int(fan_id), at)
 
 
 async def _clear_unread(conn, items: list) -> list:

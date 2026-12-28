@@ -10,8 +10,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -22,10 +24,13 @@ import drive  # noqa: E402
 import mirror  # noqa: E402
 import record  # noqa: E402
 import sites  # noqa: E402
+import store  # noqa: E402
 from test_capture_gate import GOOD_PLAN, USERNAME  # noqa: E402
 
 NOW = 1000.0
 PORT = 9241
+LF_WEB = sites.LOYALFANS.web_origin
+LF_CDN = "https://cdn-static.loyalfans.com/"
 TMP = tempfile.TemporaryDirectory()
 
 
@@ -213,6 +218,21 @@ def nav_table(fails):
             ok = got is None if want is None else got is not None and want in got
             check(ok, f"nav_refusal {name}: {got!r} vs {want!r}", fails)
     print("nav_refusal: MYM creator web origin only under CAPTURE_SITE=mym")
+    rows = [
+        ("loyalfans thread", "https://www.loyalfans.com/messages/w/abc", "only our own fan's chat"),
+        ("loyalfans phone thread", "https://www.loyalfans.com/messages/m/w/abc", "only our own fan's chat"),
+        ("loyalfans inbox", "https://www.loyalfans.com/messages", None),
+        ("loyalfans message settings", "https://www.loyalfans.com/settings/messages/messages-prices", None),
+        ("loyalfans bare host", "https://loyalfans.com/messages", "https://www.loyalfans.com only"),
+        ("loyalfans socket host", "https://interact.loyalfans.com/x", "https://www.loyalfans.com only"),
+        ("mym under loyalfans", "https://creators.mym.fans/app/chat", "https://www.loyalfans.com only"),
+    ]
+    with patch.object(drive.gate, "SITE", sites.LOYALFANS):
+        for name, url, want in rows:
+            got = drive.nav_refusal(url, obs)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"nav_refusal {name}: {got!r} vs {want!r}", fails)
+    print("nav_refusal: LoyalFans threads refused in desktop and phone form")
 
 
 def privacy_nav_table(fails):
@@ -411,6 +431,10 @@ def bundle_hash_table(fails):
         (["https://privacy.com.br/a.js?v=1", "https://privacy.com.br/b.js?v=2"], pv, ""),
         (["https://evil.example/privacy.com.br/a.js?v=1"], pv, ""),
         (["https://privacy.com.br/a.js?z=1"], pv, ""),
+        ([LF_CDN + "polyfills-BEL3V67P.js", LF_CDN + "scripts-MY4NXXN6.js", LF_CDN + "main-QCYOUW2H.js",
+          LF_CDN + "styles-4HQ54RDL.css"], LF_WEB, "QCYOUW2H"),
+        ([LF_CDN + "main-qcyouw2h.js", LF_CDN + "main-QCYOUW2.js", LF_CDN + "main-QCYOUW21.js",
+          LF_CDN + "domain-QCYOUW2H.js", LF_CDN + "polyfills-BEL3V67P.js"], LF_WEB, ""),
         ([], pv, ""),
     ]
     for assets, origin, want in rows:
@@ -473,7 +497,7 @@ def save_table(fails):
         state = drive._plan_entry("messages/thread/state-menu", make_root())
         check(drive.save_allowed(state, inbox, None) is not None, "Fanvue thread state requires a thread too", fails)
     home = {"id": "home", "kind": "page", "url": "/home"}
-    for site in (sites.FANSLY, sites.FANVUE):
+    for site in (sites.FANSLY, sites.FANVUE, sites.LOYALFANS):
         web = site.web_origin
         for path, last, want in (
                 ("/login", "/login", "/login"),
@@ -537,6 +561,16 @@ def asset_table(fails):
         for url, rtype, mime, want in rows:
             check(drive.asset_wanted(url, rtype, mime) is want, f"fanvue asset_wanted {url}: != {want}", fails)
     print("assets: never media.fanvue.com under CAPTURE_SITE=fanvue")
+    rows = [
+        (LF_CDN + "styles-4HQ54RDL.css", "Stylesheet", "text/css", True),
+        ("https://fonts.gstatic.com/s/roboto/v1/a.woff2", "Font", "font/woff2", True),
+        *[(f"https://{h}.loyalfans.com/a.svg", "Image", "image/svg+xml", False) for h in ("public-cdn2", "lcm-cdn2", "cdn2")],
+        (LF_CDN + "assets/logo.svg", "Image", "image/svg+xml", True),
+        (LF_CDN + "main-QCYOUW2H.js", "Script", "text/javascript", False),
+    ]
+    with patch.object(drive.gate, "SITE", sites.LOYALFANS):
+        for url, rtype, mime, want in rows:
+            check(drive.asset_wanted(url, rtype, mime) is want, f"loyalfans asset_wanted {url}: != {want}", fails)
     for labels, want in ((None, False), (frozenset(), True)):
         with patch.object(drive.gate, "SITE", replace(sites.MYM, user_media_labels=labels)):
             url = sites.MYM.web_origin + "/site.css"
@@ -566,7 +600,7 @@ def meta_table(fails):
     a = save_args("--reset-key", "Escape", "--reset-gone", ".cdk-overlay-pane")
     entry = {"id": "messages/thread/state-menu", "kind": "state", "url": "/messages/{groupId}"}
     tab = "https://fansly.com/messages/111"
-    m = drive.save_meta(entry, a, tab, None, SNAP, "s1", 5.0)
+    m = drive.save_meta(entry, a, tab, None, SNAP | {"sheets": ["x"]}, "s1", 5.0)
     want = {"id": "messages/thread/state-menu", "kind": "state", "url": tab, "final_url": tab, "state": "menu",
             "opener": "button.more", "settled_selector": ".cdk-overlay-pane",
             "reset": {"key": "Escape", "gone": ".cdk-overlay-pane"}, "bundle_hash": "abc", "theme": "light",
@@ -912,8 +946,8 @@ def assets_roundtrip(fails):
     check((root / drive.asset_file("https://assets.fansly.com/old/fonts/old.woff2")).read_bytes() == b"OLD",
           "font of a stylesheet already on disk fetched", fails)
     loads = [m["params"] for m in ws.sent if m["method"] == "Network.loadNetworkResource"]
-    check([x["url"] for x in loads] == ["https://assets.fansly.com/old/fonts/old.woff2",
-                                        FA_FONTS + "fa-solid-900.woff2", FA_FONTS + "fa-solid-900.ttf",
+    check([x["url"] for x in loads] == ["https://assets.fansly.com/broken.css",
+                                        "https://assets.fansly.com/old/fonts/old.woff2", FA_FONTS + "fa-solid-900.woff2", FA_FONTS + "fa-solid-900.ttf",
                                         FA_FONTS + "fa-gone.woff2", FA_FONTS + "fa-404.woff2"],
           f"fonts fetched: no user media, none already saved: {[x['url'] for x in loads]}", fails)
     check(all(x["frameId"] == "F1" and x["options"] == {"disableCache": False, "includeCredentials": False}
@@ -940,7 +974,7 @@ def assets_roundtrip(fails):
         if method == "Page.getResourceTree":
             return two
         if method == "Page.getResourceContent":
-            return ({"content": "@font-face{src:url(../webfonts/late.woff2)}"} if p["url"] == FA_CSS else
+            return ({"content": "a{}"} if p["url"] == FA_CSS else
                     {"error": {"code": -32000, "message": "No resource with given URL found"}})
         if method == "Network.loadNetworkResource":
             return {"resource": {"success": True, "httpStatusCode": 200, "stream": "l"}}
@@ -950,8 +984,19 @@ def assets_roundtrip(fails):
         rc = asyncio.run(drive.cmd_assets(FakeCDP(late_routes), late, "s1"))
     check(rc == 0 and out.getvalue().strip() == "assets: 2 new, 2 total, 0 failed" and not err.getvalue()
           and (late / drive.asset_file(font)).read_bytes() == b"LATE",
-          f"a font the tree could not give but its stylesheet's fetch did is no failure: {rc} {out.getvalue()!r}",
+          f"a font the tree could not give and no stylesheet names is fetched, no failure: {rc} {out.getvalue()!r}",
           fails)
+    cleared = Path(tempfile.mkdtemp(dir=TMP.name))
+    two["frameTree"]["resources"][0]["failed"] = True
+
+    def cleared_routes(method, p):
+        return ({"content": "@font-face{src:url(../webfonts/late.woff2)}"} if method == "Page.getResourceContent"
+                else late_routes(method, p))
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = asyncio.run(drive.cmd_assets(FakeCDP(cleared_routes), cleared, "s1"))
+    check(rc == 0 and out.getvalue().strip() == "assets: 2 new, 2 total, 0 failed" and not err.getvalue(),
+          f"a font whose load failed but its stylesheet's fetch did not is no failure: {rc} {out.getvalue()!r}", fails)
     print("assets: stylesheet fonts fetched over the network, failures counted and exit non-zero")
 
 
@@ -1008,12 +1053,53 @@ def assets_failures(fails):
     asked = [m["params"]["url"] for m in ws.sent if m["method"] == "Page.getResourceContent"]
     check(base + "failed.ttf" not in asked and base + "canceled.woff2" not in asked,
           f"a failed or canceled resource is not read: {asked}", fails)
+    loads = [m["params"]["url"] for m in ws.sent if m["method"] == "Network.loadNetworkResource"]
+    check(not any("err.woff" in u for u in loads), f"only a resource the page lost is fetched, not one that failed to read: {loads}", fails)
     log = err.getvalue()
+    said = next((ln for ln in log.splitlines() if "err.woff" in ln), "")
+    check("-32000" in said and "Bearer" in said, f"the read error itself is printed: {said!r}", fails)
     check(len(log.splitlines()) == 6 and secret not in log and sig not in log and "tok.ttf" in log
           and "err.woff" in log, f"failure lines name the file, never a query value or token: {log!r}", fails)
     check(drive.log_url(f"https://u:pw@a.example/x.ttf?token={secret}#f") == "https://a.example/x.ttf?{query}",
           f"log_url drops credentials, query and fragment: {drive.log_url('https://u:pw@a.example/x.ttf?q=1')}", fails)
     print("assets: failed, canceled or empty fonts fail; a missing indexed file is refetched; logs carry no query")
+
+
+def error_page_table(fails):
+    url, page = FA_FONTS + "late.woff2", "<!DOCTYPE html><html><body>Sign in</body></html>"
+    svg = '<?xml version="1.0"?><!DOCTYPE svg PUBLIC "x" "y"><svg><title>t</title></svg>'
+    for name, headers, body, ok in (
+            ("an html type", {"Content-Type": "text/html; charset=utf-8"}, "wOF2", False), ("an html type in capitals", {"content-type": "TEXT/HTML"}, "wOF2", False),
+            ("a json type", {"content-type": "application/json"}, "wOF2", False), ("a page typed as a font", {"content-type": "font/woff2"}, page, False),
+            ("a page, no headers", None, page, False), ("a page after a BOM and space", None, "\ufeff\n " + page.lower(), False),
+            ("a page after a comment", None, "<!-- edge --><html lang='en'>", False), ("xhtml", None, '<?xml version="1.0"?>\n<html>', False),
+            ("a json error", None, ' {"error": "denied"}', False),
+            ("a font", {"content-type": "font/woff2"}, "wOF2", True), ("a font, no headers", None, "wOF2", True), ("an svg", None, svg, True),
+            ("css naming html", {"content-type": "text/css"}, "html{color:red}", True), ("css on an attribute", None, "[hidden]{color:red}", True)):
+        closed = []
+
+        def routes(method, p):
+            if method == "Network.loadNetworkResource":
+                return {"resource": {"success": True, "httpStatusCode": 200, "stream": "x", **({"headers": headers} if headers else {})}}
+            if method == "IO.close":
+                closed.append(p["handle"])
+            return {"data": body, "eof": True} if method == "IO.read" else {}
+        try:
+            got = asyncio.run(drive.fetch_resource(FakeCDP(routes), "F1", url)) == body.encode()
+        except RuntimeError as e:
+            got = False if "not an asset" in str(e) else e
+        check(got is ok and closed == ["x"], f"fetched asset, {name}: {got} {closed}", fails)
+    root = make_root()
+    tree = {"frameTree": {"frame": {"id": "F1"}, "resources": [{"url": url, "type": "Font", "mimeType": "font/woff2"}]}}
+    lost = {"error": {"code": -32000, "message": "No resource with given URL found"}}
+    ws = FakeCDP(lambda m, p: {"Page.getResourceTree": tree, "Page.getResourceContent": lost, "IO.read": {"data": page, "eof": True},
+                               "Network.loadNetworkResource": {"resource": {"success": True, "httpStatusCode": 200, "stream": "x"}}}.get(m, {}))
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = asyncio.run(drive.cmd_assets(ws, root, "s1"))
+    check(rc == 1 and "not an asset" in err.getvalue() and not (root / drive.asset_file(url)).exists(),
+          f"an error page is a failed asset, never kept: {rc} {out.getvalue()!r} {err.getvalue()!r}", fails)
+    print("assets: an html or json answer is refused on its type or body")
 
 
 def assets_stale_and_cached(fails):
@@ -1486,8 +1572,434 @@ def settle_save(fails):
     print("save settle: snapshot only once settled; past the cap one unsettled.jsonl row and no files")
 
 
+LF_CSS, LF_FONT = LF_CDN + "styles-4HQ54RDL.css", "https://fonts.gstatic.com/s/roboto/v1/a.woff2"
+LF_FONT2 = "https://fonts.gstatic.com/s/bebasneue/v1/b.woff2"
+LF_HOME, LF_FEED = {"id": "home", "kind": "page", "url": "/"}, {"id": "feed", "kind": "page", "url": "/feed"}
+LF_IDS = [{"role": "creator", "username": "plantedslug", "displayName": "P", "accountId": "uidA"},
+          {"role": "fan", "username": "plantedfan", "displayName": "F", "accountId": "uidB"}]
+
+
+class LfRoot:
+    def __init__(self, *plan):
+        self.root, self.entries = make_root(), list(plan or (LF_HOME,))
+        self.session("s0", ids=LF_IDS[1:])
+        self.session("s1", ids=LF_IDS[:1])
+        self.plan = self.root / "plan.json"
+        self.plan.write_text(json.dumps(self.entries))
+
+    def session(self, sid, passed=True, ids=LF_IDS):
+        d = self.root / "sessions" / sid
+        d.mkdir(exist_ok=True)
+        (d / "audit.json").write_text(json.dumps({"session": sid, "site": "loyalfans", "passed": passed}))
+        (d / "identities.json").write_text(json.dumps(ids))
+
+    def _run(self, go):
+        self.out = io.StringIO()
+        with patch.object(drive.gate, "SITE", sites.LOYALFANS), patch.object(mirror, "SITE", sites.LOYALFANS), \
+                patch.object(mirror, "WEB_ORIGIN", LF_WEB), patch.object(drive, "load_plan", return_value=self.entries), \
+                contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
+            return go()
+
+    def save(self, pid="home", href=None, build="main-QCYOUW2H.js", cut=False, sheets=(LF_CSS,), theme="light", width=1440):
+        href = href or LF_WEB + next(e["url"] for e in self.entries if e["id"] == pid)
+        replies = transfer_replies(SNAP | {"sheets": sheets, "assets": [LF_CDN + build], "theme": theme, "width": width}, href=href)
+        if cut:
+            replies[drive.slice_js(0)] = {**replies[drive.slice_js(0)], "data": base64.b64encode(b"<html>").decode()}
+
+        def routes(method, p):
+            if method == "Runtime.evaluate":
+                return {"result": {"value": href if p["expression"] == "location.href" else replies.get(p["expression"], True)}}
+            return {"DOM.getDocument": {"root": {}},
+                    "Page.captureScreenshot": {"data": base64.b64encode(b"png").decode()}}.get(method, {})
+        a = drive._verb_args("save", [pid, "--state", "page", "--opener", "-", "--settled", "main", "--no-settle"])
+        return self._run(lambda: asyncio.run(drive.cmd_save(FakeCDP(routes), a, self.root, "s1")))
+
+    def assets(self, *urls, failed=(), canceled=(), sid="s1"):
+        tree = {"frameTree": {"frame": {"id": "F1"}, "resources": [
+            {"url": u, "type": "Stylesheet" if ".css" in u else "Font", "failed": u in failed, "canceled": u in canceled}
+            for u in urls]}}
+        ws = FakeCDP(lambda method, p: tree if method == "Page.getResourceTree" else {"content": "a{}"})
+        return self._run(lambda: asyncio.run(drive.cmd_assets(ws, self.root, sid)))
+
+    def manifest(self):
+        rc = self._run(lambda: mirror.cmd_manifest(SimpleNamespace(plan=self.plan), self.root))
+        return rc, json.loads((self.root / "manifest.json").read_text())
+
+
+def loyalfans_refusals(fails):
+    def refused(name, r, rc, why, want):
+        said = r.out.getvalue()
+        code, m = r.manifest()
+        check(rc and why in said and code == 1 and m["complete"] is False and want in m.get("asset_gaps", m["missing"]) + m["missing"],
+              f"loyalfans {name} refuses: verb {rc} {said!r}, manifest {code} {m.get('asset_gaps')} {m['missing']}", fails)
+
+    r = LfRoot()
+    got = r.save(), r.assets(LF_CSS, LF_FONT), r.manifest()
+    check(got[:2] == (0, 0) and got[2][0] == 0 and got[2][1]["complete"] is True and got[2][1]["bundle_hash"] == "QCYOUW2H",
+          f"loyalfans whole capture is complete: {got[:2]} {got[2][0]} {got[2][1].get('asset_gaps')} {r.out.getvalue()!r}", fails)
+    for name, kw, why in (("cut save", {"cut": True}, "nothing written"), ("landing on /login", {"href": LF_WEB + "/login"}, "/login"),
+                          ("page without a build id", {"build": "app.js"}, "build id")):
+        r = LfRoot()
+        r.assets(LF_CSS, LF_FONT)
+        refused(name, r, r.save(**kw), why, "home")
+    for name, urls, failed, want in (
+            ("failed font", (LF_CSS, LF_FONT, LF_FONT2), (LF_FONT2,), "1 failed asset(s)"),
+            ("failed stylesheet", (LF_CSS, LF_FONT, LF_CDN + "b.css"), (LF_CDN + "b.css",), "1 failed asset(s)"),
+            ("no stylesheet", (LF_FONT,), (), "no stylesheet"), ("no font", (LF_CSS,), (), "no font"),
+            ("nothing at all", (), (), "no font")):
+        r = LfRoot()
+        r.save()
+        refused(name, r, r.assets(*urls, failed=failed), want, want)
+
+    r = LfRoot()
+    r.save()
+    r.assets(LF_CSS, LF_FONT, LF_FONT2, failed=(LF_FONT2,))
+    refused("failed font on the next page's run", r, r.assets(LF_CSS, LF_FONT), "1 failed", "1 failed asset(s)")
+    r.session("s2", passed=False)
+    r.assets(LF_FONT2, sid="s2")
+    check(r.manifest()[0] == 1, "loyalfans: a session that did not pass cannot clear a failed font", fails)
+    got = r.assets(LF_FONT2), r.manifest()[0]
+    check(got == (0, 0), f"loyalfans: the font loading later clears its failure: {got} {r.out.getvalue()!r}", fails)
+    r.session("s3")
+    got = r.assets(LF_FONT2, canceled=(LF_FONT2,), sid="s3"), r.manifest()[0]
+    check(got == (0, 0), f"loyalfans: a cancelled preload of a kept font is no failure: {got} {r.out.getvalue()!r}", fails)
+    refused("a kept font failing in a later session", r, r.assets(LF_FONT2, failed=(LF_FONT2,), sid="s3"), "1 failed", "1 failed asset(s)")
+    got = r.assets(LF_FONT2, sid="s3"), r.manifest()[0]
+    check(got == (0, 0), f"loyalfans: loaded again in that session: {got} {r.out.getvalue()!r}", fails)
+
+    rows = store.read_json(r.root / "assets.json")
+    check(len(rows) == 3 and all(time.time() - 60 < row.get("ts", 0) <= time.time() for row in rows),
+          f"loyalfans: every asset row says when it was written: {rows}", fails)
+
+    lazy = LF_WEB + "/css/lazy.css?v=2"
+    for name, sheets, urls, want in (
+            ("collected", [LF_CSS, lazy], (lazy,), []), ("none", [], (), []),
+            ("not collected", [LF_CSS, lazy], (), ["1 stylesheet(s) not collected"]),
+            ("under another query", [lazy], (LF_WEB + "/css/lazy.css",), ["1 stylesheet(s) not collected"]),
+            ("no list", None, (), ["1 page(s) without a stylesheet list"])):
+        r = LfRoot(LF_HOME, LF_FEED)
+        r.save(), r.save("feed", sheets=sheets), r.assets(LF_CSS, LF_FONT, *urls)
+        code, m = r.manifest()
+        check(code == bool(want) and m["asset_gaps"] == want, f"loyalfans page 2's own css, {name}: {code} {m['asset_gaps']} {m['missing']}", fails)
+    for name, damage in (("deleted", Path.unlink), ("empty", lambda f: f.write_bytes(b""))):
+        r = LfRoot()
+        r.save(), r.assets(LF_CSS, LF_FONT, LF_FONT2)
+        damage(r.root / drive.asset_file(LF_FONT2))
+        code, m = r.manifest()
+        check(code == 1 and m["asset_gaps"] == ["1 asset file(s) missing or empty"], f"loyalfans {name} asset file: {code} {m['asset_gaps']}", fails)
+        got = r.assets(LF_CSS, LF_FONT, LF_FONT2), r.manifest()[0]
+        check(got == (0, 0), f"loyalfans {name} asset file collected again: {got} {r.out.getvalue()!r}", fails)
+    r = LfRoot()
+    r.save(), r.assets(LF_CSS, LF_FONT)
+    r.session("s0", ids=[{**LF_IDS[1], "accountId": LF_IDS[0]["accountId"]}])
+    code, m = r.manifest()
+    check(code == 1 and m["asset_gaps"] == ["creator and fan are the same account"],
+          f"loyalfans one account in both roles: {code} {m['asset_gaps']}", fails)
+    for name, builds, want in (("all the same", ("QCYOUW2H", "QCYOUW2H"), []), ("mixed", ("QCYOUW2H", "BEL3V67P"), ["mixed builds"]),
+                               ("one without", ("QCYOUW2H", ""), ["no build id"])):
+        r = LfRoot(LF_HOME, LF_FEED)
+        r.save(), r.save("feed"), r.assets(LF_CSS, LF_FONT)
+        for pid, build in zip(("home", "feed"), builds):
+            meta = r.root / "pages" / f"{pid}.meta.json"
+            store.write_json(meta, {**(store.read_json(meta) or {}), "bundle_hash": build})
+        code, m = r.manifest()
+        check(code == bool(want) and m["asset_gaps"] == want, f"loyalfans build ids, {name}: {code} {m['asset_gaps']} {m['missing']}", fails)
+    r = LfRoot()
+    r.save(), r.assets(LF_CSS, LF_FONT)
+    r.session("s2", ids=[{**LF_IDS[0], "accountId": "uidC", "username": "other"}])
+    code, m = r.manifest()
+    check(code == 1 and m["complete"] is False and m["identity_conflicts"] == 1,
+          f"loyalfans: two sessions with different creators refuse: {code} {m['identity_conflicts']}", fails)
+
+    r = LfRoot({"id": "profile", "kind": "page", "url": "/{username}"})
+    r.session("s1", ids=LF_IDS[1:])
+    store.keep_accounts(r.root / "sessions" / "s1", {"expect": {"role": "fan", "uid": "uidB"}, "own_profile": "typedslug"})
+    got = r.save("profile", href=LF_WEB + "/typedslug"), r.out.getvalue()
+    check(got[0] == 2 and "not read yet" in got[1] and all(i.get("username") != "typedslug" for i in store.known_identities(r.root)),
+          f"loyalfans: a typed handle never stands in for the creator's: {got}", fails)
+
+    tok = "lfTok-0123456789_abcdefghijklmnopqrstuvwxyzABCDEF"
+    ws = f"wss://interact.loyalfans.com/socket.io/?EIO=4&transport=websocket&token={tok}"
+    out = io.StringIO()
+    with patch.object(drive.gate, "SITE", sites.LOYALFANS), patch.dict(os.environ, {"PORT": "9999"}), \
+            patch.object(drive, "page_targets", return_value=[{"title": ws, "url": ws}]), \
+            patch.object(sys, "argv", ["drive.py", "list", "--root", str(make_root(ports=False))]), \
+            contextlib.redirect_stdout(drive.MaskedStream(out)):
+        rc = asyncio.run(drive.main())
+        print(f"at {ws}")
+        print(f"document.cookie NEXOSESSION={tok}; lang=en")
+        print(f"Authorization: Bearer {tok}")
+        print(f"https://a.test/?next=%2Fx%3Ftoken%3D{tok}%26lang%3Den")
+        print(json.dumps({"adt": {"region": "x", "pk": "PKsynthetic/01", "sk": "s3"}}))
+    said = out.getvalue()
+    check(rc == 0 and "interact.loyalfans.com" in said and "lang=en" in said and '"region": "x"' in said
+          and not any(v in said for v in (tok, tok[4:], "PKsyn", '"s3"')), f"loyalfans rig prints masked: {said!r}", fails)
+    print("loyalfans: cut save, /login, failed or absent assets, no build id and mixed identities all refuse")
+
+
+LF_FAN = {"uid": "uidB", "slug": "plantedfan"}
+LF_LIVE = sites.LOYALFANS
+LF_SHUT = replace(sites.LOYALFANS, thread_verifiable=False)
+LF_THREAD = {"id": "messages/thread", "kind": "page", "url": "/messages/w/{slug}"}
+
+
+def lf_obs(partial=False, dropped=0, own_fan=True, **groups):
+    return {"groups": groups, "dropped": dropped, "partial": partial, **({"own_fan": own_fan} if own_fan is not None else {})}
+
+
+def loyalfans_chat_table(fails):
+    own = LF_WEB + "/messages/w/plantedfan"
+    phone = LF_WEB + "/messages/m/w/plantedfan"
+    zero = [lf_obs(uidB=0, uidX=3)]
+    shut, gone, only = "until zero unread", "not at zero unread", "only our own fan's chat"
+    unproved = "ties that handle to our own fan"
+    for site, url, fan, obs, want in (
+            (LF_LIVE, own, LF_FAN, zero, None), (LF_LIVE, phone, LF_FAN, zero, None),
+            (LF_LIVE, LF_WEB + "/messages", LF_FAN, [], None), (LF_LIVE, LF_WEB + "/fans", None, [], None),
+            (LF_SHUT, own, LF_FAN, zero, shut), (LF_SHUT, phone, LF_FAN, zero, shut),
+            (sites.LOYALFANS, LF_WEB + "/messages", None, [], None),
+            (LF_LIVE, own, None, zero, only), (LF_LIVE, LF_WEB + "/messages/w/stranger", LF_FAN, [lf_obs(uidB=0, stranger=0)], only),
+            (LF_LIVE, LF_WEB + "/messages/m/w/stranger", LF_FAN, zero, only), (LF_LIVE, own + "/", LF_FAN, zero, only),
+            (LF_LIVE, own + "?x=1", LF_FAN, zero, only), (LF_LIVE, own + "#x", LF_FAN, zero, only),
+            (LF_LIVE, own.replace("planted", "Planted"), LF_FAN, zero, only), (LF_LIVE, own.replace("pl", "%70l"), LF_FAN, zero, only),
+            (LF_LIVE, own.replace("/w/", "//w/"), LF_FAN, zero, only), (LF_LIVE, own.replace("/messages", "/Messages"), LF_FAN, zero, only),
+            (LF_LIVE, own.replace("/messages", "//messages"), LF_FAN, zero, "refused"),
+            (LF_LIVE, own.replace("https", "http"), LF_FAN, zero, "nav under the gate"),
+            (LF_LIVE, own.replace(".com/", ".com:443/"), LF_FAN, zero, "nav under the gate"),
+            (LF_LIVE, own + "/../stranger", LF_FAN, zero, "hide a thread"), (LF_LIVE, own + "%2f..%2fstranger", LF_FAN, zero, "hide a thread"),
+            (LF_LIVE, LF_WEB + "/messages/plantedfan", LF_FAN, zero, only), (LF_LIVE, LF_WEB + "/messages/w", LF_FAN, zero, only),
+            *[(site, LF_WEB + p, LF_FAN, zero, "hide a chat") for site in (LF_LIVE, LF_SHUT) for p in (
+                "/messages;x=1/w/stranger", "/(messages/w/stranger)", "/fans;x=1", "/messages%3bx=1/w/stranger")],
+            (LF_LIVE, own, LF_FAN, [], unproved), (LF_LIVE, own, LF_FAN, [lf_obs(own_fan=None, uidB=0)], unproved),
+            (LF_LIVE, own, LF_FAN, [*zero, lf_obs(own_fan=False, uidB=0)], unproved), (LF_LIVE, own, LF_FAN, [lf_obs(own_fan=False, uidB=0), *zero], unproved),
+            (LF_LIVE, own, LF_FAN, [lf_obs(uidB=1)], gone), (LF_LIVE, own, LF_FAN, [lf_obs(uidX=0)], gone),
+            (LF_LIVE, own, LF_FAN, [lf_obs(uidB=0, partial=True)], gone), (LF_LIVE, own, LF_FAN, [{"groups": {"uidB": 0}, "dropped": 0, "own_fan": True}], gone),
+            (LF_LIVE, own, LF_FAN, [lf_obs(uidB=0, dropped=1)], gone), (LF_LIVE, own, LF_FAN, [*zero, lf_obs(uidB=1)], gone),
+            (LF_LIVE, own, LF_FAN, [*zero, lf_obs(uidX=0)], gone), (LF_LIVE, own, LF_FAN, [*zero, lf_obs(uidB=1, partial=True)], gone),
+            (LF_LIVE, own, LF_FAN, [*zero, lf_obs(partial=True, dropped=1)], gone),
+            (LF_LIVE, own, LF_FAN, [*zero, lf_obs(uidX=1, partial=True)], None),
+            (LF_LIVE, own, LF_FAN, [lf_obs(uidB=1), *zero], None)):
+        with patch.object(drive.gate, "SITE", site):
+            got = drive.nav_refusal(url, obs, own_fan=fan)
+        if want == "refused":
+            check(got is not None, f"loyalfans nav {url}: {got!r}", fails)
+        else:
+            check(got is None if want is None else want in (got or "") and "plantedfan" not in got, f"loyalfans nav {site.thread_verifiable} {url} {obs}: {got!r}", fails)
+
+    for site, tab, fan, want in (
+            (LF_LIVE, own, LF_FAN, None), (LF_LIVE, own + "?tab=x", LF_FAN, None), (LF_LIVE, LF_WEB + "/messages", None, None),
+            (LF_LIVE, LF_WEB + "/fans", None, None), (LF_LIVE, own, None, "not our own"), (LF_SHUT, own, LF_FAN, "not our own"),
+            (LF_LIVE, LF_WEB + "/messages/w/stranger", LF_FAN, "not our own"), (LF_LIVE, LF_WEB + "/messages//w/stranger", LF_FAN, "not our own"),
+            (LF_LIVE, LF_WEB + "/messages;x=1/w/stranger", LF_FAN, "not our own"),
+            (LF_LIVE, None, LF_FAN, "could not be read"), (LF_LIVE, LF_WEB + "/x%2f..%2fmessages", LF_FAN, "hide a thread")):
+        with patch.object(drive.gate, "SITE", site):
+            verbs = drive.click_verb("tclick", None), drive.click_verb("key", None), drive.click_verb("shot", None)
+            got = drive.click_refusal("tclick", tab, [], own_fan=fan)
+        check(verbs == ("tclick", "key", None) and (got is None if want is None else want in (got or "")),
+              f"loyalfans click with the tab on {tab}: {verbs} {got!r}", fails)
+
+    lost = "2 malformed unread.jsonl line(s)"
+    with patch.object(drive.gate, "SITE", LF_LIVE):
+        for name, got, want in (
+                ("own_chat_refusal", drive.own_chat_refusal(LF_FAN, zero, 2), lost),
+                ("nav to our own chat", drive.nav_refusal(own, zero, 2, LF_FAN), lost),
+                ("nav to the inbox", drive.nav_refusal(LF_WEB + "/messages", zero, 2, LF_FAN), None),
+                ("click in our own chat", drive.click_refusal("tclick", own, zero, 2, LF_FAN), lost),
+                ("click in the inbox", drive.click_refusal("tclick", LF_WEB + "/messages", zero, 2, LF_FAN), lost),
+                ("click in a stranger's chat", drive.click_refusal("tclick", LF_WEB + "/messages/w/stranger", zero, 2, LF_FAN), "not our own"),
+                ("click off the inbox", drive.click_refusal("tclick", LF_WEB + "/fans", zero, 2, LF_FAN), None)):
+            check(got is None if want is None else want in (got or ""), f"loyalfans {name}, unread log malformed: {got!r}", fails)
+        for torn, want in ((["{torn"], lost.replace("2", "1")), ([], None)):
+            sdir = Path(tempfile.mkdtemp(dir=TMP.name))
+            (sdir / "accounts.json").write_text(json.dumps({"own_fan": LF_FAN}))
+            (sdir / "unread.jsonl").write_text("\n".join([json.dumps(zero[0]), *torn]) + "\n")
+            ws = FakeCDP(lambda method, p: {"result": {"value": own if p.get("expression") == "location.href" else
+                                                      False if p.get("expression") == drive.wait_js(".gone") else
+                                                      {"x": 1, "y": 2, "hit": True, "label": "close"}}}
+                         if method == "Runtime.evaluate" else {})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                got = asyncio.run(drive.reset_state(ws, save_args("--reset-key", "Escape", "--reset-gone", ".gone", "--timeout", "0"), sdir))
+            sent = [m["method"] for m in ws.sent if m["method"].startswith("Input.")]
+            check(got is (want is None) and bool(sent) is (want is None) and (want or "") in err.getvalue(),
+                  f"loyalfans reset in our own chat, torn {torn}: {got!r} {sent} {err.getvalue()!r}", fails)
+
+    base = {"x": 1, "y": 2, "hit": True, "label": "Row", "by": "DIV", "links": [], "in_chats": False, "inbox_seen": True}
+    inbox, home = LF_WEB + "/messages", LF_WEB + "/"
+    for name, site, at, before, after, want in (
+            ("a menu on the home page", LF_LIVE, {}, home, home, None), ("a plain link", LF_LIVE, {"links": ["/fans"]}, home, LF_WEB + "/fans", None),
+            ("the inbox link", LF_LIVE, {"links": ["/messages"]}, home, inbox, None),
+            ("a button beside the inbox list", LF_LIVE, {}, inbox, inbox, None),
+            ("a menu inside our own chat", LF_LIVE, {}, own, own, None),
+            ("an inbox row", LF_LIVE, {"in_chats": True}, inbox, inbox, "list of chats"),
+            ("a header chat row", LF_LIVE, {"in_chats": True}, home, home, "list of chats"),
+            ("no word on the list", LF_LIVE, {"in_chats": None}, home, home, "list of chats"),
+            ("a chat link", LF_LIVE, {"links": ["/messages/w/stranger"]}, LF_WEB + "/fans", LF_WEB + "/fans", "links to a chat"),
+            ("our own chat's link", LF_LIVE, {"links": ["/messages/w/plantedfan"]}, home, home, "links to a chat"),
+            ("a chat link with matrix words", LF_LIVE, {"links": ["/messages;x=1/w/stranger"]}, home, home, "links to a chat"),
+            ("a relative chat link", LF_LIVE, {"links": ["w/stranger"]}, inbox + "/", inbox, "links to a chat"),
+            ("an outer chat link", LF_LIVE, {"links": ["#", LF_WEB + "/Messages/m/w/stranger?x=1"]}, home, home, "links to a chat"),
+            ("an encoded chat link", LF_LIVE, {"links": ["/x/%2e%2e/messages"]}, home, home, "links to a chat"),
+            ("no links read", LF_LIVE, {"links": None}, home, home, "could not be read"),
+            ("no tab url", LF_LIVE, {}, None, home, "could not be read"),
+            ("the inbox list not on the page", LF_LIVE, {"inbox_seen": False}, inbox, inbox, "not on the page"),
+            ("the inbox list unknown", replace(LF_LIVE, inbox_list=None), {}, inbox, inbox, "not known yet"),
+            ("as shipped, on the inbox", sites.LOYALFANS, {}, inbox, inbox, None),
+            ("on the home page", sites.LOYALFANS, {}, home, home, None),
+            ("a button that opens a chat", LF_LIVE, {}, LF_WEB + "/fans", LF_WEB + "/messages/w/stranger", "opened a chat"),
+            ("a button in our chat that opens another", LF_LIVE, {}, own, LF_WEB + "/messages/w/stranger", "opened a chat"),
+            ("a tab that cannot be read after", LF_LIVE, {}, home, {"error": "x"}, "opened a chat")):
+        sent, hrefs = [], iter((before, after))
+
+        async def fake_eval(ws, i, js):
+            return next(hrefs) if js == "location.href" else {**base, **at}
+
+        async def fake_call(ws, i, method, params=None):
+            sent.append((params or {}).get("type") or (params or {}).get("url") or method)
+
+        async def allow():
+            return None
+        with patch.object(drive.gate, "SITE", site), patch.object(drive, "evaluate", fake_eval), \
+                patch.object(drive, "call", fake_call), patch.object(drive, "CLICK_LANDS", 0):
+            try:
+                got = asyncio.run(drive.tclick(None, "#row", allow))
+            except drive.ClickRefused as e:
+                got = str(e)
+        if want is None:
+            check(got == "Row" and "mousePressed" in sent and home not in sent, f"loyalfans click, {name}: {got!r} {sent}", fails)
+        else:
+            check(want in str(got) and ("mousePressed" in sent) == (want == "opened a chat") and (home in sent) == (want == "opened a chat"),
+                  f"loyalfans click, {name}: {got!r} {sent}", fails)
+
+    with patch.object(drive.gate, "SITE", LF_LIVE):
+        js = drive.tclick_js("#x")
+    check("new URL(u,document.baseURI)" in js, "a relative link is read the way the browser opens it", fails)
+    with patch.object(drive.gate, "SITE", LF_LIVE):
+        for verb in ("nav", "text", "shot"):
+            got, _ = drive.guard(9274, verb, Path(tempfile.mkdtemp()), time.time())
+            check("needs gate.py run" in (got or ""), f"loyalfans fan port without a gate: {verb} {got!r}", fails)
+    check("app-messages-notifications,app-inbox" in js and "in_chats" in js and "in_chats" not in drive.tclick_js("#x"),
+          "only a site with chat pages asks where the click lands", fails)
+
+    def run_main(argv, urls, site=LF_LIVE, accounts=True, obs=zero):
+        root = make_root(port=9273)
+        sdir = root / "sessions" / "s1"
+        (sdir / "heartbeat").write_text(json.dumps({"ts": time.time()}))
+        (sdir / "unread.jsonl").write_text("".join(json.dumps(o) + "\n" for o in obs))
+        if accounts:
+            store.keep_accounts(sdir, {"expect": {"role": "creator", "uid": "uidA"}, "own_fan": LF_FAN})
+        urls, evals = iter(urls), []
+
+        def routes(method, p):
+            if method != "Runtime.evaluate":
+                return {"windowId": 7} if method == "Browser.getWindowForTarget" else {}
+            if p["expression"] != "location.href":
+                evals.append(p["expression"])
+            return {"result": {"value": next(urls) if p["expression"] == "location.href" else True}}
+        ws = FakeCDP(routes)
+
+        class Connect:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return ws
+
+            async def __aexit__(self, *a):
+                return False
+
+        async def quick(*a):
+            return None
+        out = io.StringIO()
+        with patch.object(drive.gate, "SITE", site), patch.dict(os.environ, {"PORT": "9273"}), \
+                patch.object(drive, "page_targets", return_value=[{"id": "T1", "url": LF_WEB, "webSocketDebuggerUrl": "ws://x"}]), \
+                patch.object(drive.websockets, "connect", Connect), patch.object(drive.asyncio, "sleep", quick), \
+                patch.object(sys, "argv", ["drive.py", *argv, "--root", str(root)]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = asyncio.run(drive.main())
+        return rc, out.getvalue(), [m for m in ws.sent if m["method"] != "Runtime.evaluate"], evals, sdir
+
+    stranger = LF_WEB + "/messages/w/stranger"
+    for name, url, lands, kw, rc, navs in (
+            ("our own chat", "/messages/w/plantedfan", own, {}, 0, [own]), ("the inbox", "/messages", inbox, {}, 0, [inbox]),
+            ("our chat, no fan given", "/messages/w/plantedfan", own, {"accounts": False}, 2, []),
+            ("our chat, unread", "/messages/w/plantedfan", own, {"obs": [lf_obs(uidB=1)]}, 2, []),
+            ("our chat, not proved live yet", "/messages/w/plantedfan", own, {"site": LF_SHUT}, 2, []),
+            ("the inbox jumps to a chat", "/messages", stranger, {}, 2, [inbox, home]),
+            ("the inbox jumps to our chat", "/messages", own, {}, 2, [inbox, home]),
+            ("our chat jumps to another", "/messages/w/plantedfan", stranger, {}, 2, [own, home])):
+        got, said, sent, _, sdir = run_main(["nav", url], [lands] * 9, **kw)
+        went = [m["params"]["url"] for m in sent if m["method"] == "Page.navigate"]
+        check((got, went) == (rc, navs) and (sdir / "last_nav.json").exists() == (rc == 0) and "plantedfan" not in said,
+              f"loyalfans nav to {name}: {got} {went} {said!r}", fails)
+
+    with patch.object(drive.gate, "SITE", LF_LIVE), patch.dict(os.environ, {"PORT": "9999"}), \
+            patch.object(drive, "page_targets", return_value=[{"id": "T", "url": LF_WEB, "webSocketDebuggerUrl": "ws://x"}]), \
+            patch.object(sys, "argv", ["drive.py", "nav", "/messages/w/plantedfan", "--root", str(make_root(ports=False))]), \
+            patch.object(drive.websockets, "connect", side_effect=AssertionError("connected")), \
+            contextlib.redirect_stderr(io.StringIO()):
+        check(asyncio.run(drive.main()) == 2, "loyalfans: no chat nav without a gate session, even once verifiable", fails)
+
+    for theme in ("dark", "light"):
+        rc, said, sent, evals, _ = run_main(["theme", theme], [home] * 9)
+        check(rc == 0 and evals == [drive.theme_js("colorScheme", theme)] and [m["method"] for m in sent] == ["Page.enable"],
+              f"loyalfans theme {theme} touches only the page: {rc} {said!r} {sent}", fails)
+    js = drive.theme_js("colorScheme", "dark"), drive.theme_js("colorScheme", "light")
+    check("setItem(\"colorScheme\",\"dark\")" in js[0] and "toggle('darkMode',true)" in js[0] and "toggle('dark',true)" in js[0]
+          and "setItem(\"colorScheme\",\"light\")" in js[1] and "toggle('darkMode',false)" in js[1] and "toggle('dark',false)" in js[1]
+          and not any(w in j for j in js for w in ("fetch", "reload", "location")), f"theme script: {js}", fails)
+    for name, urls, kw, why in (("another site's tab", ["https://example.com/"], {}, "needs a LoyalFans page"),
+                                ("no theme key", [home], {"site": replace(LF_LIVE, dark_key=None)}, "no theme switch")):
+        rc, said, _, evals, _ = run_main(["theme", "dark"], urls, **kw)
+        check(rc == 2 and why in said and not evals, f"loyalfans theme, {name}: {rc} {said!r}", fails)
+
+    dark = {"id": "home/state-dark", "kind": "state", "url": "/", "parent": "home", "variant": "dark"}
+    for site, pid, theme, want in ((sites.LOYALFANS, "home/state-dark", "dark", None), (sites.LOYALFANS, "home/state-dark", "light", "dark only"),
+                                   (sites.LOYALFANS, "home", "dark", "light only"), (sites.LOYALFANS, "home", "light", None)):
+        r = LfRoot(LF_HOME, dark)
+        rc = r.save(pid, theme=theme)
+        check((rc == 0) == (want is None) and (want or "saved") in r.out.getvalue() and (r.root / "pages" / f"{pid}.html").exists() == (want is None),
+              f"loyalfans save {pid} in {theme}: {rc} {r.out.getvalue()!r}", fails)
+    for size, width in (("desktop", 1440), ("phone", 500)):
+        rc, said, sent, evals, _ = run_main(["size", size], [home] * 9)
+        bounds = [m["params"] for m in sent if m["method"] == "Browser.setWindowBounds"]
+        check(rc == 0 and evals == ["innerWidth"] and bounds == [{"windowId": 7, "bounds": {"width": width, "height": 980}}],
+              f"loyalfans size {size}: {rc} {said!r} {sent}", fails)
+    phone = {"id": "home/state-phone", "kind": "state", "url": "/", "parent": "home", "variant": "phone"}
+    for pid, width, want in (("home", 1200, "needs size desktop"), ("home", None, "needs size desktop"), ("home", 1280, None),
+                             ("home/state-phone", 1440, "needs size phone"), ("home/state-phone", 500, None)):
+        r = LfRoot(LF_HOME, phone)
+        rc = r.save(pid, width=width)
+        check((rc == 0) == (want is None) and (want or "saved") in r.out.getvalue() and (r.root / "pages" / f"{pid}.html").exists() == (want is None),
+              f"loyalfans save {pid} at {width} px: {rc} {r.out.getvalue()!r}", fails)
+    check(drive.width_refusal(None, LF_HOME) is None, "only a strict site checks the page width", fails)
+    check([drive.row_theme(e) for e in (dark, LF_HOME)] == ["light", "light"], "a site without a theme key saves light only", fails)
+
+    for name, ids, want in (("proved", LF_IDS[:1], None), ("not proved", [], "no proved identity"), ("two accounts", LF_IDS, "2 different")):
+        r = LfRoot()
+        r.session("s1", ids=ids)
+        rc = r.save()
+        check((rc == 0) == (want is None) and (want or "saved") in r.out.getvalue() and (r.root / "pages" / "home.html").exists() == (want is None),
+              f"loyalfans save, {name}: {rc} {r.out.getvalue()!r}", fails)
+    for name, fan, href, want in (("our own chat", LF_FAN, own, None), ("no fan given", None, own, "no fan of our own"),
+                                  ("another chat", LF_FAN, stranger, "the tab is on")):
+        r = LfRoot(LF_HOME, LF_THREAD)
+        if fan:
+            store.keep_accounts(r.root / "sessions" / "s1", {"expect": {"role": "creator", "uid": "uidA"}, "own_fan": fan})
+        rc = r.save("messages/thread", href=href)
+        said = r.out.getvalue()
+        check((rc == 0) == (want is None) and (want or "saved") in said and "plantedfan" not in said, f"loyalfans save of {name}: {rc} {said!r}", fails)
+        if want is None:
+            r.save(), r.assets(LF_CSS, LF_FONT)
+            code, m = r.manifest()
+            check(code == 0 and "plantedfan" not in r.out.getvalue() and m["identity_conflicts"] == 0,
+                  f"loyalfans manifest with our own chat: {code} {m['missing']} {m['asset_gaps']} {m['identity_conflicts']}", fails)
+    print("loyalfans chats: only our own fan's, by nav, at zero unread; no click opens one; dark rows save dark")
+
+
 def main(argv) -> int:
     fails: list[str] = []
+    check(sites.LOYALFANS.thread_verifiable, "the live proof is in, so our own fan's chat opens", fails)
     guard_table(fails)
     recorder_port_table(fails)
     thread_table(fails)
@@ -1506,11 +2018,14 @@ def main(argv) -> int:
     font_url_table(fails)
     assets_roundtrip(fails)
     assets_failures(fails)
+    error_page_table(fails)
     assets_stale_and_cached(fails)
     log_redaction_table(fails)
     manifest_table(fails)
     settle_table(fails)
     settle_save(fails)
+    loyalfans_refusals(fails)
+    loyalfans_chat_table(fails)
     for f in fails:
         print(f"  FAIL {f}", file=sys.stderr)
     if fails:

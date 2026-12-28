@@ -15,8 +15,8 @@ export const RELAY_PATHS = ["/api/of/*", "/img", "/img/*", "/events", "/auth/*",
 export const ACCOUNT_PATH_RES = [
   String.raw`^/admin/(?:accounts|copilot|fan-replies|fans|messages|of-consent|ofm-writes|roster`
     + String.raw`|funnels/[^/]+/media|s4s/profiles)`
-    + String.raw`/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/|$)`,
-  String.raw`^/admin/ingest/transactions/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`
+    + String.raw`/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[A-Za-z0-9_-]{40,128})(?:/|$)`,
+  String.raw`^/admin/ingest/transactions/([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[A-Za-z0-9_-]{40,128})`
     + String.raw`/(?:pause|resume|run)(?:/|$)`,
 ] as const;
 
@@ -215,7 +215,7 @@ const controlRoutes = [...CONTROL_READS, ...CONTROL_WRITES].map((key) => {
 });
 
 const ACCOUNT_RES = ACCOUNT_PATH_RES.map((r) => new RegExp(r));
-const ACCOUNT_SEGMENT = String.raw`([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
+const ACCOUNT_SEGMENT = String.raw`([0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[A-Za-z0-9_-]{40,128})`;
 const EXTRA_ACCOUNT_PREFIX = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)*$/;
 const FANVUE_LINK_POLL = /^\/admin\/fanvue\/link\/s\d{2,}\.[A-Za-z0-9_-]{22}$/;
 

@@ -22,9 +22,9 @@ import argparse
 import asyncio
 import base64
 import fcntl
+import functools
 import json
 import os
-import posixpath
 import re
 import secrets
 import sys
@@ -37,17 +37,17 @@ from pathlib import Path
 
 import websockets
 
-from audit import audit, read_jsonl
+from audit import audit, read_jsonl, swept_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "privacy"))
 from secret_mask import mask_data, mask_text  # noqa: E402
-from policy import SAFE_METHODS, waf_allowed
-from store import (gate_alive, is_stale, known_identities, log_event, ports_path, read_beat,
-                   read_json, read_ports, session_dir, write_json)
+from policy import SAFE_METHODS, in_thread, own_profile_read, own_thread, proved_fan, read_post, session_refusal, waf_allowed
+from store import (gate_alive, is_stale, keep_accounts, known_identities, load_accounts, log_event, ports_path,
+                   proved_creator, read_beat, read_json, read_ports, session_dir, write_json)
 from blank import SW_PATTERNS, TARGET_END, WORKER_TYPES, _is_web, blank_web_pages, freeze_tracked
 from readers import (FENCE_READERS, FRAME_READERS, POLL_READER, RoomsLedger, reader_for, response_patterns, value_shape,
                      write_unread)
-from record import CDP, browser_ws_url
+from record import CDP, MIN_LEARNED, NOT_A_SECRET, browser_ws_url, spellings
 import sites
 
 SITE = sites.current()
@@ -58,6 +58,7 @@ SELFTEST_SESSION_PREFIX = "selftest-"
 BEAT_EVERY = 0.5
 STALE_AFTER = 2.0
 WATCH_POLL = 0.25
+SWEEP_WAIT = 2.0
 WATCHDOG_WAIT = 30.0
 BLANK_EXIT_WAIT = 90.0
 WEB_TYPES = frozenset({"page", "iframe"}) | WORKER_TYPES
@@ -88,6 +89,13 @@ ON_OPEN = {
             lambda: '{"items":{"searchSessionId":"","results":[],"page":1,"total":0,"cursor":null}}', "unverified"),
         "/profiletracking/profile-tracking-data": (
             lambda: '{"totalAccesses":0,"lastDayTotalAccesses":0}', "unverified"),
+    },
+    "loyalfans": {
+        "/api/v2/features-tips-notifications/should-show": (
+            lambda: '{"success":true,"data":{"should_show":false}}', "unverified"),
+        "/api/v2/social/recent-media/*": (lambda: '{"success":true,"posts":[]}', "unverified"),
+        "/api/v1/notifications": (
+            lambda: '{"success":true,"notifications":[],"notifications_count":0,"page_token":null}', "unverified"),
     },
 }
 
@@ -162,63 +170,45 @@ def _origin(url: str) -> str:
 def on_open_reply(method: str, url: str, api_origin: str):
     if method.upper() != "POST" or _origin(url) != api_origin.rstrip("/").lower():
         return None
-    hit = ON_OPEN.get(SITE.key, {}).get(urllib.parse.urlsplit(url).path)
+    table, path = ON_OPEN.get(SITE.key, {}), urllib.parse.urlsplit(url).path
+    hit = table.get(path) or table.get(path.rpartition("/")[0] + "/*")
     if hit is None:
         return None
     make, provenance = hit
     return make(), provenance
 
 
-def plain_path(path: str) -> str:
-    prev = None
-    while prev != path:
-        prev, path = path, urllib.parse.unquote(path).replace("\\", "/")
-    return posixpath.normpath(re.sub(r"/+", "/", "/" + path)).rstrip("/") or "/"
-
-
-def hidden_path(path: str) -> bool:
-    prev = None
-    while prev != path:
-        prev, path = path, path.replace("%25", "%")
-    low = path.lower()
-    return any(h in low for h in ("%2f", "%5c", "%2e", "\\")) or any(x in (".", "..") for x in path.split("/"))
-
-
 def key_shapes_on() -> bool:
     return SITE.key == "privacy"
 
 
-def session_refusal(url: str, api_origin: str) -> str | None:
-    if not SITE.session_paths:
-        return None
-    s, a = urllib.parse.urlsplit(url), urllib.parse.urlsplit(api_origin)
-    host = (s.hostname or "").rstrip(".")
-    try:
-        port = s.port
-    except ValueError:
-        return None
-    if not (SITE.owns(f"https://{host}/") or (s.scheme, host, port) == (a.scheme, a.hostname, a.port)):
-        return None
-    if hidden_path(s.path):
-        return "hidden path"
-    p = plain_path(s.path).casefold()
-    if any(p.startswith(r[:-1]) if r.endswith("*") else p == r or p.startswith(r + "/")
-           for r in map(str.casefold, SITE.session_paths)):
-        return "session route"
-    return None
+def blocked_read(url: str) -> bool:
+    if not (SITE.blocked_gets and SITE.owns(url)):
+        return False
+    s = urllib.parse.urlsplit(url)
+    path = urllib.parse.unquote(s.path).rstrip("/").lower()
+    query = urllib.parse.parse_qs(s.query, keep_blank_values=True)
+    return any(path == p and key in query for p, key in SITE.blocked_gets)
 
 
-def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: str) -> Verdict:
+def profile_owner(sdir: Path | None, url: str, api_origin: str) -> str | None:
+    if sdir is None or not any(url.startswith(f"{api_origin}{p}/") for p in SITE.profile_reads):
+        return None
+    return proved_creator(sdir)
+
+
+def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: str,
+           own_fan: dict | None = None, own_profile: str | None = None) -> Verdict:
     m = method.upper()
     if halted:
         return Verdict("fail", "halted", decision="denied")
-    if m in ("GET", "HEAD") and SITE.blocked_gets and SITE.owns(url):
-        s = urllib.parse.urlsplit(url)
-        path = urllib.parse.unquote(s.path).rstrip("/").lower()
-        query = urllib.parse.parse_qs(s.query, keep_blank_values=True)
-        if any(path == p and key in query for p, key in SITE.blocked_gets):
-            return Verdict("fail", "blocked read", halt=True, decision="halted")
-    refusal = session_refusal(url, api_origin) if m in SAFE_METHODS else None
+    if m in ("GET", "HEAD") and blocked_read(url):
+        return Verdict("fail", "blocked read", halt=True, decision="halted")
+    if own_thread(SITE, method, url, api_origin, own_fan):
+        return Verdict("continue", "our own fan's thread", decision="own_thread")
+    refusal = session_refusal(SITE, url, api_origin) if m in SAFE_METHODS else None
+    if refusal and in_thread(SITE, url):
+        return Verdict("fail", "a thread that is not our own fan's", halt=True, decision="halted")
     if refusal:
         return Verdict("fail", refusal, decision="refused")
     if m in SAFE_METHODS:
@@ -235,6 +225,11 @@ def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: 
                            status=204)
         if waf_allowed(m, _origin(url), s.path):
             return Verdict("continue", "waf", decision="waf")
+        if (read_post(m, url, SITE.read_posts) and not blocked_read(url)
+                and not session_refusal(SITE, url, api_origin)):
+            return Verdict("continue", "read post", decision="read_post")
+        if own_profile_read(SITE, method, url, api_origin, own_profile):
+            return Verdict("continue", "our own creator's profile", decision="own_profile")
     return Verdict("fail", f"write {m}", halt=True, decision="halted")
 
 
@@ -269,13 +264,13 @@ def redact_path(path: str, identities) -> str:
     segs = []
     for seg in path.split("/"):
         plain = urllib.parse.unquote(seg)
-        if plain and plain.casefold() in names:
+        if plain and (plain.casefold() in names or "/".join(segs) in SITE.profile_reads):
             segs.append("{username}")
         elif plain.casefold() in ids:
             segs.append("{id}")
         elif len(plain) > 1 and plain.startswith("@"):
             segs.append("@{username}")
-        elif re.fullmatch(r"\d{9,}", plain):
+        elif re.fullmatch(r"\d{9,}|(?=[^/]*[A-Z\d])[\w-]{24,}", plain):
             segs.append("{id}")
         else:
             segs.append(seg)
@@ -530,7 +525,8 @@ def _refuse(msg: str, code: int = 2) -> int:
 
 
 class Gate:
-    def __init__(self, args, root: Path, session: str, bid: str, api_origin: str):
+    def __init__(self, args, root: Path, session: str, bid: str, api_origin: str,
+                 accounts: dict | None = None):
         self.args = args
         self.root = root
         self.session = session
@@ -539,6 +535,11 @@ class Gate:
         self.browser_id = bid
         self.api_origin = api_origin.rstrip("/")
         self.fan_id = args.fan_account_id
+        self.accounts = accounts or {}
+        self.own_fan = proved_fan(self.accounts.get("own_fan"), [])
+        self.wrong_account = ""
+        if accounts:
+            keep_accounts(self.sdir, accounts)
         self.creator_id: str | None = None
         self.rooms = RoomsLedger()
         self.arrivals, self.drained, self.ready, self.claims = 0, 0, {}, {}
@@ -556,6 +557,7 @@ class Gate:
         self.counts = Counter()
         self.tasks: set = set()
         self.found: dict[str, dict] = {}
+        self.secrets: dict[str, set] = {"bearer": set(), "adt": set()}
         self.identities = known_identities(root)
         self.log_f = (self.sdir / "gate.jsonl").open("a", buffering=1)
         self.event("site", site=SITE.key)
@@ -672,21 +674,27 @@ class Gate:
         if "responseStatusCode" in p or "responseErrorReason" in p:
             try:
                 await self.read_response(sid, rid, req.get("url", ""), req.get("method", ""),
-                                         p.get("responseHeaders"), p.get("responseStatusCode"))
+                                         p.get("responseHeaders"), p.get("responseStatusCode"), req.get("postData"))
             finally:
                 try:
                     await self.conn.send("Fetch.continueRequest", {"requestId": rid}, sid)
                 except Exception:
                     pass
             return
+        if SITE.strict and SITE.owns(req.get("url", "")):
+            for name, value in (req.get("headers") or {}).items():
+                token = str(value).rpartition(" ")[2]
+                if name.lower() == "authorization" and len(token) >= MIN_LEARNED and token.lower() not in NOT_A_SECRET:
+                    self.secrets["bearer"].add(token)
         sw = sid in self.sw_sessions
         ttype = "service_worker" if sw else self.sessions.get(sid, {}).get("type", "?")
+        own_profile = profile_owner(self.sdir, req.get("url", ""), self.api_origin)
         v = SW_FROZEN if sw else decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
-                                        self.halted or self.denying, self.api_origin)
+                                        self.halted or self.denying, self.api_origin, self.own_fan, own_profile)
         if v.halt:
             self.denying = True
         self.counts[v.decision] += 1
-        ids = self.identities + list(self.found.values())
+        ids = self.identities + list(self.found.values()) + ([{"username": own_profile}] if own_profile else [])
         line = request_line(time.time(), self.session, ttype, req, p.get("resourceType", ""), v, ids)
         self.log({**line, **sw_where(req.get("url", ""), ids), "query_keys": []} if sw else line)
         if v.action != "continue":
@@ -699,7 +707,7 @@ class Gate:
 
     @staticmethod
     def reader_at(url: str, method: str):
-        return reader_for(SITE.key, urllib.parse.urlsplit(url).path) if method.upper() == "GET" else None
+        return reader_for(SITE.key, urllib.parse.urlsplit(url).path, method.upper())
 
     def claim(self, reader):
         if reader is None:
@@ -725,7 +733,7 @@ class Gate:
                     self.rooms.dropped += 1
                     write_unread(self, self.rooms.stale())
 
-    async def read_response(self, sid, rid: str, url: str, method: str, headers, status) -> None:
+    async def read_response(self, sid, rid: str, url: str, method: str, headers, status, sent=None) -> None:
         reader = self.reader_at(url, method)
         shapes = (self.shapes_on and method.upper() == "GET" and _origin(url) == self.api_origin.lower()
                   and _is_json(headers))
@@ -745,8 +753,11 @@ class Gate:
         if not (isinstance(status, int) and 200 <= status < 300):
             body, ok = None, False
         if reader:
-            self.ready[seq] = (reader, body, url, started)
+            read = functools.partial(reader, sent=sent) if method.upper() == "POST" else reader
+            self.ready[seq] = (read, body, url, started)
             self.drain()
+            if self.wrong_account:
+                await self.halt(self.wrong_account)
         if ok and shapes:
             with (self.sdir / "keyshapes.jsonl").open("a") as f:
                 f.write(json.dumps(key_shape_line(time.time(), self.session, url, body,
@@ -755,6 +766,18 @@ class Gate:
 
     def _write_identities(self) -> None:
         write_json(self.sdir / "identities.json", list(self.found.values()))
+
+    async def sweep(self) -> None:
+        pending = (await asyncio.wait(self.tasks, timeout=SWEEP_WAIT))[1] if self.tasks else ()
+        time.sleep(0.005)
+        start = round(time.time(), 3)
+        forms = {s for vals in self.secrets.values() for v in vals for s in spellings(v) if len(s) >= MIN_LEARNED}
+        files, hits = [], 0
+        for f, text in swept_files(self.sdir):
+            if n := sum(text.count(s) for s in forms):
+                files.append(str(f.relative_to(self.root)))
+                hits += n
+        self.event("sweep", start=start, pending=len(pending), token_seen=bool(self.secrets["bearer"]), hits=hits, files=files)
 
     async def ws_created(self, sid, p: dict) -> None:
         self.event("ws_created", host=urllib.parse.urlsplit(p.get("url", "")).hostname or "")
@@ -872,6 +895,8 @@ class Gate:
         code = 0
         while True:
             if (self.sdir / "STOP").exists():
+                if SITE.strict:
+                    await self.sweep()
                 self.event("stopped")
                 break
             if (self.sdir / "HALT").exists() and not self.halted:
@@ -903,6 +928,17 @@ def cmd_run(args, root: Path) -> int:
     selftest_mode = api.rstrip("/") != API_ORIGIN
     if selftest_mode and not _is_loopback(api):
         return _refuse("--api-origin is only for the self-test's loopback server")
+    accounts = None
+    if SITE.strict and not selftest_mode:
+        if args.fan_account_id:
+            return _refuse("--fan-account-id would show a uid in the process list; put it in the --accounts file")
+        if not args.accounts:
+            return _refuse(f"{SITE.name} needs --accounts <file>: which account must be signed in")
+        accounts, r = load_accounts(args.accounts)
+        if r:
+            return _refuse(r)
+    elif args.accounts:
+        return _refuse("--accounts is only for a live session on a strict site")
     st = None if selftest_mode else read_json(root / "selftest.json")
     try:
         bid, unreachable = browser_id(args.port), None
@@ -920,7 +956,7 @@ def cmd_run(args, root: Path) -> int:
                        "run gate.py stop first")
     prefix = SELFTEST_SESSION_PREFIX if selftest_mode else ""
     session = f"{prefix}{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
-    return asyncio.run(Gate(args, root, session, bid, api).run())
+    return asyncio.run(Gate(args, root, session, bid, api, accounts).run())
 
 
 async def _blank(port: int) -> tuple[int, list]:
@@ -957,7 +993,7 @@ def cmd_audit(args, root: Path) -> int:
     sdir = session_dir(root, args.session)
     if not sdir.is_dir():
         return _refuse(f"no session {args.session} under the root", 1)
-    res = audit(sdir, time.time())
+    res = audit(sdir, time.time(), SITE)
     write_json(sdir / "audit.json", {"session": args.session, "site": SITE.key, "ts": time.time(),
                                      **res.as_dict()})
     print(f"audit {args.session}: {'PASS' if res.passed else 'FAIL'} "
@@ -986,6 +1022,8 @@ def main(argv=None) -> int:
         p.add_argument("--root", type=Path, default=DEFAULT_ROOT)
         if name == "run":
             p.add_argument("--fan-account-id")
+            p.add_argument("--accounts", type=Path, help="strict sites: a 0600 JSON file outside git, "
+                           '{"expect": {"role", "uid"}, "own_fan": {"uid", "slug"}}; own_fan is optional')
             p.add_argument("--api-origin", help=argparse.SUPPRESS)
     p = sub.add_parser("audit")
     p.add_argument("--session", required=True)

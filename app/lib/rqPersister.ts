@@ -15,6 +15,7 @@ export const LEGACY_LOCALSTORAGE_KEY = "chatterly-rq-cache";
 export const HAS_CACHE_KEY = "chatterly-rq-has-cache";
 
 let clearGen = 0;
+let lastSaveAt = -Infinity;
 
 const stripTimestamp = (body: string) => body.replace(/"timestamp":\d+,?/, "");
 
@@ -94,13 +95,15 @@ export function createIdbPersister(): Persister {
         return undefined;
       }
       lastSavedKey = stripTimestamp(raw);
-      return JSON.parse(raw) as PersistedClient;
+      const client = JSON.parse(raw) as PersistedClient;
+      lastSaveAt = Math.min(client.timestamp, Date.now());
+      return client;
     },
     removeClient: clearPersistedCache,
   };
 }
 
-const HIDDEN_SAVE_GAP_MS = 60_000;
+const HIDDEN_SAVE_GAP_MS = 600_000;
 
 let dirty = false;
 let flushNow: (() => void) | null = null;
@@ -118,7 +121,7 @@ export function persistQueryClientLazily({
   dehydrateOptions: () => DehydrateOptions;
   shouldPersistQueryKey?: (queryKey: readonly unknown[]) => boolean;
 }): [unsubscribe: () => void, restored: Promise<void>] {
-  let lastSaveAt = -Infinity;
+  lastSaveAt = -Infinity;
   const save = () => {
     if (!dirty) return;
     dirty = false;
@@ -156,6 +159,7 @@ export function persistQueryClientLazily({
 
 export async function clearPersistedCache(): Promise<void> {
   dirty = false;
+  lastSaveAt = -Infinity;
   clearGen += 1;
   setHasCache(false);
   if (typeof indexedDB === "undefined") return;

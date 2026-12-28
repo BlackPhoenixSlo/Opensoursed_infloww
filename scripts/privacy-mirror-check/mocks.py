@@ -1,9 +1,14 @@
 import json, os, subprocess
-from urllib.parse import urlsplit
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from urllib.parse import urljoin, urlsplit
 
 HERE=os.path.dirname(os.path.abspath(__file__))
 BASE=f"http://localhost:{os.environ.get('PORT','3092')}"
 M="/privacy-manager"
+FLAG="privacy_manager"
+SCRATCH=".scratch/privacy-mirror-check"
+HOME_KEY="home/index"
 MIRROR="/privacy-mirror/"
 CREATOR="of1"
 OVERLAY=".dialog-overlay, .el-overlay, [role=dialog][aria-modal=true]"
@@ -21,8 +26,32 @@ def is_state(key): return key.rsplit("/",1)[-1].startswith("state-")
 def frame_src(key): return f"{MIRROR}pages/{key}.html"
 def mirror_pages(empty=False):
     return json.loads(subprocess.run(["node","--no-warnings",os.path.join(HERE,"pages.mjs")]+(["--empty-table"] if empty else []),capture_output=True,text=True,check=True).stdout)
+RENDER_ARGS="--capture <capture dir> [--plan <mirror_plan.json>]"
+def kinds_args(opt): return ["--capture",opt("--capture"),"--plan",opt("--plan",os.path.join(HERE,"../../fansly/capture/mirror_plan.privacy.json"))]
+NOT_YET=""
+def not_yet(args): return [], []
+def deep_links(args): return {}
+def state_openers(pages, linked, listed):
+    alone=[k for k in pages if is_state(k) and k not in linked]
+    return [k for k in alone if k in listed], [
+        *((k, "no page links to this State and it is not listed as deep link only") for k in alone if k not in listed),
+        *((k, "listed as deep link only, but a page links to it" if k in pages else "listed as deep link only, but the pages table does not have it") for k in listed if k not in alone)]
+def shut_backdrops(wires, shut): return [f"{i} -> {href} is {shut[i]}" for i,(cls,href) in enumerate(wires) if cls=="oi-state-backdrop" and i in shut]
+def hidden_openers(args): return {}, ()
+def state_ways(keys, edges, declared, seen, hidden, one_way):
+    problems=[(k, "listed as opened only by a hidden control, but no page links to it or it is gone") for k in hidden if k not in keys]
+    for key in keys:
+        here=href_of(key); back={here.rsplit("/",1)[0]}|{g for g,t in edges if t==here}
+        if key in hidden and here in seen: problems.append((key, "listed as opened only by a hidden control, but a reachable wire opens it"))
+        if key not in hidden and here not in seen: problems.append((key, "no chain of reachable wires from a non-State page opens this State"))
+        ways=any((here,g) in edges for g in back)
+        if key in one_way and not any((here,g) in declared for g in back|{g for g,t in declared if t==here}): problems.append((key, "listed as closed only by a hidden control, but no wire goes back"))
+        if key in one_way and ways: problems.append((key, "listed as closed only by a hidden control, but a reachable wire goes back"))
+        if key not in one_way and not ways: problems.append((key, f"no reachable wire goes back to its parent or a page that opens it ({', '.join(sorted(g.removeprefix(M) for g in back))})"))
+    return problems
+def private(value): return value
 LOCAL={"localhost","127.0.0.1"}
-RELAY=("/health","/admin/","/auth/","/chatter/","/api/","/img","/events","/push/","/lanes-panel","/t/","/share/","/p/","/.well-known/")
+RELAY=("/health","/livez","/admin/","/auth/","/chatter/","/api/","/img","/events","/push/","/lanes-panel","/t/","/share/","/p/","/.well-known/")
 OF={"id":CREATOR,"nickname":"Nova OF","platform":"onlyfans","has_session":True,"is_active":True,"proxy_down":False}
 PA={"id":"pa1","nickname":"Paula A","platform":"privacy","has_session":True,"is_active":True,"proxy_down":False}
 PB={"id":"pb2","nickname":"Paula B","platform":"privacy","has_session":True,"is_active":True,"proxy_down":False}
@@ -42,6 +71,7 @@ CANCEL_LOGIN=f"""if (window === top) {{ window.__oiLoginCancelled = 0; new Mutat
 PNG=bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201a1e1c1f10000000049454e44ae426082")
 
 HOST=urlsplit(BASE).netloc
+LAUNCH=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]
 def off_host(url):
     u=urlsplit(url); return u.scheme in ("http","https","ws","wss") and u.netloc!=HOST
 def in_mirror_frame(req):
@@ -54,6 +84,12 @@ def mirror_write(req):
     try: return req.is_navigation_request() or in_mirror_frame(req) or urlsplit(req.all_headers().get("referer","")).path.startswith(MIRROR)
     except Exception: return True
 
+class OffHost(Exception): pass
+def fetched(route, url=None):
+    url=url or route.request.url; r=route.fetch(url=url, max_redirects=0); to=urljoin(url, r.headers.get("location") or "")
+    if to!=url and off_host(to): raise OffHost(to)
+    return r
+
 class Relay:
     def __init__(self, fail):
         self.fail=fail; self.log=[]; self.current="setup"; self.extra=None
@@ -61,19 +97,22 @@ class Relay:
 
     def __call__(self, route):
         req=route.request; u=urlsplit(req.url); p=u.path
-        entry={"method":req.method,"url":req.url,"page":self.current}; self.log.append(entry)
+        entry={"method":req.method,"url":private(req.url),"page":self.current}; self.log.append(entry)
         if off_host(req.url):
-            entry["aborted"]="off localhost"; self.fail(self.current, f"request off localhost aborted: {req.method} {req.url}"); return route.abort()
+            entry["aborted"]="off localhost"; self.fail(self.current, f"request off localhost aborted: {req.method} {private(req.url)}"); return route.abort()
         if req.method!="GET":
             if p.startswith(MIRROR) or mirror_write(req):
-                entry["aborted"]="non-GET from the mirror"; self.fail(self.current, f"non-GET request from the mirror aborted: {req.method} {req.url}"); return route.abort()
+                entry["aborted"]="non-GET from the mirror"; self.fail(self.current, f"non-GET request from the mirror aborted: {req.method} {private(req.url)}"); return route.abort()
             if p.startswith(RELAY): entry["mocked"]=True; return route.fulfill(status=200, content_type="application/json", body="{}")
             return route.continue_()
         try: mirror=in_mirror_frame(req)
         except Exception: mirror=False
         if mirror and not p.startswith((MIRROR,"/img")):
-            entry["aborted"]="mirror outside its tree"; self.fail(self.current, f"request from the mirror outside {MIRROR} and /img aborted: {req.method} {req.url}"); return route.abort()
-        if self.extra and self.extra(route, entry): return
+            entry["aborted"]="mirror outside its tree"; self.fail(self.current, f"request from the mirror outside {MIRROR} and /img aborted: {req.method} {private(req.url)}"); return route.abort()
+        try:
+            if self.extra and self.extra(route, entry): return
+        except OffHost as e:
+            entry["aborted"]="redirect off localhost"; self.fail(self.current, f"redirect off localhost aborted: {private(str(e))}"); return route.abort()
         if not p.startswith(RELAY): return route.continue_()
         entry["mocked"]=True
         if p.startswith("/img"): return route.fulfill(status=200, content_type="image/png", body=PNG)
@@ -82,24 +121,48 @@ class Relay:
         elif p=="/chatter/me": body=None
         elif p=="/admin/employees": body={"employees":[{"id":1,"display_name":"Tim","color":"#a78bfa","is_active":True,"chatter_id":None}]}
         elif p=="/admin/accounts": body={"accounts":[OF,*([PA,PB] if self.privacy else [])],"active_account_id":None}
-        elif p=="/admin/settings/applied": body={"permissions":{"enforced":self.pages is not None,"pages":self.pages,"scope":"all"},"flags":{"privacy_manager":self.flag}}
+        elif p=="/admin/settings/applied": body={"permissions":{"enforced":self.pages is not None,"pages":self.pages,"scope":"all"},"flags":{FLAG:self.flag}}
         elif p=="/api/of/v2/users/me":
             who=req.headers.get("x-account-id"); body=ME.get(who)
             if who in self.delay: req.frame.page.wait_for_timeout(self.delay[who])
         else: body=[]
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
+POST="<script>fetch('/admin/oi-plant', {method: 'POST', body: '{}'}).catch(() => {})</script>"
+PLANTS={
+    "remote-img":'<img src="https://example.org/oi-plant.png" alt="">',
+    "post":POST,
+    "ip":"<p>198.51<span hidden>x</span>.100.7</p>",
+    "name":"<p>brisa<span hidden>x</span>luar</p>",
+    "form":'<form method="post" target="_top" action="/admin/oi-plant"></form><script>document.forms[document.forms.length - 1].submit()</script>',
+    "preconnect":'<link rel="preconnect" href="https://example.org">',
+    "srcdoc-post":f'<iframe srcdoc="{POST}"></iframe>',
+    "redirect":"",
+}
+def redirecting():
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self): self.send_response(302); self.send_header("Location", "http://127.0.0.1:9/oi-plant"); self.end_headers()
+        def log_message(self, *_): pass
+    server=HTTPServer(("127.0.0.1", 0), Answer); Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}/"
+def planter(names, key):
+    def plant(route, entry):
+        if not names or urlsplit(route.request.url).path!=frame_src(key): return False
+        r=fetched(route, redirecting() if "redirect" in names else None); entry["planted"]=True
+        route.fulfill(response=r, body=r.text().replace("</body>", "".join(PLANTS[n] for n in names)+"</body>", 1)); return True
+    return plant
+
 def watch(pg, relay):
-    pg.on("pageerror", lambda e: relay.fail(relay.current, f"page error: {str(e)[:200]}"))
-    pg.on("response", lambda r: urlsplit(r.url).hostname in LOCAL and r.status==404 and relay.fail(relay.current, f"localhost 404: {r.url}"))
+    pg.on("pageerror", lambda e: relay.fail(relay.current, f"page error: {private(str(e)[:200])}"))
+    pg.on("response", lambda r: urlsplit(r.url).hostname in LOCAL and r.status>=400 and relay.fail(relay.current, f"localhost {r.status}: {private(r.url)}"))
 
 def new_context(browser, relay, theme=None, **opts):
     ctx=browser.new_context(**{"viewport":{"width":1440,"height":900}, "service_workers":"block", **opts})
     if theme: ctx.add_init_script(f"localStorage.setItem('chatterly:theme','{theme}')")
     if not relay.privacy: ctx.add_init_script(CANCEL_LOGIN)
     ctx.route("**/*", relay)
-    ctx.route_web_socket(off_host, lambda ws: relay.fail(relay.current, f"websocket off localhost held before connecting: {ws.url}"))
-    ctx.on("request", lambda req: off_host(req.url) and relay.fail(relay.current, f"request off localhost seen (redirect hop or popup): {req.method} {req.url}"))
+    ctx.route_web_socket(off_host, lambda ws: relay.fail(relay.current, f"websocket off localhost held before connecting: {private(ws.url)}"))
+    ctx.on("request", lambda req: off_host(req.url) and relay.fail(relay.current, f"request off localhost seen (redirect hop or popup): {req.method} {private(req.url)}"))
     return ctx
 
 def sign_in(pg, path):
@@ -141,6 +204,7 @@ PROBE="""([sel, i, scroll]) => {
   return {why: "covered", hover: {x: clip(r.width / 2, 0, innerWidth - r.left - 1), y: clip(r.height / 2, 0, innerHeight - r.top - 1)}};
 }""".replace("DEEP", DEEP).replace("REACH", REACH)
 
+SHOWN_PARENT="a => { let p = a.parentElement; while (p && !p.checkVisibility()) p = p.parentElement; return p; }"
 def reach(fr, sel, i):
     p=fr.evaluate(PROBE, [sel, i, True]); loc=fr.locator(f"[{REACH}]")
     for _ in range(8):
@@ -149,12 +213,16 @@ def reach(fr, sel, i):
     if p.get("why")=="covered":
         try: loc.hover(position=p["hover"], force=True, timeout=3000)
         except Exception: return loc, p
-        for _ in range(6):
-            fr.wait_for_timeout(250); p=fr.evaluate(PROBE, [sel, i, False])
-            if "x" in p: break
+        for _ in range(12):
+            q, p=p, (fr.wait_for_timeout(250), fr.evaluate(PROBE, [sel, i, False]))[1]
+            if "x" in p and p==q: break
+    elif p.get("why")=="hidden" and loc.count():
+        try: loc.evaluate_handle(SHOWN_PARENT).as_element().hover(force=True, timeout=3000)
+        except Exception: return loc, p
+        fr.wait_for_timeout(300); p=fr.evaluate(PROBE, [sel, i, False])
     return loc, p
 
-OVERLAY_OUTSIDE="return deepAll(arg).some(e => { if (!e.checkVisibility()) return false; const d = e.matches('[role=dialog]') ? e : e.querySelector('[role=dialog]') || e, ov = e.closest('.dialog-overlay, .el-overlay'), r = d.getBoundingClientRect(), o = ov && ov !== d ? ov.getBoundingClientRect() : {left: 0, top: 0, right: innerWidth, bottom: innerHeight}; return r.left > Math.max(o.left, 0) + 1 || r.top > Math.max(o.top, 0) + 1 || r.right < Math.min(o.right, innerWidth) - 1 || r.bottom < Math.min(o.bottom, innerHeight) - 1; });"
+OVERLAY_OUTSIDE="return deepAll(arg).some(e => { if (!e.checkVisibility()) return false; const d = e.matches('[role=dialog]') ? e : e.querySelector('[role=dialog]') || e, ov = e.closest('.dialog-overlay, .el-overlay'), r = d.getBoundingClientRect(); if (!r.width || !r.height) return false; const o = ov && ov !== d ? ov.getBoundingClientRect() : {left: 0, top: 0, right: innerWidth, bottom: innerHeight}; return r.left > Math.max(o.left, 0) + 1 || r.top > Math.max(o.top, 0) + 1 || r.right < Math.min(o.right, innerWidth) - 1 || r.bottom < Math.min(o.bottom, innerHeight) - 1; });"
 
 LIGHT_BLOCKS="return deepAll('*').filter(e => { const r = e.getBoundingClientRect(), w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0); if (w <= 0 || h <= 0 || w * h < arg * innerWidth * innerHeight || !e.checkVisibility({visibilityProperty: true, opacityProperty: true})) return false; const c = getComputedStyle(e).backgroundColor.match(/[\\d.]+/g)?.map(Number); return !!c && (c[3] ?? 1) >= 0.5 && (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 > 0.8; }).map(e => `${e.localName}${[...e.classList].map(c => '.' + c).join('')} ${getComputedStyle(e).backgroundColor}`);"
 LIGHT_PLACEHOLDERS="return [...new Set(deepAll('*').filter(e => { if (![...e.classList].some(c => /skeleton|placeholder|avatar|shimmer/i.test(c))) return false; const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight || !e.checkVisibility({visibilityProperty: true, opacityProperty: true})) return false; const s = getComputedStyle(e); return [s.backgroundColor, ...(s.backgroundImage.match(/rgba?\\([^)]*\\)/g) || [])].some(x => { const c = x.match(/[\\d.]+/g)?.map(Number); return !!c && (c[3] ?? 1) >= 0.5 && (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 > 0.8; }); }).map(e => `${e.localName}${[...e.classList].map(c => '.' + c).join('')} ${getComputedStyle(e).backgroundColor}`))];"
@@ -163,6 +231,37 @@ def deep(fr, body, arg=None):
 
 def links(fr, sel):
     return deep(fr, "return deepAll(arg).map(a => ({path: new URL(a.href, location.href).pathname, nav: !!a.closest('[data-oi-nav]')}));", sel)
+
+REFS=r"""host => {
+  const urls = [], skip = /^(data|blob|about|javascript):/i;
+  const css = (text, base) => { for (const m of text.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/g)) urls.push([m[2], base]); };
+  const sheets = list => { for (const sh of list) { let text = ""; try { text = [...sh.cssRules].map(r => r.cssText).join("\n"); } catch {} css(text, sh.href || document.baseURI); } };
+  const sweep = root => {
+    for (const el of root.querySelectorAll("[src],[srcset],[href],[poster],[action],[data],[style],meta[http-equiv=refresh i]")) {
+      for (const a of ["src", "href", "poster", "action", "data"]) if (el.hasAttribute(a)) urls.push([el.getAttribute(a), document.baseURI]);
+      if (el.hasAttribute("srcset")) for (const c of el.getAttribute("srcset").split(",")) urls.push([c.trim().split(/\s+/)[0], document.baseURI]);
+      if (el.hasAttribute("style")) css(el.getAttribute("style"), document.baseURI);
+      if (el.localName === "meta") { const m = /url\s*=\s*['"]?([^'"]*)/i.exec(el.content || ""); if (m) urls.push([m[1], document.baseURI]); }
+    }
+    sheets([...root.styleSheets, ...(root.adoptedStyleSheets || [])]);
+    for (const el of root.querySelectorAll("*")) if (el.shadowRoot) sweep(el.shadowRoot);
+  };
+  sweep(document);
+  return urls.flatMap(([u, base]) => {
+    u = (u || "").trim();
+    if (!u || u.startsWith("#") || skip.test(u)) return [];
+    try { const r = new URL(u, base); return r.host === host ? [] : [r.href]; } catch { return [u]; }
+  });
+}"""
+def refs(pg, where, fail):
+    for f in pg.frames:
+        try: off=f.evaluate(REFS, HOST)
+        except Exception as e: fail(where, f"ref sweep failed in {private(f.url)}: {private(str(e).splitlines()[0][:120])}"); continue
+        for u in sorted(set(off)): fail(where, f"off-host ref in {private(f.url)}: {private(u)}")
+
+DARK_KEYS=("home/index","profile/index","chat/index")
+DARK_FRAME="() => { const h = document.documentElement; return h.getAttribute('data-theme') === 'dark' && h.classList.contains('dark-mode') && !document.body?.classList.contains('light-mode'); }"
+DARK_FRAME_EARLY=DARK_FRAME
 
 DAY_CELL=".el-date-table td, .day-number, .dp__cell_inner"
 TEXT="""(root) => {

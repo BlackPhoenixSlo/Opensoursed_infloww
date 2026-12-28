@@ -13,6 +13,7 @@ import { useAccountLabel } from "@/hooks/useAccounts";
 import { OF_USER_STALE_MS, ofUserNameKey, useCachedOFUser, useOFUser } from "@/hooks/useOFUser";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
+import { DRAWER_MEDIA } from "@/hooks/fanChatMediaQuery";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { usePricePlatform } from "@/hooks/usePricePlatform";
@@ -119,7 +120,7 @@ export const FanDrawer = memo(function FanDrawer({
   const [tab, setTab] = useState<InsightsTab>("insights");
   const fanKey = `${accountId}:${fanId}`;
   const [salesWarmKey, setSalesWarmKey] = useState<string | null>(null);
-  const salesWarm = salesWarmKey === fanKey;
+  const salesWarm = !pinned || salesWarmKey === fanKey;
   const [chartKey, setChartKey] = useState<string | null>(null);
   if (chartKey !== null && (chartKey !== fanKey || !open)) setChartKey(null);
   const chartOpen = open && chartKey === fanKey;
@@ -133,8 +134,7 @@ export const FanDrawer = memo(function FanDrawer({
 
   // from_user=<accountId>: creator-sent items only
   const allMediaQ = useFanChatMedia(accountId, fanId, {
-    purchased: false,
-    limit: 50,
+    ...DRAWER_MEDIA,
     enabled: open && !defer,
   });
   const allPages = allMediaQ.isPlaceholderData ? undefined : allMediaQ.data?.pages;

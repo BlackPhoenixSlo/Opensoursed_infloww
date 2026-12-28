@@ -1,7 +1,7 @@
 import os, sys, time
 from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import sync_playwright
-from mocks import BASE, CREATOR, LOGIN_PROMPT, M, MIRROR as MIRROR_TREE, OVERLAY, OVERLAY_OUTSIDE, SHOWN, TAB_BAR, TOP_BAR, DEEP, Relay, click_first, deep, frame_src, href_of, is_state, key_of, links, mirror_frame, mirror_pages, new_context, reach, sign_in, watch
+from mocks import BASE, CREATOR, LAUNCH, LOGIN_PROMPT, M, MIRROR as MIRROR_TREE, OVERLAY, OVERLAY_OUTSIDE, SHOWN, TAB_BAR, TOP_BAR, DEEP, Relay, click_first, deep, frame_src, href_of, is_state, key_of, links, mirror_frame, mirror_pages, new_context, reach, sign_in, watch
 HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.dirname(HERE))
 SHOTS=os.path.join(REPO,".scratch/privacy-mirror-check/navigate")
 os.makedirs(SHOTS, exist_ok=True)
@@ -70,7 +70,7 @@ def landing(b, label, setup, want):
     if at(pg)!=(want,CREATOR) or not fr: fail(label, f"{pg.url}, expected {want}?creator={CREATOR} with its frame")
     ctx.close()
 with sync_playwright() as p:
-    b=p.chromium.launch(); relay=Relay(fail); ctx=new_context(b, relay); pg=ctx.new_page(); watch(pg, relay)
+    b=p.chromium.launch(args=LAUNCH); relay=Relay(fail); ctx=new_context(b, relay); pg=ctx.new_page(); watch(pg, relay)
     sign_in(pg, f"{HOME}?creator={CREATOR}")
     pg.goto(f"{BASE}{HOME}?creator={CREATOR}", wait_until="load", timeout=90000); pg.evaluate("window.__marker = 1")
     relay.current="home"; steps[0]+=1

@@ -66,10 +66,8 @@ def seed(d: Dataset, *, db: Path, sessions: Path, user_id: str, api: Api) -> dic
 
 def session_files(c: dict, now: datetime) -> dict[str, str]:
     platform = c.get("platform")
-    if platform == "fansly":
-        return {"fansly_session.json": json.dumps(c["fansly_session"])}
-    if platform == "privacy":
-        return {"privacy_session.json": json.dumps(c["privacy_session"])}
+    if platform in ("fansly", "privacy", "loyalfans"):
+        return {f"{platform}_session.json": json.dumps(c[f"{platform}_session"])}
     session = "fanvue_session.json" if platform == "fanvue" else "session_demo.json"
     return {session: "{}", "latest.json": json.dumps({"session": session, "ts": iso(now)})}
 

@@ -5,6 +5,7 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB)
 
 import ast  # noqa: E402
 import asyncio  # noqa: E402
+import dataclasses  # noqa: E402
 import importlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -17,6 +18,7 @@ import accounts  # noqa: E402
 import fansly_backend  # noqa: E402
 import fanvue_backend  # noqa: E402
 import img_api  # noqa: E402
+import loyalfans_backend  # noqa: E402
 import permissions  # noqa: E402
 import platform_metadata  # noqa: E402
 import platforms  # noqa: E402
@@ -50,6 +52,7 @@ def case_get_and_require_resolve_every_key():
                       ("onlyfans", platforms.ONLYFANS), ("OnlyFans", platforms.ONLYFANS),
                       (" onlyfans ", platforms.ONLYFANS), ("fansly", platforms.FANSLY),
                       ("privacy", platforms.PRIVACY), ("Privacy", platforms.PRIVACY),
+                      ("loyalfans", platforms.LOYALFANS), ("LoyalFans", platforms.LOYALFANS),
                       (["onlyfans"], platforms.ONLYFANS), ({"key": "fansly"}, platforms.ONLYFANS),
                       (42, platforms.ONLYFANS)]:
         assert platforms.get(key) is want and platforms.require(key) is want, (key, platforms.get(key))
@@ -70,7 +73,7 @@ def case_for_account_reads_get_platform_at_call_time():
     try:
         for key, want in [(None, platforms.ONLYFANS), ("onlyfans", platforms.ONLYFANS),
                           ("fansly", platforms.FANSLY), ("privacy", platforms.PRIVACY),
-                          ("myspace", platforms.UnknownPlatform("myspace"))]:
+                          ("loyalfans", platforms.LOYALFANS), ("myspace", platforms.UnknownPlatform("myspace"))]:
             accounts.get_platform = lambda aid, k=key: k
             assert platforms.for_account("acc_1") == want, (key, platforms.for_account("acc_1"))
         for name in ("send_message", "get_chats", "no_such_method"):
@@ -80,12 +83,13 @@ def case_for_account_reads_get_platform_at_call_time():
 
 
 def case_keys_and_session_files():
-    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY, platforms.FANVUE, platforms.PRIVACY), platforms.ALL
-    assert platforms.KEYS == ("onlyfans", "fansly", "fanvue", "privacy"), platforms.KEYS
+    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY, platforms.FANVUE, platforms.PRIVACY,
+                             platforms.LOYALFANS), platforms.ALL
+    assert platforms.KEYS == ("onlyfans", "fansly", "fanvue", "privacy", "loyalfans"), platforms.KEYS
     assert platforms.SESSION_FILES == ("latest.json", "fansly_session.json", "fanvue_session.json",
-                                       "privacy_session.json"), platforms.SESSION_FILES
-    assert (platforms.ONLYFANS.label, platforms.FANSLY.label, platforms.FANVUE.label, platforms.PRIVACY.label) == (
-        "OF", "Fansly", "Fanvue", "privacy.com.br")
+                                       "privacy_session.json", "loyalfans_session.json"), platforms.SESSION_FILES
+    assert (platforms.ONLYFANS.label, platforms.FANSLY.label, platforms.FANVUE.label, platforms.PRIVACY.label,
+            platforms.LOYALFANS.label) == ("OF", "Fansly", "Fanvue", "privacy.com.br", "LoyalFans")
 
 
 def case_privacy_entry_names_its_backend_login_and_proxy_choice():
@@ -94,9 +98,40 @@ def case_privacy_entry_names_its_backend_login_and_proxy_choice():
         privacy_backend, "remote_login_privacy", False, False), p
 
 
-def case_backends_are_fansly_fanvue_and_privacy():
+def case_loyalfans_entry_names_what_is_true_of_the_site():
+    p = platforms.LOYALFANS
+    assert (p.backend, p.login, p.bind_login_proxy, p.free_follow, p.usd_ledger, p.dm_tip_books_sale) == (
+        loyalfans_backend, "remote_login_loyalfans", False, False, True, False), p
+    assert p.open_kinds == frozenset()
+    assert (p.unread_is_ours, p.unread_follows_api, p.hooks_once_per_message, p.dm_send_ledger,
+            p.heals_sends_by_time, p.adjacent_message_ids) == (True, False, True, True, False, False), p
+
+
+def case_no_platform_both_owns_its_unread_state_and_follows_the_sites():
+    assert not [p.key for p in platforms.ALL if p.unread_is_ours and p.unread_follows_api]
+
+
+def case_a_platform_with_two_unread_sources_cannot_be_built():
+    for p, other in ((platforms.FANVUE, {"unread_is_ours": True}), (platforms.LOYALFANS, {"unread_follows_api": True})):
+        try:
+            dataclasses.replace(p, **other)
+        except ValueError:
+            continue
+        raise AssertionError(f"{p.key} was built with two sources")
+
+
+def case_a_platform_that_owns_its_unread_needs_the_pollers_settled_mark():
+    try:
+        dataclasses.replace(platforms.PRIVACY, unread_is_ours=True)
+    except ValueError:
+        return
+    raise AssertionError("built without backend.settled_before")
+
+
+def case_backends_are_fansly_fanvue_privacy_and_loyalfans():
     assert platforms.ONLYFANS.backend is None
-    assert platforms.backends() == (fansly_backend, fanvue_backend, privacy_backend), platforms.backends()
+    assert platforms.backends() == (fansly_backend, fanvue_backend, privacy_backend,
+                                    loyalfans_backend), platforms.backends()
 
 
 CONTRACT = ("get_client", "drop", "ws", "revenue_tick", "check_sendable", "APIError", "Shim")
@@ -173,6 +208,7 @@ def case_lack_values_equal_names():
     assert platforms.ONLYFANS.lacks == frozenset()
     assert platforms.FANSLY.lacks == frozenset(platforms.Lack) - {platforms.Lack.THREAD_PEEK}, platforms.FANSLY.lacks
     assert platforms.PRIVACY.lacks == frozenset(platforms.Lack), platforms.PRIVACY.lacks
+    assert platforms.LOYALFANS.lacks == frozenset(platforms.Lack), platforms.LOYALFANS.lacks
 
 
 def case_lack_reason_is_lower_case_platform_lacks():
@@ -261,6 +297,7 @@ _SERVICE = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "platform_metadata.py", "platforms.py", "accounts.py", "fansly_backend.py", "fanvue_backend.py", "fanvue_webhook_api.py", "fansly_revenue.py", "remote_login_fansly.py",
     "privacy_backend.py", "privacy_revenue.py", "remote_login_privacy.py",
+    "loyalfans_backend.py", "remote_login_loyalfans.py",
     "accounts_admin_api.py",
     "automations/_outbound_guard.py",
     "of_restricted_words.py",
@@ -456,9 +493,12 @@ def case_manager_pages_come_from_page_modules_and_match_the_app_nav():
     nav_ts = (_ROOT / "app/lib/navData.ts").read_text()
     for key in platform_metadata.MANAGER_PLATFORMS:
         pages = importlib.import_module(f"{key}_pages").PAGES
-        assert pages and settings_schema.MANAGER_PAGES[key] is pages, key
+        assert settings_schema.MANAGER_PAGES[key] is pages and (pages or key == platforms.LOYALFANS.key), key
         for page, (label, prefixes, of) in pages.items():
             assert isinstance(label, str) and isinstance(prefixes, tuple) and of in permissions.PAGE_MAP, page
+        if not pages:
+            assert re.search(rf"^  {key}: \{{.* pages: \[\],", nav_ts, re.M), f"app/lib/navData.ts gives {key} pages"
+            continue
         assert {permissions._PAGE_PLATFORM[p] for p in pages} == {key}, key
         const = f"export const {key.upper()}_PAGES = ["
         assert const in nav_ts, f"app/lib/navData.ts lacks {const}"

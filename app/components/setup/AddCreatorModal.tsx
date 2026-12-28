@@ -156,15 +156,18 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
   const cancel = <IfButton onClick={close} disabled={!closable}>{T.cancel}</IfButton>;
 
   const pin = (r: PlatformRow) => (LINKERS[r.relink].pinsAccount ? accountId : undefined);
+  const browserLogin = (k: SectionKey) => (r: PlatformRow, on: boolean) => (
+    <Section k={k} hidden={!on || method !== "browser"}>
+      <BrowserbaseLoginCard
+        platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery}
+        active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
+      />
+    </Section>
+  );
   const sessionPasteLogin = (browserKey: SectionKey, pasteKey: SectionKey, PasteCard: typeof PrivacyPasteSessionCard) =>
     (r: PlatformRow, on: boolean) => (
       <>
-        <Section k={browserKey} hidden={!on || method !== "browser"}>
-          <BrowserbaseLoginCard
-            platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery}
-            active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
-          />
-        </Section>
+        {browserLogin(browserKey)(r, on)}
         {on && (
           <Section k={pasteKey} hidden={method !== "extension"}>
             <p className="md:hidden text-sm text-muted">{mobileSessionLine(r.label)}</p>
@@ -216,6 +219,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
       </Section>
     ),
     privacy: sessionPasteLogin("privacyBrowser", "privacy", PrivacyPasteSessionCard),
+    loyalfans: browserLogin("loyalfans"),
   };
 
   let body: ReactNode;

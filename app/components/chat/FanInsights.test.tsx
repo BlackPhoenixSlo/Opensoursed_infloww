@@ -933,7 +933,7 @@ describe("Fan drawer media paging", () => {
   it("defers the purchased-media OF read until the Sales tab is opened", async () => {
     sales.seeded = true;
     const fetches = mockGallery([UNSOLD_MEDIA], false);
-    renderInsights();
+    renderInsights({ layout: "pinned" });
     await waitFor(() => expect(fetches).toHaveBeenCalledTimes(1));
     expect(fetches.mock.calls.map(([p]) => String(p))).not.toContainEqual(expect.stringContaining("purchased=1"));
     await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
@@ -943,7 +943,7 @@ describe("Fan drawer media paging", () => {
   it.each(["pointerEnter", "focus"] as const)("warms the purchased-media OF read on Sales tab %s before click", async (event) => {
     sales.seeded = true;
     const fetches = mockGallery([UNSOLD_MEDIA], false);
-    renderInsights();
+    renderInsights({ layout: "pinned" });
     await waitFor(() => expect(fetches).toHaveBeenCalledTimes(1));
     expect(fetches.mock.calls.map(([p]) => String(p))).not.toContainEqual(expect.stringContaining("purchased=1"));
     const salesTab = screen.getByRole("tab", { name: "Sales" });

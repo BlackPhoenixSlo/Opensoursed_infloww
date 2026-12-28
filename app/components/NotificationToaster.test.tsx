@@ -1013,7 +1013,7 @@ describe("NotificationToaster — per-platform switches", () => {
       { id: "710", platform: "fansly", has_session: true },
       { id: "711", platform: null, has_session: true },
     ];
-    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: true, fansly: false, fanvue: false, privacy: true } };
+    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: true, fansly: false, fanvue: false, privacy: true, loyalfans: true } };
     const Comp = await loadComponent();
     const { container } = renderToaster(Comp);
 
@@ -1028,7 +1028,7 @@ describe("NotificationToaster — per-platform switches", () => {
   it("OnlyFans switched off mutes an account with no platform set", async () => {
     mockAccountId = null;
     mockActive = [{ id: "712", has_session: true }];
-    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: false, fansly: true, fanvue: false, privacy: true } };
+    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: false, fansly: true, fanvue: false, privacy: true, loyalfans: true } };
     const Comp = await loadComponent();
     const { container } = renderToaster(Comp);
 
@@ -1040,7 +1040,7 @@ describe("NotificationToaster — per-platform switches", () => {
   it("OnlyFans switched off mutes an in-scope account missing from the active list", async () => {
     mockAccountId = "713";
     mockActive = [];
-    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: false, fansly: true, fanvue: false, privacy: true } };
+    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, osPing: false, platforms: { onlyfans: false, fansly: true, fanvue: false, privacy: true, loyalfans: true } };
     const Comp = await loadComponent();
     const { container } = renderToaster(Comp);
 

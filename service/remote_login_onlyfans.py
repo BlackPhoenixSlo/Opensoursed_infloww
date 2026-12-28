@@ -27,6 +27,8 @@ _OTP_SELECTORS = (
 )
 OTP_FIELD = ", ".join(f"{s}:visible" for s in _OTP_SELECTORS)
 OTP_SUBMIT_BUTTON = f"{_SUBMIT_BUTTON}:visible"
+CHALLENGE_FIRST = False
+BLOCKED_URLS = None
 _SIGNED = ("user-id", "x-bc", "x-of-rev", "sign", "time")
 _REFUSED = re.compile(
     r"\b(invalid|incorrect|wrong)\b[^.\n]{0,40}\b(password|e-?mail|credentials|login)\b"
@@ -165,6 +167,10 @@ def login_error(page) -> str | None:
         line = raw.strip()
         if line and not line.endswith("?") and _REFUSED.search(line):
             return line[:120]
+    return None
+
+
+def code_refused(_page) -> None:
     return None
 
 

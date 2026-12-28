@@ -67,6 +67,33 @@ describe("chatDrafts", () => {
     expect(stored(200000002)).toMatchObject({ who: "c:c1", text: "second" });
   });
 
+  it("NLW2: a hide writes only the drafts that changed since the last one, also after a reload", () => {
+    typed("7", { 1: "one", 2: "two", 3: "three" });
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    hide();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(set).not.toHaveBeenCalled();
+    writeChatDraft(A, 2, "two more");
+    hide();
+    expect(set.mock.calls.map(([k]) => k)).toEqual([chatDraftKey(A, 2)]);
+    reload("7");
+    set.mockClear();
+    hide();
+    expect(set).not.toHaveBeenCalled();
+    expect([1, 2, 3].map((f) => stored(f)?.text)).toEqual(["one", "two more", "three"]);
+    writeChatDraft(A, 1, "");
+    writeChatDraft(A, 1, "one");
+    hide();
+    expect(stored(1)?.text).toBe("one");
+  });
+
+  it("a site-data wipe from another tab does not lose the draft: leaving the page writes it back", () => {
+    typed("7", { 1: "one" });
+    sessionStorage.clear();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(stored(1)?.text).toBe("one");
+  });
+
   it("after a reload the same person gets the draft back, also when sign-in resolves after the composer mounted", () => {
     typed("c1", { 200000001: "kept through reload" });
     sessionStorage.setItem("chatterly:other", "not a draft");

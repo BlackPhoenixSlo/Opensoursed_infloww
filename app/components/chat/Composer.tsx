@@ -712,7 +712,7 @@ export const Composer = memo(function Composer({
   const toggleGif = useStableHandler(() => setGifPickerOpen(!gifPickerOpen));
   const togglePpv = useStableHandler(() => act({ type: "setPriceOpen", open: !priceOpen }));
   const vault = useStableHandler(openVault);
-  const vaultPointerDown = useStableHandler(warmVaultHistory);
+  const warmVault = useStableHandler(warmVaultHistory);
   const calendar = useStableHandler(() => act({ type: "schedule", open: !scheduleOpen }));
   const send = useStableHandler((e?: { timeStamp: number }) => submit(undefined, undefined, e?.timeStamp));
   const sendNext = useStableHandler((e?: { timeStamp: number }) => submit({ next: "advance" }, undefined, e?.timeStamp));
@@ -743,7 +743,7 @@ export const Composer = memo(function Composer({
       accountId={accountId}
       onPick={pickScript}
       onPickSend={pickScriptSend}
-      onWarm={vaultPointerDown}
+      onWarm={warmVault}
       activeScriptId={activeScriptId}
       pinnedScriptId={pinnedScriptId}
       fanId={fanId}
@@ -751,7 +751,7 @@ export const Composer = memo(function Composer({
       slashQuery={slashQuery}
       onSlashClose={closeSlash}
     />
-  ), [accountId, fanId, pickScript, pickScriptSend, vaultPointerDown, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
+  ), [accountId, fanId, pickScript, pickScriptSend, warmVault, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
   const timedSlot = useMemo(() => (
     <TimedMessagePopover
       accountId={accountId}
@@ -1025,7 +1025,7 @@ export const Composer = memo(function Composer({
           disabled={disabled}
           onUploadFiles={uploads.add}
           onVault={vault}
-          onVaultPointerDown={vaultPointerDown}
+          onWarmVault={warmVault}
           onCalendar={calendar}
           onSend={send}
           onClear={quoted || signal.hasRaw || uploads.chips.length > 0 || !isEmptyDraft(draft) ? clear : undefined}

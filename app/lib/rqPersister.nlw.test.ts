@@ -153,4 +153,32 @@ describe("NLW rqPersister diet and dedupe guards", () => {
     remSpy.mockRestore();
     unsubscribe();
   });
+
+  it("NLW2: an hour of tab switches on a warm profile writes at most 6 snapshots, a close still saves the newest", async () => {
+    const at = Date.now();
+    data.set("cache", JSON.stringify({ timestamp: at, buster: "test", clientState: { queries: [], mutations: [] } }));
+    const qc = new QueryClient();
+    const [unsubscribe, restored] = persistQueryClientLazily({
+      queryClient: qc, persister: createIdbPersister(), buster: "test", dehydrateOptions: () => ({}),
+    });
+    await restored;
+    const visibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    for (let minute = 0; minute < 60; minute++) {
+      qc.setQueryData(["accounts"], minute);
+      visibility("hidden");
+      await vi.advanceTimersByTimeAsync(60_000);
+      visibility("visible");
+      if (minute === 8) expect(puts).toHaveLength(0);
+    }
+    expect(puts.length).toBeGreaterThan(0);
+    expect(puts.length).toBeLessThanOrEqual(6);
+    qc.setQueryData(["accounts"], "newest");
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts.at(-1)).toContain("newest");
+    unsubscribe();
+  });
 });

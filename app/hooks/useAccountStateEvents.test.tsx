@@ -629,6 +629,26 @@ describe("useAccountStateEvents", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it("chat_read_changed refetches roster-counts for a Creator with no live total, at most once per window", () => {
+    const { keys } = mount();
+    const slot = (id: string, unread_total: object | null) => emit("creator_refreshed", {
+      creator_refreshed: { account_id: id, boot: 1, seq: 1, now: 1, values: { unread_total } },
+    });
+    const read = (id: string, at: number) =>
+      emit("chat_read_changed", { __account_id: id, chat_read_changed: { fan_id: 7, unread: 0, at } });
+    slot("lf", null);
+    slot("of", { n: 1, at: 1 });
+    read("of", 1);
+    expect(keys()).toEqual([]);
+    read("lf", 1);
+    expect(keys()).toEqual([["roster-counts"]]);
+    read("lf", 2);
+    read("lf", 3);
+    expect(keys()).toHaveLength(1);
+    act(() => { vi.advanceTimersByTime(COALESCE_MS); });
+    expect(keys()).toEqual([["roster-counts"], ["roster-counts"]]);
+  });
+
   it("chat_restrict_changed writes the fan's restrict flags into every cached list and his OF user; no OF read", () => {
     const qc = makeTestQueryClient();
     const restricted = {

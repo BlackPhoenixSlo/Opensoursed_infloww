@@ -354,7 +354,8 @@ async def case_hold_limits_ownership_polling():
     t = SimpleNamespace(cfg=SimpleNamespace(account_id="polling", typing_indicator=False),
                         c=SimpleNamespace(fan_id=8127))
     with patch.object(wc, "time", clock), patch.object(wc, "_turn_loss", loss_turn), \
-            patch.object(wc, "hold_with_typing", hold):
+            patch.object(wc, "hold_with_typing", hold), \
+            patch.object(wc, "_turn_loss_stamp", lambda *_a, **_k: object()):
         await wc._hold_turn(t, 4.0, 0.0)
     assert checks == [0.0, 2.0], checks
 

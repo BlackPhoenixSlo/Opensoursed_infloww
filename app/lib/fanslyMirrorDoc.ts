@@ -3,7 +3,7 @@
 import type { RefObject } from "react";
 
 import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import { nonBlank as str, swapMirrorText, useMirrorDoc, type MirrorDocArgs } from "@/lib/mirrorDoc";
+import { addMirrorStyle, nonBlank as str, swapMirrorText, useMirrorDoc, type MirrorDocArgs } from "@/lib/mirrorDoc";
 import type { OfMe } from "@/lib/ofMe";
 
 export const FANSLY_LIGHT_CLASS = "bright-theme";
@@ -21,12 +21,7 @@ function setImage(el: HTMLElement, url: string) {
 }
 
 export function prepareFanslyDoc(doc: Document, args: MirrorDocArgs<Me>): void {
-  if (!doc.getElementById(FANSLY_CHROME_STYLE_ID)) {
-    const style = doc.createElement("style");
-    style.id = FANSLY_CHROME_STYLE_ID;
-    style.textContent = FANSLY_CHROME_CSS;
-    (doc.head ?? doc.documentElement).appendChild(style);
-  }
+  addMirrorStyle(doc, FANSLY_CHROME_STYLE_ID, FANSLY_CHROME_CSS);
   doc.documentElement.classList.toggle(FANSLY_LIGHT_CLASS, !args.dark);
   if (!args.me || !doc.body) return;
   const { me, accountId } = args;

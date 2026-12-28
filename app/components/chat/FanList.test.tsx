@@ -15,7 +15,7 @@ import { useChatMessages } from "@/hooks/useChatMessages";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { rosterCountsKey } from "@/hooks/useRosterCounts";
 import { ANON_PRINCIPAL } from "@/lib/principalKey";
-import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/hooks/useUnreadMessagesPrefetch";
+import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/lib/idle";
 import { emitEvent, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, tooltipOf } from "./composerTestHarness";
 import { FanList, SEARCH_DEBOUNCE_MS, type FanListSelection } from "./FanList";
 import { ROW_RENDER_STEP } from "./fanListPaging";

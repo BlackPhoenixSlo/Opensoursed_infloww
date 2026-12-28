@@ -37,6 +37,7 @@ import automation_registry  # noqa: E402
 import fansly_shim  # noqa: E402
 import relay_shim  # noqa: E402
 import llm_client  # noqa: E402
+import loyalfans_backend  # noqa: E402
 import platforms  # noqa: E402
 import privacy_backend  # noqa: E402
 import promo_create_guard  # noqa: E402
@@ -84,6 +85,7 @@ from test_ws import FakeConnect, HANDSHAKE, PrivacyWebSocket, echo_from_wire  # 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fanvue"))
 import fanvue_ids  # noqa: E402
+from loyalfans_client import BASE as LOYALFANS_API  # noqa: E402
 from fake_fanvue import FakeFanvue, _uuid  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="platform_kind_verdicts_")
@@ -131,6 +133,15 @@ KIND_VERDICTS = {
                                     "chat": "gated:platform_lacks:unsend_message",
                                     "granted": "gated:platform_lacks:unsend_message"},
                 "welcome_chatter_for_info": {"run": "same", "spanish": "same"}},
+    "loyalfans": {"auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
+                  "scheduled_send": {"text": "gated:not_built:unproven_kind", "tags": "gated:not_built:unproven_kind",
+                                     "locked": "gated:not_built:unproven_kind"},
+                  "scrape_chats": {"sweep": "gated:not_built:unproven_kind"},
+                  "scrape_fan": {"run": "gated:not_built:unproven_kind"},
+                  "unsend_messages": {"mass": "gated:not_built:unproven_kind", "chat": "gated:not_built:unproven_kind",
+                                      "granted": "gated:not_built:unproven_kind"},
+                  "welcome_chatter_for_info": {"run": "gated:not_built:unproven_kind",
+                                               "spanish": "gated:not_built:unproven_kind"}},
 }
 
 PAYLOADS = {
@@ -452,6 +463,34 @@ def _privacy_effects(fake: PrivacyStandIn, _aid: str) -> tuple[set[str], str, li
     return writes, effect, recipients
 
 
+class LoyalFansStandIn:
+    def __init__(self, aid: str) -> None:
+        self.account_id = aid
+        self.calls: list[tuple[str, str]] = []
+        self.unmodelled: list[str] = []
+        self.http = requests.Session()
+        self.http.request = self.request
+
+    def read(self) -> dict:
+        return {"uid": self.account_id, "token": "synthetic", "user_agent": "synthetic"}
+
+    def fresh(self, _ask, _now) -> dict:
+        return self.read()
+
+    def client(self) -> loyalfans_backend.Shim:
+        return loyalfans_backend.Shim(self, http=self.http)
+
+    def request(self, method, url, **_kw):
+        path = url.removeprefix(LOYALFANS_API)
+        self.calls.append((method, path))
+        self.unmodelled.append(f"{method} {path}{UNCITED}")
+        raise requests.ConnectionError("no captured request")
+
+
+def _loyalfans_effects(fake: LoyalFansStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
+    return {f"{m} {p}" for m, p in fake.calls if m != "GET"}, "POST v2/messages/send-message", []
+
+
 def _of_effects(fake: OFStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
     return {c for c in fake.calls if c in OFStandIn.WRITES}, "send_message", fake.send_recipients
 
@@ -486,6 +525,8 @@ FAKES: dict[str, Fake] = {
                    lambda fake, aid: fake.client(aid), _fanvue_effects),
     "privacy": Fake(lambda aid, _kind, _branch: PrivacyStandIn(aid), lambda fake, _aid: fake.client(),
                     _privacy_effects),
+    "loyalfans": Fake(lambda aid, _kind, _branch: LoyalFansStandIn(aid), lambda fake, _aid: fake.client(),
+                      _loyalfans_effects),
 }
 
 

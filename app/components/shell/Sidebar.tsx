@@ -23,6 +23,7 @@ import {
   isDivider,
   isFanvuePath,
   isGroup,
+  isLoyalfansPath,
   isPopoutRoute,
   onPopoutClick,
   sidebarFor,
@@ -78,7 +79,7 @@ function GreyedNav({ reason, text, children }: { reason: string; text: string; c
 
 function useManagerHref(pathname: string) {
   const creator = useSearchParams()?.get("creator") ?? null;
-  return (to: string) => (isFanvuePath(to) && isFanvuePath(pathname) ? withCreator(to, creator) : to);
+  return (to: string) => ([isFanvuePath, isLoyalfansPath].some((on) => on(to) && on(pathname)) ? withCreator(to, creator) : to);
 }
 
 function flatten(nodes: NavNode[]): NavLink[] {
