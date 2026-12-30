@@ -5,28 +5,10 @@ import { useEffect, useReducer, useRef } from "react";
 import { fetchRenewing } from "@/lib/actorRenew";
 import { cellMode } from "@/lib/cellFlag";
 import { sameUserId } from "@/lib/fanId";
-import { registerIdentityReset } from "@/lib/identityReset";
 import { cachedImg, imgIdentity, isCacheableImgResp, rememberImgResult } from "@/lib/imgBlobs";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { MEDIA_TILE_INIT, mediaTileLoadKey, mediaTileReducer } from "./mediaTileState";
-
-// Keyed by string: Fansly snowflake ids exceed 2^53, numeric keys collide.
-const mediaIdToHash = new Map<string, string>();
-export const MEDIA_HASH_CAP = 2000;
-
-export function rememberMediaHash(mediaId: string, hash: string): void {
-  if (!mediaIdToHash.has(mediaId) && mediaIdToHash.size >= MEDIA_HASH_CAP) {
-    mediaIdToHash.delete(mediaIdToHash.keys().next().value!);
-  }
-  mediaIdToHash.set(mediaId, hash);
-}
-
-export function mediaHashCount(): number {
-  return mediaIdToHash.size;
-}
-
-registerIdentityReset(() => mediaIdToHash.clear());
 
 let sharedIO: IntersectionObserver | null = null;
 let sharedCtor: typeof IntersectionObserver | null = null;
@@ -59,16 +41,7 @@ function observeOnce(el: Element, cb: () => void): () => void {
   };
 }
 
-function rewriteToByHash(legacyUrl: string, hash: string): string {
-  const qIdx = legacyUrl.indexOf("?");
-  if (qIdx < 0) return legacyUrl;
-  const search = new URLSearchParams(legacyUrl.slice(qIdx + 1));
-  search.delete("u");
-  return `/img/by-hash/${hash}?${search.toString()}`;
-}
-
 interface MediaTileProps {
-  mediaId: number | string | null | undefined;
   proxiedUrl: string;
   eager: boolean;
   className?: string;
@@ -76,7 +49,6 @@ interface MediaTileProps {
 }
 
 export function MediaTile({
-  mediaId,
   proxiedUrl,
   eager,
   className,
@@ -127,31 +99,14 @@ export function MediaTile({
     let cancelled = false;
     let stopObserving: (() => void) | null = null;
 
-    const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<{ blob: Blob; cacheable: boolean } | null> => {
-      const resp = await (cellMode() ? fetchRenewing : fetch)(urlToFetch, {
+    const load = async (): Promise<{ blob: Blob; cacheable: boolean } | null> => {
+      const resp = await (cellMode() ? fetchRenewing : fetch)(urlRef.current, {
         signal: ctrl.signal,
         priority: eager ? "high" : "low",
         headers: { Accept: "image/webp,*/*" },
       });
-      if (!resp.ok) {
-        // by-hash 404 (hash evicted) / 410 (OF signed URL aged out): the legacy /img?u= URL repopulates it.
-        if (allowFallback && (resp.status === 404 || resp.status === 410)) {
-          if (mediaId != null) mediaIdToHash.delete(String(mediaId));
-          return fetchOnce(urlRef.current, false);
-        }
-        return null;
-      }
-      const hash = resp.headers.get("x-img-hash");
-      if (hash && mediaId != null) rememberMediaHash(String(mediaId), hash);
+      if (!resp.ok) return null;
       return { blob: await resp.blob(), cacheable: isCacheableImgResp(resp) };
-    };
-
-    const load = async (): Promise<{ blob: Blob; cacheable: boolean } | null> => {
-      const knownHash = mediaId != null ? mediaIdToHash.get(String(mediaId)) : undefined;
-      const initial = knownHash
-        ? rewriteToByHash(urlRef.current, knownHash)
-        : urlRef.current;
-      return fetchOnce(initial, knownHash != null);
     };
 
     const start = async () => {
@@ -195,7 +150,7 @@ export function MediaTile({
       stopObserving?.();
     };
   // proxiedUrl is read via urlRef: a re-signed URL is the same bytes and must not restart a successful load.
-  }, [identity, mediaId, eager, loadKey]);
+  }, [identity, eager, loadKey]);
 
   if (state.kind === "failed") {
     return (

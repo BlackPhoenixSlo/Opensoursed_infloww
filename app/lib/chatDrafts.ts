@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Di
 import type { FanId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { onPerfIdentity, perfPrincipal } from "@/lib/perfIdentity";
+import { registerChatDraftFlush } from "@/lib/chatDraftFlush";
 
 const drafts = new Map<string, string>();
 const riches = new Map<string, ChatRich>();
@@ -100,6 +101,7 @@ export function flushChatDrafts(store: Storage | null = tabStore(), leaving = fa
   }
 }
 
+registerChatDraftFlush(flushChatDrafts);
 if (typeof window !== "undefined") {
   hydrateChatDrafts();
   onPerfIdentity(() => adoptChatDrafts(perfPrincipal()));

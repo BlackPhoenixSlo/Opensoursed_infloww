@@ -27,6 +27,7 @@ import run_slot
 import send_ops
 import llm_client
 import platforms
+from . import _chat_book
 from . import _daylog
 from . import _language
 from . import _voice
@@ -250,8 +251,26 @@ class _Candidate:
         self.nudge_pct: int | None = None
         self.welcome_replies: int | None = None
 
+    def clone(self) -> _Candidate:
+        new = _Candidate.__new__(_Candidate)
+        for name in self.__slots__:
+            setattr(new, name, getattr(self, name))
+        new.turn = replace(self.turn)
+        for name in ("messages", "msg_ids", "said", "sent_idx", "turn_ids"):
+            setattr(new, name, getattr(self, name).copy())
+        return new
+
 
 async def _gather(account_id: str,
+                  fan_ids: set[int] | None = None, *,
+                  landed_ids: set[int] | frozenset[int] = frozenset()) -> dict[int, _Candidate]:
+    if fan_ids or landed_ids:
+        return await _read_chats(account_id, fan_ids, landed_ids=landed_ids)
+    return await _chat_book.chats(account_id, lambda ids: _read_chats(account_id, ids),
+                                  _Candidate.clone, lambda c: len(c.messages))
+
+
+async def _read_chats(account_id: str,
                   fan_ids: set[int] | None = None, *,
                   landed_ids: set[int] | frozenset[int] = frozenset()) -> dict[int, _Candidate]:
     out: dict[int, _Candidate] = {}
@@ -1335,19 +1354,6 @@ async def _maybe_refresh_profile(account_id: str, fan_id: int, fan_msg_n: int,
         return False
 
 
-async def _pause_fan(account_id: str, fan_id: int, until: datetime) -> None:
-    async with get_session() as s:
-        await s.execute(
-            sqlite_insert(Fan)
-            .values(account_id=str(account_id), fan_id=int(fan_id),
-                    automation_paused_until=until)
-            .on_conflict_do_update(
-                index_elements=["account_id", "fan_id"],
-                set_={"automation_paused_until": until, "updated_at": datetime.utcnow()},
-            )
-        )
-
-
 def _apply_verdict(c: _Candidate, v: wcfi_decide.Verdict, snap: wcfi_decide.FanSnapshot) -> None:
     if isinstance(v, wcfi_decide.ClosePpv):
         c.close_reason, c.close_msg_n = v.reason, v.msg_n
@@ -1867,7 +1873,7 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide
         t.out.errors += 1
         if not t.cfg.dry_run:
             with contextlib.suppress(Exception):
-                await _pause_fan(t.cfg.account_id, t.c.fan_id, t.now + _NOID_PAUSE)
+                await ax.start_fan_cooldown(t.cfg.account_id, t.c.fan_id, cooldown_s=int(_NOID_PAUSE.total_seconds()))
     elif outcome == "dry_run" and t.out.kind != "closing_cut":
         t.out.kind = "closing_preview"
     if outcome in ("dry_run", "sent"):
@@ -2410,7 +2416,7 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
             out.errors += 1
             # 200 without a message id can't be persisted (PK), so "fan spoke last" would re-fire every tick.
             if idx == 0 and await quarantine_if_undeliverable(t.client, account_id, fan_id) is None:
-                await _pause_fan(account_id, fan_id, t.now + _NOID_PAUSE)
+                await ax.start_fan_cooldown(account_id, fan_id, cooldown_s=int(_NOID_PAUSE.total_seconds()))
                 log.warning("welcome_chatter_for_info send returned no id account=%s fan=%s — paused %s",
                             account_id, fan_id, _NOID_PAUSE)
             return True

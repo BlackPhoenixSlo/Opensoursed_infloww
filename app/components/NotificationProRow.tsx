@@ -10,7 +10,7 @@ import { useOFUserNameMap } from "@/hooks/useOFUser";
 import { fanName } from "@/lib/fanName";
 import type { FanId } from "@/lib/fanId";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { dispatchNotifCleared, mapOfTypeToKey, type NotifTypeKey } from "@/lib/notifSettings";
 import { fmtNotifDate, notifTextParts, stripLeadingFanNameParts } from "@/lib/notifText";
 import type { NotificationItem } from "./NotificationFeed";
@@ -38,7 +38,7 @@ export function ProRow({ n, accountId, accountLabel, inboxGroup, onOpenFan, isLa
   const canSend = useAccountCan(accountId, "send");
   const names = useOFUserNameMap();
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, thumbWidth(40), "cover");
   const fanId: FanId | undefined = user.id;
   const name = fanName([fanId != null ? names.get(`${accountId}:${fanId}`) : undefined, user], fanId);
   const lists = listNames(user);

@@ -11,7 +11,7 @@ import {
   usePackCandidates,
   type PackCandidate,
 } from "@/hooks/useVaultCache";
-import { mirrorFullSrc } from "@/lib/mediaUrl";
+import { mirrorFullSrc, thumbWidth } from "@/lib/mediaUrl";
 import { makeSlotGate } from "@/components/vault/slotGate";
 import { initialPackStatus, packStatusReducer } from "@/components/vault/packStatus";
 import {
@@ -121,7 +121,7 @@ function Tile({
 
   const [failed, setFailed] = useState(false);
   // Full frame, not the thumb: the thumb is a 300x300 centre crop and feet sit at the edge it discards.
-  const { src, settle } = useImageSlot(mirrorFullSrc(accountId, item.media_id), visible);
+  const { src, settle } = useImageSlot(mirrorFullSrc(accountId, item.media_id, thumbWidth(240), "contain"), visible);
   const isVideo = item.kind !== "photo";
 
   const onLoad = () => {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import asyncio  # noqa: E402
 import atexit  # noqa: E402
@@ -339,14 +340,17 @@ def _fleet():
                 work = root / sid
                 (work / "home").mkdir(parents=True, exist_ok=True)
                 db = work / "relay.db"
-                env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work),
-                       "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
-                       "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-                       "SESSION_SECRET": "cell-shift-session", "CHATTER_SESSION_SECRET": "cell-shift-chatter",
-                       "ADMIN_PASSWORD": "cell-shift-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-                       "PYTHONPATH": str(DRIVER), "DRILL_SESSIONS_DIR": str(work / "sessions"),
-                       "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", "LEFT_CREATOR_SALES": "1",
-                       **extra[sid]}
+                _relay_boot.seed_db(db)
+                env = _relay_boot.inherit_env({
+                    "PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work),
+                    "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
+                    "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+                    "SESSION_SECRET": "cell-shift-session", "CHATTER_SESSION_SECRET": "cell-shift-chatter",
+                    "ADMIN_PASSWORD": "cell-shift-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+                    "PYTHONPATH": str(DRIVER), "DRILL_SESSIONS_DIR": str(work / "sessions"),
+                    "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", "LEFT_CREATOR_SALES": "1",
+                    **extra[sid],
+                })
                 logs[sid] = work / "relay.log"
                 fh = open(logs[sid], "ab")
                 procs[sid] = (subprocess.Popen(

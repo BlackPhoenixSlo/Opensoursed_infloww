@@ -18,7 +18,6 @@ const edit = (text: string): RuleEditorAction => ({ type: "raw", a: { type: "edi
 const media = (id: number) => ({ id, type: "photo" }) as VaultMedia;
 
 describe.each(KINDS)("canSave from Raw JSON (%s)", (kind, own, other) => {
-  it("lists into the kind's own key", () => expect(LIST_KEY[kind]).toBe(own));
   const aud = kind === "mass_premade" ? `, "user_lists": ["fans"]` : "";
 
   it.each<[string, string, boolean, boolean]>([

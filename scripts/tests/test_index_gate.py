@@ -10,14 +10,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 index_gate = importlib.import_module("index_gate")
 
 
+@pytest.fixture(scope="module")
+def tree_indexes():
+    return index_gate.collect()
+
+
 @pytest.fixture
-def gate(tmp_path, monkeypatch):
+def gate(tmp_path, monkeypatch, tree_indexes):
     baseline = tmp_path / "index_gate_baseline.json"
     shutil.copy(index_gate.BASELINE, baseline)
     monkeypatch.setattr(index_gate, "BASELINE", baseline)
-    real = index_gate.collect()
     extra: set[tuple[str, str]] = set()
-    monkeypatch.setattr(index_gate, "collect", lambda: real | extra)
+    monkeypatch.setattr(index_gate, "collect", lambda: tree_indexes | extra)
     return extra
 
 

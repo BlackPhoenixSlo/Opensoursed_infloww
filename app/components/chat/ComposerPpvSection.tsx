@@ -1,13 +1,13 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { memo, type ComponentProps } from "react";
 
 import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { signedText } from "@/lib/platformCurrency";
 import { FreePreviews, PpvRow } from "./PpvRow";
 import { PpvTiles } from "./PpvTiles";
 
-export function ComposerPpvSection({
+export const ComposerPpvSection = memo(function ComposerPpvSection({
   price, onPrice, lockText, onLockText, scheduleOn, at, onAt, onClear, disabled, lockOffReason,
   attached, previews, paid, onStepPreviews,
   view, uploads, accountId, reorder, byMedia, onRemove, gifs, onRemoveGif,
@@ -53,4 +53,4 @@ export function ComposerPpvSection({
       />
     </PpvRow>
   );
-}
+});

@@ -1145,7 +1145,7 @@ async def case_roster_counts_from_red():
             got = (await counts())[A]
             slot = _slot()
             assert got == {"unread": 40, "owe_reply": folded["owe_reply"], "as_of": slot["at"],
-                           "groups": folded["groups"]}, (got, slot)
+                           "groups": folded["groups"], "tabs": folded["tabs"]}, (got, slot)
             with _live(None):
                 await _tick()
                 assert (await counts())[A] == folded
@@ -1341,7 +1341,7 @@ async def case_knob_off_counter_ignored():
             assert unread_total._held == {} and unread_total._r == {}, (unread_total._held, unread_total._r)
             assert "unread_total" not in shared_refresher.snapshot(A)["values"] and pub == [], pub
             owed, _ = await accounts_admin_api.owed_counts(A)
-            assert {k: v for k, v in got.items() if k != "groups"} == {
+            assert {k: v for k, v in got.items() if k not in ("groups", "tabs")} == {
                 "unread": 1, "owe_reply": owed, "as_of": got["as_of"]}, (got, owed)
 
 

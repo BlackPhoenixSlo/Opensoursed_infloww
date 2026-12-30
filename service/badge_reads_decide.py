@@ -390,9 +390,7 @@ def refresh_rows(s: UnreadSet, window_rows: list[dict], as_of: int) -> UnreadSet
     return replace(s, entries=entries)
 
 
-def restricted_unread(s: UnreadSet, restricted_ids: AbstractSet[int],
-                      mutes: Mapping[int, tuple[bool, int]] | None = None) -> utd.Restricted:
-    restricted, uncertain, floor = 0, False, 0
+def _of_counted(s: UnreadSet, mutes: Mapping[int, tuple[bool, int]] | None) -> Iterable[tuple[int, dict | None, int]]:
     for fan, (row, stamp) in s.entries.items():
         mute = mutes.get(fan) if mutes is not None else None
         if mute is not None and mute[1] >= stamp:
@@ -400,8 +398,20 @@ def restricted_unread(s: UnreadSet, restricted_ids: AbstractSet[int],
                 continue
             if row is not None and row.get("isMutedNotifications") is True:
                 row = {**row, "isMutedNotifications": False}
-        if row is not None and not of_counts(row):
-            continue
+        if row is None or of_counts(row):
+            yield fan, row, stamp
+
+
+def counted_unread(s: UnreadSet, restricted_ids: AbstractSet[int],
+                   mutes: Mapping[int, tuple[bool, int]] | None = None) -> dict[int, dict | None]:
+    return {fan: row for fan, row, _ in _of_counted(s, mutes)
+            if not utd.excluded_from_badges(fan, row, restricted_ids)}
+
+
+def restricted_unread(s: UnreadSet, restricted_ids: AbstractSet[int],
+                      mutes: Mapping[int, tuple[bool, int]] | None = None) -> utd.Restricted:
+    restricted, uncertain, floor = 0, False, 0
+    for fan, row, stamp in _of_counted(s, mutes):
         if utd.excluded_from_badges(fan, row, restricted_ids):
             restricted += 1
             uncertain |= stamp < s.at

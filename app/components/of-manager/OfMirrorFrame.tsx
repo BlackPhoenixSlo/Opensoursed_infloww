@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ScopeOverride, useScope } from "@/contexts/ScopeContext";
@@ -65,16 +65,48 @@ function StandInHint({ accountId }: { accountId: string }) {
   );
 }
 
+function SettingsHooks({ frameRef, src, standIn }: { frameRef: RefObject<HTMLIFrameElement | null>; src: string; standIn: string | null }) {
+  useOfSettings(frameRef, src);
+  useOfSettingsWrites(frameRef, src, standIn);
+  useOfSubscription(frameRef, src);
+  return null;
+}
+
+function PostHooks({ frameRef, src }: { frameRef: RefObject<HTMLIFrameElement | null>; src: string }) {
+  useOfPost(frameRef, src);
+  return null;
+}
+
+function MessagesPreHooks({ frameRef, src }: { frameRef: RefObject<HTMLIFrameElement | null>; src: string }) {
+  useOfChat(frameRef, src);
+  useOfChatTools(frameRef, src);
+  useOfMessageMenu(frameRef, src);
+  return null;
+}
+
+function MoneyHooks({ frameRef, src }: { frameRef: RefObject<HTMLIFrameElement | null>; src: string }) {
+  useOfMoney(frameRef, src);
+  return null;
+}
+
+function StatsHooks({ frameRef, src }: { frameRef: RefObject<HTMLIFrameElement | null>; src: string }) {
+  useOfStats(frameRef, src);
+  return null;
+}
+
 function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: string; title: string; standIn: string | null }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const router = useRouter();
   const { setScope } = useScope();
+  const page = /^\/of-mirror\/pages\/(.+)\.html$/.exec(src)?.[1] ?? "";
+  const isSettings = page.startsWith("settings/");
+  const isPost = page.startsWith("home/") || page.startsWith("new-post/");
+  const isMessages = page.startsWith("messages/");
+  const isMoney = page.startsWith("statements/") || page.startsWith("statistics/");
+  const isStats = page.startsWith("statistics/");
   useOfChrome(ref, src);
   useOfIdentity(ref, src);
-  useOfSettings(ref, src);
   useOfWrites(ref, src);
-  useOfSettingsWrites(ref, src, standIn);
-  useOfSubscription(ref, src);
   useOfQr(ref, src);
   useOfLanguage(ref, src);
   useOfStreamBlocked(ref, src);
@@ -82,11 +114,7 @@ function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: strin
   useOfScheduleSearch(ref, src);
   useOfGoLiveWindow(ref, src);
   useOfOffers(ref, src);
-  useOfPost(ref, src);
   useOfStory(ref, src);
-  useOfChat(ref, src);
-  useOfChatTools(ref, src);
-  useOfMessageMenu(ref, src);
   useOfRow(ref, src);
   // after useOfRow: its load handler runs later, so the real rows win
   useOfData(ref, src);
@@ -95,8 +123,6 @@ function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: strin
   useOfQueue(ref, src);
   useOfNotifications(ref, src);
   useOfReleaseForms(ref, src);
-  useOfMoney(ref, src);
-  useOfStats(ref, src);
   useOfTooltips(ref, src);
   useOfPostActions(ref, src);
   useOfProfile(ref, src);
@@ -138,6 +164,11 @@ function Frame({ frameKey, src, title, standIn }: { frameKey: string; src: strin
   return (
     <div className="flex flex-col h-full">
       {standIn && <StandInHint accountId={standIn} />}
+      {isSettings && <SettingsHooks frameRef={ref} src={src} standIn={standIn} />}
+      {isPost && <PostHooks frameRef={ref} src={src} />}
+      {isMessages && <MessagesPreHooks frameRef={ref} src={src} />}
+      {isMoney && <MoneyHooks frameRef={ref} src={src} />}
+      {isStats && <StatsHooks frameRef={ref} src={src} />}
       {/* key: fresh frame per page, so Back stays one step per page; one tree with or without the hint, so the stand-in arriving does not remount it */}
       <iframe key={frameKey} ref={ref} src={src} title={title} className={`block w-full flex-1 min-w-0 min-h-0 border-0 ${dark ? "bg-[#161618]" : "bg-white"}`} />
     </div>

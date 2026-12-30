@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { Pin } from "lucide-react";
 
 import { clockTime } from "@/lib/format";
@@ -17,7 +18,7 @@ interface PinnedBarProps {
   onToggle: () => void;
 }
 
-export function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
+export const PinnedBar = memo(function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
   if (pinned.length === 0) return null;
   const preload = () => preloadQuietly(pinnedPopoverMod);
   return (
@@ -43,13 +44,13 @@ export function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
       </span>
     </button>
   );
-}
+});
 
-export function PinnedPopover({ open, ...rest }: PinnedPopoverProps) {
+export const PinnedPopover = memo(function PinnedPopover({ open, ...rest }: PinnedPopoverProps) {
   const mod = useLazyModule(pinnedPopoverMod, open && rest.pinned.length > 0);
   if (!open || rest.pinned.length === 0 || !mod) return null;
   return <mod.PinnedPopoverBody {...rest} paneClass={MP.panes.pinnedOverlay} ours={MP.ours.PinnedPanel} />;
-}
+});
 
 export function stripPreview(html: string, max: number): string {
   const plain = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();

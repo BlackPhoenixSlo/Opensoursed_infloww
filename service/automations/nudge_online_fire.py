@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import dm_rate
 import send_ops
 from attribution import write_outbound_attribution
 from automation_registry import register
@@ -17,7 +18,7 @@ from side_effect_gate import burst_refusal
 from job_queue import send_anchor
 from ._common import send_dropping_bad_media
 from ._send_failure import revive_outcome
-from .nudge_online import _compose_messages, _gate_skip_reason, _load_nudge_config
+from .nudge_online import _compose_messages, _gate_skip_reason, _in_quiet_hours, _load_nudge_config
 
 log = logging.getLogger("of-relay.automation.nudge_online_fire")
 
@@ -52,6 +53,25 @@ async def _fan_obj(account_id: str, fan_id: int) -> dict:
         "name": getattr(fan, "of_display_name", None) if fan else None,
         "username": getattr(fan, "of_username", None) if fan else None,
     }
+
+
+async def _newest_message_at(account_id: str, fan_id: int, own_ids=()) -> datetime | None:
+    async with get_session() as s:
+        return (await s.execute(select(func.max(Message.created_at)).where(
+            Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+            Message.direction.in_(("in", "out")), Message.is_unsent.is_(False),
+            Message.message_id.not_in(own_ids)))).scalar()
+
+
+async def _stop_reason(
+    account_id: str, fan_id: int, cfg: dict, baseline: datetime | None, own_ids: set[int],
+) -> str | None:
+    if await ax.fan_on_cooldown(account_id, fan_id):
+        return "paused"
+    newest = await _newest_message_at(account_id, fan_id, own_ids)
+    if newest is not None and (baseline is None or newest > baseline):
+        return "raced"
+    return "quiet_hours" if _in_quiet_hours(cfg, datetime.utcnow()) else None
 
 
 async def _bump_after_send(
@@ -111,7 +131,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await _clear_pending(account_id, fan_id)
         return {"sent": 0, "skipped": "offline"}
 
+    baseline = None
     if not payload.get("test_force"):
+        baseline = await _newest_message_at(account_id, fan_id)
         reason = await _gate_skip_reason(account_id, fan_id, cfg, now, at_fire=True)
         if reason:
             await _clear_pending(account_id, fan_id)
@@ -135,6 +157,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     slot = ""
     sent = 0
     images = 0
+    own_ids: set[int] = set()
+    stop = None
     try:
         fan_obj = await _fan_obj(account_id, fan_id)
         msgs, slot = await _compose_messages(account_id, fan_id, cfg, fan_obj, st)
@@ -147,6 +171,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             text, media = m["text"], m["media"]
             if media and burst_refusal(account_id, fan_id, [{"media_files": media}]):
                 media = []
+            # The rate wait can last a minute: take the turn first, then re-check, so the send right after never waits.
+            await dm_rate.turn(account_id)
+            if not payload.get("test_force"):
+                stop = await _stop_reason(account_id, fan_id, cfg, baseline, own_ids)
+                if stop:
+                    break
             # This sender clears its latch and never retries, so a refused attachment must still deliver the text.
             outcome = await send_ops.automated(
                 account_id, "nudge", fan_id, anchor,
@@ -156,6 +186,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             result = outcome.result
             msg_id = result.get("id") if isinstance(result, dict) else None
             if msg_id:
+                own_ids.add(int(msg_id))
                 await write_outbound_attribution(
                     account_id=account_id,
                     fan_id=int(fan_id),
@@ -171,6 +202,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             if outcome.media_landed:
                 images += 1
             idx = m.get("idx", idx)
+        if stop and not sent:
+            await _clear_pending(account_id, fan_id)
+            return {"sent": 0, "skipped": stop}
         await _bump_after_send(account_id, fan_id, idx, slot, now)
     except Exception as e:
         # Only a run refusal re-raises (the job anchor replays what went out); any other re-run risks a double message.
@@ -181,6 +215,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         log.warning("nudge_fire_failed account=%s fan=%s", account_id, fan_id, exc_info=True)
         return {"sent": 0, "skipped": "error", "error": repr(e)[:200]}
     finally:
+        dm_rate.release(account_id)
         await ax.release_fan_lease(account_id, fan_id)
 
     return {

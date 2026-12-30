@@ -14,6 +14,7 @@ while [ $# -gt 0 ]; do
       echo "links venv, app/node_modules, web/node_modules from the main checkout and copies app/tsconfig.tsbuildinfo."
       echo "linked deps are the main checkout's: pnpm/pip install here writes into them (unlink first to keep your own)."
       echo "note: venv is checked only against main's requirements.txt (not installed venv packages)."
+      echo "main's deps do not match this worktree's lock: links a tree from \${WT_DEPS_DIR:-~/.cache/infloww-wt-deps}, built once per lock (scripts/wt_deps.py)."
       exit 0
       ;;
     -*)
@@ -42,7 +43,12 @@ if [ "$GITDIR" = "$COMMON" ]; then
   exit 0
 fi
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+STORE="${WT_DEPS_DIR:-$HOME/.cache/infloww-wt-deps}"
+STORE="${STORE%/}"
+
 linked=()
+stored=()
 skipped=()
 refused=()
 app_refused=0
@@ -50,7 +56,7 @@ app_refused=0
 link_dep() {
   local rel="$1" lock="$2" installed_lock="${3:-}"
   local src="$MAIN/$rel" dst="$W/$rel"
-  if [ ! -e "$src" ]; then
+  if [ ! -e "$src" ] && [ ! -f "$W/$lock" ]; then
     return 0
   fi
   local lock_mismatch=0 installed_mismatch=0
@@ -60,9 +66,41 @@ link_dep() {
   if [ -n "$installed_lock" ] && [ -f "$W/$lock" ] && [ -f "$src/$installed_lock" ] && ! cmp -s "$W/$lock" "$src/$installed_lock"; then
     installed_mismatch=1
   fi
+  local reason="" shared="" current=""
+  if [ ! -e "$src" ]; then
+    reason="main checkout has no $rel"
+  elif [ "$lock_mismatch" = "1" ]; then
+    reason="$lock differs from main checkout"
+  elif [ "$installed_mismatch" = "1" ]; then
+    reason="installed lock $src/$installed_lock differs from $W/$lock"
+  fi
+  [ -L "$dst" ] && current="$(readlink "$dst")"
+  if [ -n "$reason" ] && { [ ! -e "$dst" ] || [ "$current" = "$src" ] || [[ "$current" == "$STORE"/* ]]; } \
+    && shared="$(python3 "$HERE/wt_deps.py" "$rel" "$W")"; then
+    [ "$rel" = "app/node_modules" ] && app_refused=1
+    if [ "$current" = "$shared" ]; then
+      skipped+=("$rel")
+    else
+      mkdir -p "$(dirname "$dst")"
+      ln -sfn "$shared" "$dst"
+      stored+=("$rel")
+    fi
+    return 0
+  fi
+  if [[ "$current" == "$STORE"/* ]]; then
+    if [ -n "$reason" ]; then
+      echo "wt-setup: WARNING: existing link $rel ($reason, and no shared tree for $W/$lock could be built; it may hold another lock's deps)" >&2
+      [ "$rel" = "app/node_modules" ] && app_refused=1
+      skipped+=("$rel")
+    else
+      ln -sfn "$src" "$dst"
+      linked+=("$rel")
+    fi
+    return 0
+  fi
   if [ -L "$dst" ]; then
     if [ "$lock_mismatch" = "1" ]; then
-      echo "wt-setup: WARNING: existing link $rel ($lock differs from main checkout; unlink $rel and install local deps in $W)" >&2
+      echo "wt-setup: WARNING: existing link $rel ($lock differs from main checkout; fix any wt-deps error above, unlink $rel and rerun bash scripts/wt-setup.sh in $W)" >&2
       [ "$rel" = "app/node_modules" ] && app_refused=1
     fi
     if [ "$installed_mismatch" = "1" ]; then
@@ -75,14 +113,8 @@ link_dep() {
     skipped+=("$rel")
     return 0
   fi
-  local reason=""
-  if [ "$lock_mismatch" = "1" ]; then
-    reason="$lock differs from main checkout"
-  elif [ "$installed_mismatch" = "1" ]; then
-    reason="installed lock $src/$installed_lock differs from $W/$lock"
-  fi
   if [ -n "$reason" ]; then
-    echo "wt-setup: WARNING: refusing to link $rel ($reason; install local deps in $W instead)" >&2
+    echo "wt-setup: WARNING: refusing to link $rel ($reason; the shared tree could not be built: fix the wt-deps error above and rerun bash scripts/wt-setup.sh in $W)" >&2
     refused+=("$rel")
     [ "$rel" = "app/node_modules" ] && app_refused=1
     return 0
@@ -138,4 +170,4 @@ fi
 if [ ${#linked[@]} -gt 0 ]; then
   echo "wt-setup: note: linked deps point to $MAIN; pnpm/pip install here writes into main's deps (unlink first to keep your own)." >&2
 fi
-echo "wt-setup: $W (linked: ${linked[*]:-none}; existing: ${skipped[*]:-none}; refused: ${refused[*]:-none}; tsbuildinfo: $ts_state)"
+echo "wt-setup: $W (linked: ${linked[*]:-none}; shared store: ${stored[*]:-none}; existing: ${skipped[*]:-none}; refused: ${refused[*]:-none}; tsbuildinfo: $ts_state)"

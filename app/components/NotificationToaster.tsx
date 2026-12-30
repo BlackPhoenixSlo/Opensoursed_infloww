@@ -14,7 +14,7 @@ import { pickAvatarUrl, useAccountAvatars, type AccountAvatar } from "@/hooks/us
 import { useSplitInboxConfigs } from "@/hooks/useSplitInbox";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { onNotice } from "@/lib/notices";
 import { onNotificationClick } from "@/lib/notificationLink";
 import { actionText, labelFor } from "@/lib/notifText";
@@ -50,7 +50,7 @@ const ToastCard = memo(function ToastCard({
   creatorProfile: AccountAvatar | null | undefined;
 }) {
   const inboxGroup = fanInboxGroup(t.user?.id, splitConfig);
-  const creatorAvatar = proxyImage(pickAvatarUrl(creatorProfile), t.accountId, null, 64);
+  const creatorAvatar = proxyImage(pickAvatarUrl(creatorProfile), t.accountId, null, thumbWidth(20), "cover");
   const creator = t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : creatorProfile?.name || null;
   const [ringDelay] = useState(() => Math.min(0, t.expiresAt - Date.now() - TOAST_TTL_MS));
   const ring = t.bubble ? "ring-1 ring-accent shadow-xl" : "ring-1 ring-border shadow-lg";

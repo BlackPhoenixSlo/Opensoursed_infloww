@@ -205,7 +205,6 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
               {overlays}
               {thumb && (
                 <MediaTile
-                  mediaId={m.id ?? null}
                   proxiedUrl={thumb}
                   eager={isEager}
                   alt=""

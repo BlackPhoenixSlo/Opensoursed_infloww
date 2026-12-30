@@ -31,9 +31,6 @@ from attribution_backfill import REVERSED_STATUSES, TRACKED_STATUSES
 stats_guard = stats_window.stats_guard
 _parse_date = stats_window.parse_date
 scope_ids = stats_window.scope_ids
-_bucket_allowed = stats_window.bucket_allowed
-_range_days = stats_window.range_days
-_bucket_edges = stats_window.bucket_edges
 per_model = stats_per_model.per_model
 _kind_bucket = stats_per_model._kind_bucket
 per_automation = stats_ops.per_automation

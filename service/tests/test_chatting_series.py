@@ -17,8 +17,8 @@ import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import employees  # noqa: E402
 import msg_stats  # noqa: E402
-import stats  # noqa: E402
 import stats_employees  # noqa: E402
+import stats_window  # noqa: E402
 from _clock_fixtures import IDS, employee as _employee  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Employee, Transaction, UserAccount  # noqa: E402
@@ -108,17 +108,17 @@ RANGE = {"from": "2026-03-02", "to": "2026-03-04"}
 
 def case_edges_follow_the_report_zone_week_start_and_months():
     la = ZoneInfo("America/Los_Angeles")
-    days = stats._bucket_edges("day", datetime(2026, 3, 7, 8), datetime(2026, 3, 9, 7, 30), la)
+    days = stats_window.bucket_edges("day", datetime(2026, 3, 7, 8), datetime(2026, 3, 9, 7, 30), la)
     # 8 March 2026 is the US spring-forward: midnight is 08:00 UTC before it, 07:00 after
     assert days == [datetime(2026, 3, 7, 8), datetime(2026, 3, 8, 8), datetime(2026, 3, 9, 7)], days
     wed = datetime(2026, 3, 4, 15)
-    assert stats._bucket_edges("week", wed, wed + timedelta(days=8), None) == [
+    assert stats_window.bucket_edges("week", wed, wed + timedelta(days=8), None) == [
         datetime(2026, 3, 2), datetime(2026, 3, 9)]
-    assert stats._bucket_edges("week", wed, wed + timedelta(days=8), None, "sunday") == [
+    assert stats_window.bucket_edges("week", wed, wed + timedelta(days=8), None, "sunday") == [
         datetime(2026, 3, 1), datetime(2026, 3, 8)]
-    months = stats._bucket_edges("month", datetime(2026, 1, 20), datetime(2026, 4, 1), None)
+    months = stats_window.bucket_edges("month", datetime(2026, 1, 20), datetime(2026, 4, 1), None)
     assert months == [datetime(2026, 1, 1), datetime(2026, 2, 1), datetime(2026, 3, 1), datetime(2026, 4, 1)], months
-    hours = stats._bucket_edges("hour", datetime(2026, 3, 2, 10, 30), datetime(2026, 3, 2, 12), None)
+    hours = stats_window.bucket_edges("hour", datetime(2026, 3, 2, 10, 30), datetime(2026, 3, 2, 12), None)
     assert hours == [datetime(2026, 3, 2, 10), datetime(2026, 3, 2, 11), datetime(2026, 3, 2, 12)], hours
 
 
@@ -152,8 +152,8 @@ def case_a_granularity_the_ranges_calendar_days_do_not_allow_is_refused():
     _get(status=400, bucket="day", **{"from": "2026-03-01", "to": "2026-04-01"})
     _get(status=422, bucket="year", **RANGE)
     assert len(_get(bucket="week", **{"from": "2026-03-02", "to": "2026-03-15"})["series"]) == 2
-    assert [d for d in range(1, 400) if stats._bucket_allowed("month", d)][0] == 63
-    assert not stats._bucket_allowed("week", 366) and stats._bucket_allowed("week", 365)
+    assert [d for d in range(1, 400) if stats_window.bucket_allowed("month", d)][0] == 63
+    assert not stats_window.bucket_allowed("week", 366) and stats_window.bucket_allowed("week", 365)
 
 
 def case_a_browsers_month_from_its_own_midnights_is_its_days_with_no_report_zone_saved():
@@ -163,7 +163,7 @@ def case_a_browsers_month_from_its_own_midnights_is_its_days_with_no_report_zone
     january = {"from": "2026-01-01T00:00:00.000-05:00", "to": "2026-01-31T23:59:59.999-05:00"}
     assert len(_get(bucket="day", **january)["series"]) == 32
     _get(status=400, bucket="day", **{"from": "2026-01-01T00:00:00.000-05:00", "to": "2026-02-01T23:59:59.999-05:00"})
-    assert stats._range_days(datetime(2026, 3, 8, 8), datetime(2026, 3, 9, 6, 59, 59, 999000)) == 1
+    assert stats_window.range_days(datetime(2026, 3, 8, 8), datetime(2026, 3, 9, 6, 59, 59, 999000)) == 1
 
 
 def _roles(scope: str, emp: int) -> None:
@@ -191,7 +191,7 @@ def case_a_self_scope_charts_only_its_own_employee():
 
 
 def case_the_bucketed_sends_read_seeks_the_chatter_sends_index():
-    edges = stats._bucket_edges("day", D, D.replace(day=4, hour=23), None)
+    edges = stats_window.bucket_edges("day", D, D.replace(day=4, hour=23), None)
     sql, params = asyncio.run(msg_stats.send_stats_sql(account_ids=[C1], start=D, end=D.replace(day=4, hour=23),
                                                        edges=edges))
 

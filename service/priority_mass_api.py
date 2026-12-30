@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select, update
 
 import automation_executor as ax
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from automations import priority_mass as pm
 from automations._wordfilter import banned_hit_summary, filter_banned, load_banned_words, sensitive_hits
@@ -154,6 +155,8 @@ async def _get_run(run_id: int, request: Request | None = None) -> PriorityMassR
     if row is None or (scope and row.account_id != scope):
         raise HTTPException(404, "no such run")
     assert_account_owned(row.account_id)
+    if request is not None:
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
     return row
 
 
@@ -168,6 +171,7 @@ async def create_run(request: Request) -> dict[str, Any]:
         if await route_creator(request) != aid:
             raise HTTPException(400, detail={"error": "account_conflict"})
     assert_account_owned(aid)
+    setattr(request.state, AUDIT_ACCOUNT, aid)
     refuse_if_platform_lacks(aid, "send_message", "priority mass")
     refuse_if_platform_lacks(aid, "list_users_in", "priority mass")
     media_json = json.dumps(v["media"])

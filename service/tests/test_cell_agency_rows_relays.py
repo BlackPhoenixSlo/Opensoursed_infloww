@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
@@ -87,15 +88,18 @@ class Fleet:
 
     def _env(self, sid: str) -> dict:
         work, db = self.root / sid, self.db[sid]
-        return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-                "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
-                "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-                "SESSION_SECRET": "cell-rows-session", "CHATTER_SESSION_SECRET": "cell-rows-chatter",
-                "ADMIN_PASSWORD": "cell-rows-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-                "OI_CELL_MAP": str(self.placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", **self.extra[sid]}
+        return _relay_boot.inherit_env({
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+            "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
+            "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+            "SESSION_SECRET": "cell-rows-session", "CHATTER_SESSION_SECRET": "cell-rows-chatter",
+            "ADMIN_PASSWORD": "cell-rows-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+            "OI_CELL_MAP": str(self.placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", **self.extra[sid],
+        })
 
     def start(self, *sids: str) -> None:
         for sid in sids:
+            _relay_boot.seed_db(self.db[sid])
             log = open(self.log[sid], "ab")
             self.procs[sid] = (subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",
@@ -125,7 +129,13 @@ class Fleet:
             log.close()
 
     def stop_all(self) -> None:
-        self.stop(*list(self.procs))
+        items = list(self.procs.values())
+        self.procs.clear()
+        for p, _log in items:
+            p.kill()
+        for p, log in items:
+            p.wait()
+            log.close()
 
 
 @contextlib.contextmanager

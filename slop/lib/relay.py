@@ -557,7 +557,7 @@ def _db_probe():
 
     from sqlalchemy import event
 
-    import db.engine  # noqa: F401 — the package re-exports `engine` (the AsyncEngine) over the module name
+    import db.engine  # noqa: F401
     dbe = sys.modules["db.engine"]
 
     c = {"opened": 0, "closed": 0, "out": 0, "out_peak": 0, "checkouts": 0, "nested": 0}

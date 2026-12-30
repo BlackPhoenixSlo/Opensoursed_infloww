@@ -5,7 +5,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import Field
 from sqlalchemy import select
 
@@ -13,6 +13,7 @@ import automation_executor as ax
 import link_metrics
 import link_share_api
 from api_errors import raise_if_free_page_denied
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from db.engine import get_session
 from db.models import TrialLinkMirror
@@ -100,8 +101,9 @@ class _CreateBody(_MetaFields):
 
 
 @router.post("/admin/trial-links")
-async def create_trial_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
+async def create_trial_link(request: Request, body: _CreateBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(422, "name is required")
@@ -157,8 +159,8 @@ async def create_trial_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
 
 
 @router.delete("/admin/trial-links/{mirror_id}")
-async def delete_trial_link(mirror_id: int) -> dict[str, Any]:
+async def delete_trial_link(mirror_id: int, request: Request) -> dict[str, Any]:
     return await delete_mirrored(
         TrialLinkMirror, mirror_id, of_id_attr="of_trial_id",
         of_delete=lambda c, oid: c.delete_trial_link(oid),
-        not_found="trial link not found", label="trial_link")
+        not_found="trial link not found", label="trial_link", request=request)

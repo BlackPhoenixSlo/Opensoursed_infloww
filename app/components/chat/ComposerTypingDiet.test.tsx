@@ -39,11 +39,12 @@ vi.mock("./EmojiFavourites", async (orig) => {
 });
 vi.mock("./TimedMessagePopover", async (orig) => {
   const actual = await orig<typeof import("./TimedMessagePopover")>();
+  const OrigReminder = actual.TimedReminderNotice;
   return {
     ...actual,
-    TimedReminderNotice: (props: Parameters<typeof actual.TimedReminderNotice>[0]) => {
+    TimedReminderNotice: (props: React.ComponentProps<typeof OrigReminder>) => {
       counts.reminder++;
-      return actual.TimedReminderNotice(props);
+      return <OrigReminder {...props} />;
     },
   };
 });

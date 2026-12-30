@@ -39,23 +39,33 @@ _PREFORK_IMPORTS = (
     "sqlalchemy.orm",
     "sqlalchemy.ext.asyncio",
     "sqlalchemy.pool",
+    "sqlalchemy.dialects.sqlite.aiosqlite",
+    "sqlalchemy.dialects.sqlite.pysqlite",
     "pydantic",
     "fastapi",
     "fastapi.testclient",
     "starlette",
     "httpx",
+    "httpcore",
+    "h11",
+    "requests",
     "aiosqlite",
     "alembic",
     "alembic.config",
     "alembic.command",
     "anyio",
+    "anyio._backends._asyncio",
     "uvicorn",
     "dotenv",
     "websockets",
     "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
     "cryptography",
     "cryptography.fernet",
+    "cryptography.hazmat.primitives.asymmetric.ed25519",
     "curl_cffi",
+    "unittest.mock",
 )
 
 
@@ -148,12 +158,15 @@ def _zygote_run_child(script: str, env: dict[str, str], out_fd: int) -> None:
 
 def _warm_children() -> None:
     sys.path.insert(0, str(REPO / "service" / "tests"))
+    sys.path.insert(0, str(REPO / "service"))
     try:
         importlib.import_module("_schema_key").schema_key(REPO / "service")
+        importlib.import_module("db.models")
+        importlib.import_module("sqlalchemy.orm").configure_mappers()
     except Exception:
         pass
     finally:
-        del sys.path[0]
+        del sys.path[:2]
     gc.collect()
     gc.freeze()
     gc.set_threshold(20_000, 20, 20)

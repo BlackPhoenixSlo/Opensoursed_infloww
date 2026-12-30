@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { learnSendOrder, useSendMessage } from "@/hooks/useSendMessage";
+import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { fanSentKey } from "@/hooks/useSavedReplies";
 import { relay, type OFMessage } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
@@ -11,7 +12,7 @@ import type { FanId } from "@/lib/fanId";
 const stalled = vi.hoisted(() => () => new Promise<never>(() => {}));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
-  relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
+  relay: { delete: vi.fn(), get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
 }));
 vi.mock("@/lib/events", () => ({ eventBus: { isConnected: () => false, onStateChange: () => () => {} } }));
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 3 } }) }));
@@ -128,7 +129,7 @@ describe("delivered upload previews", () => {
 
   it.each([
     ["server media has its own URLs → blob revoked", { files: { thumb: { url: "https://cdn/x" }, source: { url: "https://cdn/x" } } }, true],
-    ["server media has no URL yet (bubble still shows the blob) → kept", { files: null }, false],
+    ["server media has no URL yet → kept while the bubble shows the blob, revoked once OF's URL is in", { files: null }, false],
   ])("%s", async (_label, serverMedia, revoked) => {
     const revoke = vi.fn();
     vi.stubGlobal("URL", Object.assign(Object.create(URL), { revokeObjectURL: revoke, createObjectURL: vi.fn() }));
@@ -150,6 +151,32 @@ describe("delivered upload previews", () => {
       const outcome = await result.current.send({ text: "pic", uploads: [upload("blob:p1") as never] });
       await outcome!.settled;
     });
-    expect(revoke.mock.calls.some(([u]) => u === "blob:p1")).toBe(revoked);
+    const freed = () => revoke.mock.calls.some(([u]) => u === "blob:p1");
+    expect(freed()).toBe(revoked);
+    client.setQueryData(key, [{ id: 1002, media: [{ id: 5, type: "photo", files: { thumb: { url: "https://cdn/x" } } }] }]);
+    expect(freed()).toBe(true);
+  });
+
+  it("a refused unsend puts the bubble back with a live preview", async () => {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { revokeObjectURL: revoke, createObjectURL: vi.fn() }));
+    const key = ["messages", ACCT, FAN];
+    client.setQueryData<OFMessage[]>(key, []);
+    const handle = stubHandle();
+    vi.mocked(handle.reconcileLocal).mockImplementation((tempId: number, server: OFMessage) => {
+      const files = { thumb: { url: "blob:p1" } };
+      client.setQueryData(key, [{ ...server, media: [{ id: 5, type: "photo", files }], _tempId: tempId }]);
+    });
+    vi.mocked(relay.post).mockResolvedValueOnce({ id: 1002, media: [{ id: 5, type: "photo", files: null }] });
+    vi.mocked(relay.delete).mockRejectedValueOnce(new Error("refused"));
+    const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: handle }), { wrapper });
+    await act(async () => {
+      const outcome = await result.current.send({ text: "pic", uploads: [upload("blob:p1") as never] });
+      await outcome!.settled;
+    });
+    const unsend = renderHook(() => useUnsendMessage(ACCT, FAN), { wrapper });
+    await act(async () => { await unsend.result.current.unsendOne(client.getQueryData<OFMessage[]>(key)![0]).catch(() => null); });
+    expect(JSON.stringify(client.getQueryData(key))).toContain("blob:p1");
+    expect(revoke.mock.calls.flat()).not.toContain("blob:p1");
   });
 });

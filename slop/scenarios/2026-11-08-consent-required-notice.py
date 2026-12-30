@@ -86,6 +86,9 @@ async def run(ctx) -> None:
     for aid in ids:
         await wait_ws(aid, 0)
 
+    for aid in (ref, me_):
+        (await owner.put(f"/admin/of-consent/{aid}", json={"auto_accept": False})).raise_for_status()
+
     with fake.lock:
         fake.consent[ref] = "NC"
     n_sends = ctx.param("sends", w.size["consent_sends"])

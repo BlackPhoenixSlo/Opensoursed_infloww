@@ -497,7 +497,7 @@ def case_reserved_labels():
     _reset()
     generated = "infloww-deadbeef"
     try:
-        proxy_registry.upsert_from_line(f"evil.invalid:1 {generated}")
+        proxy_registry.upsert_line(f"evil.invalid:1 {generated}")
     except ValueError as e:
         assert "reserved" in str(e), e
     else:
@@ -506,14 +506,14 @@ def case_reserved_labels():
     assert r.status_code == 400, r.text
     assert proxy_registry.get_by_label(generated) is None
     for label in ("pool", "infloww-mine", "Infloww-DEADBEEF"):
-        assert proxy_registry.upsert_from_line(f"ok.invalid:1 {label}")["label"] == label
+        assert proxy_registry.upsert_line(f"ok.invalid:1 {label}")[0]["label"] == label
     r = OWNER_A.post("/admin/proxies", json={"label": "pool2", "host": "ok.invalid", "port": 2})
     assert r.status_code == 200, r.text
-    assert proxy_registry.upsert_from_line("infloww-host.invalid:1")["label"] == "infloww-host.invalid:1"
+    assert proxy_registry.upsert_line("infloww-host.invalid:1")[0]["label"] == "infloww-host.invalid:1"
     data = proxy_registry.load()
     data["proxies"].append({"label": generated, "host": "old.invalid", "port": 1, "user_id": IDS["agency_a_owner"]})
     proxy_registry.save(data)
-    assert proxy_registry.upsert_from_line(f"new.invalid:2 {generated}")["host"] == "new.invalid"
+    assert proxy_registry.upsert_line(f"new.invalid:2 {generated}")[0]["host"] == "new.invalid"
     r = OWNER_A.post("/admin/proxies", json={"label": generated, "host": "newer.invalid", "port": 3})
     assert r.status_code == 200 and proxy_registry.get_by_label(generated)["host"] == "newer.invalid", r.text
     label = _labels(L1)[0]

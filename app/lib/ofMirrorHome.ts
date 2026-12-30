@@ -5,7 +5,7 @@ import { useEffect, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type OFUserMini } from "@/lib/relay";
-import { plain } from "@/lib/ofMirrorData";
+import { partsOf, plain } from "@/lib/ofMirrorData";
 import { bindMirrorFrame, nameOf } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { message, note, NOT_YET } from "@/lib/ofMirrorWrites";
@@ -413,19 +413,27 @@ export function bindPostActions(doc: Document, h: PostHandlers): () => void {
   };
 }
 
+const POST_PARTS = new Set(["home", "posts", "profileMedia", "bookmarks", "listPosts"]);
+
+export const needsPostActions = (src: string): boolean => {
+  const page = /^\/of-mirror\/pages\/(.+)\.html$/.exec(src)?.[1] ?? "";
+  return partsOf(page).some((p) => POST_PARTS.has(p));
+};
+
 export function useOfPostActions(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const { accountId } = useScope();
   const qc = useQueryClient();
-  const meId = useQuery(ofMeQuery(accountId)).data?.id;
+  const active = needsPostActions(src);
+  const meId = useQuery({ ...ofMeQuery(accountId), enabled: !!accountId && active }).data?.id;
   const me = meId != null ? String(meId) : null;
   const tz = useAppliedSettings().data?.preferences?.tz ?? null;
   const granted = useGrantedPages();
   const statsPage = !granted || granted.has("/of-manager/statistics");
-  const statsOn = useQuery({ ...postStatsProbe(accountId), enabled: !!accountId && statsPage, staleTime: Infinity, retry: false }).data === true && statsPage;
+  const statsOn = useQuery({ ...postStatsProbe(accountId), enabled: !!accountId && active && statsPage, staleTime: Infinity, retry: false }).data === true && statsPage;
 
   useEffect(() => {
     const frame = frameRef.current;
-    if (!frame || !accountId) return;
+    if (!frame || !accountId || !active) return;
     const ctx = { accountId };
     return bindMirrorFrame(frame, (doc) => {
       bindUserLists(doc, { accountId, img: mirrorImg(accountId) });
@@ -438,5 +446,5 @@ export function useOfPostActions(frameRef: RefObject<HTMLIFrameElement | null>, 
         stats: statsOn ? (id, opener) => openPostStats(doc, id, tz, opener) : null,
       });
     });
-  }, [frameRef, src, accountId, me, qc, tz, statsOn]);
+  }, [frameRef, src, active, accountId, me, qc, tz, statsOn]);
 }

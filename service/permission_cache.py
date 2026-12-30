@@ -173,8 +173,6 @@ def session_dirty(session: Session | None, tables: frozenset[str]) -> bool:
             stale = info.get("permission_cache_stale_tables")
             if stale and (stale & tables):
                 return True
-            if (tables & TABLES) and info.get("permission_cache_stale"):
-                return True
         if any(
             getattr(o, "__tablename__", None) in tables
             for o in chain(getattr(obj, "new", ()), getattr(obj, "dirty", ()), getattr(obj, "deleted", ()))

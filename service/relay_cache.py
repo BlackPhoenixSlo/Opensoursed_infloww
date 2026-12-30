@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable, NamedTuple, Sequence
 
 import cell_mode
 import relay_coalesce
+import unread_total_decide
 
 log = logging.getLogger("of-relay.relay_cache")
 
@@ -94,6 +95,47 @@ _serve_stale: dict[str, float] = {}
 _held_for: dict[tuple[str, tuple], float] = {}
 # Restored from disk, not yet re-read from OF: never held, dropped by the first failed fetch.
 _unconfirmed: set[tuple[str, str, tuple]] = set()
+_get_chat_dirty: dict[str, dict[int | None, int]] = {}
+
+
+def is_get_chat_dirty(account_id: str, chat_id: int) -> bool:
+    dirty = _get_chat_dirty.get(account_id)
+    return bool(dirty and (None in dirty or chat_id in dirty))
+
+
+def _mark_get_chat_dirty(account_id: str, match: Callable[[tuple], bool] | None) -> None:
+    seq = next(_fetch_seq)
+    wkey = ("list_chats", account_id, unread_total_decide.WINDOW_KEY)
+    if match is None or wkey in _active_fetches.values():
+        _get_chat_dirty[account_id] = {None: seq}
+        return
+    entry = _cache.get(wkey)
+    if entry is None or not isinstance(entry[0], dict):
+        return
+    dirty = _get_chat_dirty.setdefault(account_id, {})
+    if None in dirty:
+        dirty[None] = seq
+        return
+    for row in unread_total_decide.window_rows(entry[0]):
+        fid = unread_total_decide.window_fan_id(row)
+        if fid is None:
+            continue
+        try:
+            hit = match((fid,))
+        except Exception:
+            _get_chat_dirty[account_id] = {None: seq}
+            return
+        if hit:
+            dirty[fid] = seq
+
+
+def _clear_get_chat_dirty(account_id: str, written_seq: int) -> None:
+    dirty = _get_chat_dirty.get(account_id)
+    if not dirty:
+        return
+    for k, seq in list(dirty.items()):
+        if seq < written_seq and dirty.get(k) == seq:
+            dirty.pop(k, None)
 
 
 def _dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
@@ -146,6 +188,10 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
         if k not in _cache and k not in active_keys:
             _written.pop(k, None)
     _unconfirmed.intersection_update(_cache.keys())
+    for aid in list(_get_chat_dirty):
+        wkey = ("list_chats", aid, unread_total_decide.WINDOW_KEY)
+        if wkey not in _cache and wkey not in active_keys:
+            _get_chat_dirty.pop(aid, None)
     low_water = int(_MAX_ENTRIES * _LOW_WATER_RATIO)
     held_budget = _MAX_ENTRIES - low_water
     if over_cap:
@@ -238,6 +284,13 @@ async def get_or_fetch(
                         name=f"relay-cache-swr-{namespace}-{account_id}",
                     )
                 return value
+        if (namespace == "get_chat" and len(key_extras) == 1 and type(key_extras[0]) is int
+                and relay_coalesce.priority_class() == "background"):
+            import chat_window
+            row = chat_window.live_chat_row(account_id, key_extras[0])
+            if row is not None:
+                _record_hit(namespace)
+                return row
 
     return await _fetch_locked(key, ttl_seconds, fetcher, bypass=bypass)
 
@@ -311,6 +364,8 @@ async def _fetch_locked(
             _cache[key] = (value, time.monotonic() + float(ttl_seconds))
             _written[key] = seq0
             _unconfirmed.discard(key)
+            if namespace == "list_chats" and _extras == unread_total_decide.WINDOW_KEY:
+                _clear_get_chat_dirty(account_id, seq0)
         _maintain(keep=key)
         return value
 
@@ -349,7 +404,10 @@ def put(namespace: str, account_id: str, key_extras: Sequence[Any], value: Any, 
     _cache[key] = (value, time.monotonic() + (0 if provisional else ttl_seconds))
     (_unconfirmed.add if unconfirmed else _unconfirmed.discard)(key)
     if not provisional:
-        _written[key] = next(_fetch_seq) if fence is None else fence
+        written_seq = next(_fetch_seq) if fence is None else fence
+        _written[key] = written_seq
+        if not unconfirmed and namespace == "list_chats" and key[2] == unread_total_decide.WINDOW_KEY:
+            _clear_get_chat_dirty(account_id, written_seq)
     _maintain(keep=key)
     return True
 
@@ -416,6 +474,8 @@ def invalidate(
     # Keep the locks so invalidating during a fetch preserves single-flight.
     keep_held = keep_held and _cells_hold()
     _fence_fetches(namespace, account_id, match)
+    if namespace == "get_chat":
+        _mark_get_chat_dirty(account_id, match)
     removed = 0
     hit = lambda key: key[0] == namespace and key[1] == account_id and (match is None or match(key[2]))  # noqa: E731
     if not keep_held:
@@ -498,6 +558,7 @@ def invalidate_account(account_id: str) -> int:
         _unconfirmed.discard(key)
     for key in [k for k in list(_held) if k[1] == account_id]:
         _held.pop(key, None)
+    _get_chat_dirty.pop(account_id, None)
     if to_drop:
         log.debug(
             "relay_cache.invalidate_account account=%s removed=%d",

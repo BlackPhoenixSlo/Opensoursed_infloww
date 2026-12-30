@@ -217,6 +217,9 @@ class Store:
                 log.error("sse ring %s: a frame published after close left no mark", self.path, exc_info=True)
             return False
 
+    def qsize(self) -> int:
+        return self._q.qsize()
+
     def wake(self) -> None:
         self._q.put(_WAKE)
 

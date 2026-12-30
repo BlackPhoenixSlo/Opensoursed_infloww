@@ -14,7 +14,7 @@ import {
   type AiFolder,
   type ApplyAiFoldersResult,
 } from "@/hooks/useVaultCache";
-import { mirrorThumbSrc } from "@/lib/mediaUrl";
+import { mirrorThumbSrc, thumbWidth } from "@/lib/mediaUrl";
 import { IfButton, IfHelp, IfLabel, IfLearn, IfModal, IfNativeSelect, IfSwitch } from "@/components/ui/infloww";
 import { Notice } from "@/components/vault/Notice";
 import { errText } from "@/lib/errText";
@@ -104,9 +104,10 @@ export function FolderCard({
           <figure key={it.media_id} className="m-0 w-[74px]">
             <div className="relative">
               <img
-                src={mirrorThumbSrc(accountId, it.media_id)}
+                src={mirrorThumbSrc(accountId, it.media_id, false, thumbWidth(74), "cover")}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 className="w-[74px] h-[74px] object-cover rounded border border-border"
               />
               <span className="absolute top-0 left-0 px-1 rounded-br bg-black/70 text-[12px] text-white tabular-nums">

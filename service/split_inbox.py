@@ -339,8 +339,8 @@ def without_count(body: dict, key: str) -> dict:
 
 def without_unread_total(body: dict) -> dict:
     values = body.get("values") or {}
-    narrowed = without_count(values, "unread_total")
-    return body if narrowed is values else {**body, "values": narrowed}
+    platform_has_total = values.get("unread_total") is not None
+    return {**body, "values": without_count(values, "unread_total")} if platform_has_total else body
 
 
 def narrow(chatter_id: str | None, frame: dict) -> dict | None:

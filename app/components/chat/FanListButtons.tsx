@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
 import { NotificationBell, type OpenNotificationFan } from "@/components/NotificationBell";
@@ -25,7 +25,7 @@ const PANEL = MP.ours.FanListButtons.panel;
 
 const BELL = { button: G.button, icon: G.buttonIcon, badge: G.notifBadge, panel: MP.ours.FanListButtons.notifPanel };
 
-export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
+export const FanListButtons = memo(function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   rowAccountIds: readonly string[];
   onOpenFan: OpenNotificationFan;
   onOpenOnlineFan: (tab: FanTab) => void;
@@ -111,4 +111,4 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
       </div>
     </div>
   );
-}
+});

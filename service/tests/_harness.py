@@ -29,6 +29,10 @@ def _schema_key() -> str:
     return schema_key(_SERVICE)
 
 
+def template_path() -> Path:
+    return Path(tempfile.gettempdir()) / f"chatterly_tpl_{_schema_key()}.db"
+
+
 def perf_path(path: Path) -> Path:
     from db.engine import perf_db_path
     return perf_db_path(f"sqlite:///{path}")
@@ -300,7 +304,7 @@ def _init_from_template(init_db, creator_links) -> None:
         asyncio.run(init_db())
         creator_links.install(os.environ["CHATTERLY_DB_URL"])
         return
-    tpl = Path(tempfile.gettempdir()) / f"chatterly_tpl_{_schema_key()}.db"
+    tpl = template_path()
     if _adopt_template(tpl):
         return
     lock_path = tpl.with_suffix(".lock")

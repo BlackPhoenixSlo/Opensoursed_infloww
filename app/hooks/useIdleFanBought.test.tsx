@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn() }, prefetchScreenBundle: vi.fn() }));
 
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
-import { BOUGHT_BUSY_MS, BOUGHT_OPEN_MS, BOUGHT_RETRY_MS, boughtTargets, useIdleFanBought, type OpenChat } from "@/hooks/useIdleFanBought";
+import { BOUGHT_ANSWERED_MS, BOUGHT_BUSY_MS, BOUGHT_OPEN_MS, BOUGHT_RETRY_MS, boughtTargets, useIdleFanBought, type OpenChat } from "@/hooks/useIdleFanBought";
 import { PREFETCH_QUIET_MS } from "@/lib/idle";
 import { relay } from "@/lib/relay";
 
@@ -163,6 +163,24 @@ describe("useIdleFanBought", () => {
     expect(checked()).toEqual([1]);
     await wait(20);
     expect(checked()).toEqual([1, 1]);
+  });
+
+  it.each([{ synced: true, cached: false }, { synced: false, cached: true }])("an answered chat is not asked again for a day (%o)", async (answer) => {
+    post.mockResolvedValue({ ...BOUGHT, ...answer, busy: false });
+    run(chat(1));
+    await wait(BOUGHT_OPEN_MS);
+    await wait(BOUGHT_ANSWERED_MS - 10);
+    expect(checked()).toEqual([1]);
+    await wait(20);
+    expect(checked()).toEqual([1, 1]);
+  });
+
+  it("keeps retrying a check the server says failed", async () => {
+    post.mockResolvedValue({ ...BOUGHT, synced: false, cached: false, busy: false });
+    run(chat(1));
+    await wait(BOUGHT_OPEN_MS);
+    await wait(BOUGHT_RETRY_MS * 2 + 10);
+    expect(checked()).toEqual([1, 1, 1]);
   });
 
   it("stops on unmount", async () => {

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { startTransition, Suspense, use, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { useThreadPin } from "@/components/chat/useThreadPin";
 import { mergeOlderPage, mergeTopPage, orderThread, prefetchChatMessages, selectMessages, useChatMessages } from "@/hooks/useChatMessages";
 import type { OFMessage, OFMessagesResp } from "@/lib/relay";
 import { THREAD_KEEP } from "@/lib/threadCache";
@@ -357,6 +358,149 @@ describe("useChatMessages load-older pager", () => {
     await act(async () => { await result.current.loadOlder(); });
     expect(relayGet).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["nothing older: exhausted, no OF read to learn it", false, 1],
+    ["more to load: an older page is read", true, 2],
+  ])("a mount that joins a press's read still in flight, whose head page says %s", async (_name, hasMore, reads) => {
+    const F = 46;
+    let land!: () => void;
+    relayGet.mockImplementation(() => new Promise((r) => { land = () => r(resp([msg(2), msg(1)], hasMore)); }));
+    void prefetchChatMessages(client, ACCT, F, { yieldOnOpen: false, user: true });
+    await waitFor(() => expect(relayGet).toHaveBeenCalledTimes(1));
+    const { result } = renderHook(
+      () => useChatMessages({ accountId: ACCT, fanId: F, prefetchWindowMs: 60_000 }), { wrapper },
+    );
+    expect(result.current.hasOlder).toBe(true);
+    await act(async () => { land(); });
+    await waitFor(() => expect(result.current).toMatchObject({ headSettled: true, hasOlder: hasMore }));
+    relayGet.mockResolvedValue(resp([], false));
+    await act(async () => { await result.current.loadOlder(); });
+    expect(relayGet).toHaveBeenCalledTimes(reads);
+  });
+
+  it("a short chat evicted and reopened from saved rows after it grew still loads older messages", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const F = 47;
+      relayGet.mockResolvedValue(resp([msg(2), msg(1)], false));
+      await prefetchChatMessages(client, ACCT, F, { staleTime: 60_000 });
+      client.removeQueries({ queryKey: ["messages", ACCT, F] });
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      client.setQueryData(["messages", ACCT, F], [msg(1), msg(2)], { updatedAt: 1 });
+      let land!: () => void;
+      relayGet.mockImplementation((url: string) => (url.includes("before_id=")
+        ? Promise.resolve(resp([msg(2), msg(1)], false))
+        : new Promise((r) => { land = () => r(resp([msg(4), msg(3)], true)); })));
+      const { result } = renderHook(
+        () => useChatMessages({ accountId: ACCT, fanId: F, prefetchWindowMs: 60_000 }), { wrapper },
+      );
+      expect(result.current.hasOlder).toBe(true);
+      await act(async () => { land(); });
+      await waitFor(() => expect(ids(result.current.data)).toContain("4"));
+      expect(result.current.hasOlder).toBe(true);
+      await act(async () => { await result.current.loadOlder(); });
+      expect(olderUrls()).toHaveLength(1);
+      expect(olderUrls()[0]).toContain("before_id=3");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a transition that never commits leaves the shown chat able to load older", async () => {
+    const F = 48;
+    relayGet.mockResolvedValue(resp([msg(2), msg(1)], true));
+    const never = new Promise<never>(() => {});
+    const { result, rerender } = renderHook(({ held }: { held: boolean }) => {
+      const chat = useChatMessages({ accountId: ACCT, fanId: F, prefetchWindowMs: 60_000 });
+      if (held) use(never);
+      return chat;
+    }, {
+      initialProps: { held: false },
+      wrapper: ({ children }: { children: ReactNode }) => wrapper({ children: <Suspense>{children}</Suspense> }),
+    });
+    await waitFor(() => expect(result.current).toMatchObject({ headSettled: true, hasOlder: true }));
+    relayGet.mockResolvedValue(resp([msg(2), msg(1)], false));
+    await prefetchChatMessages(new QueryClient(), ACCT, F);
+    await act(async () => { startTransition(() => rerender({ held: true })); });
+    expect(result.current.hasOlder).toBe(true);
+    await act(async () => { await result.current.loadOlder(); });
+    expect(olderUrls()).toHaveLength(1);
+  });
+});
+
+describe("a short chat reopened after its head page went stale, with the thread's own auto-load", () => {
+  const F = 49;
+  let result: ReturnType<typeof useChatMessages>;
+  function Thread() {
+    const chat = useChatMessages({ accountId: ACCT, fanId: F, prefetchWindowMs: 60_000 });
+    result = chat;
+    const messages = chat.data ?? [];
+    const { containerRef, topSentinelRef } = useThreadPin({
+      messages, hasOlder: chat.hasOlder, loadingOlder: chat.isLoadingOlder, olderFailed: chat.olderFailed,
+      headSettled: chat.headSettled, onLoadOlder: () => { void chat.loadOlder(); },
+    });
+    return <div ref={containerRef} data-testid="thread"><div ref={topSentinelRef} /></div>;
+  }
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  let land!: () => void;
+  const olderUrls = () => relayGet.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("before_id="));
+
+  async function reopen(now: number[]) {
+    relayGet.mockResolvedValue(resp([msg(2), msg(1)], false));
+    await prefetchChatMessages(client, ACCT, F, { staleTime: 60_000 });
+    client.removeQueries({ queryKey: ["messages", ACCT, F] });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    client.setQueryData(["messages", ACCT, F], [msg(1), msg(2)], { updatedAt: 1 });
+    relayGet.mockReset();
+    relayGet.mockImplementation((url: string) => {
+      const before = Number(/before_id=(\d+)/.exec(url)?.[1] ?? 0);
+      const older = now.filter((id) => !before || id < before);
+      const page = resp(older.slice(-3).reverse().map((id) => msg(id)), older.length > 3);
+      return before ? Promise.resolve(page) : new Promise((done) => { land = () => done(page); });
+    });
+    const view = render(<Thread />, { wrapper });
+    await flush();
+    return view;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", class {
+      private live = true;
+      constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() { void Promise.resolve().then(() => { if (this.live) this.cb([{ isIntersecting: true }]); }); }
+      disconnect() { this.live = false; }
+    });
+  });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it("it grew: waits for the new head page, then fills the gap", async () => {
+    await reopen([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(result).toMatchObject({ hasOlder: true, headSettled: false });
+    expect(olderUrls()).toEqual([]);
+    land();
+    await flush();
+    expect(ids(result.data)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+  });
+
+  it("it grew, and the chatter's pin is long released before the new head page lands: same", async () => {
+    await reopen([1, 2, 3, 4, 5, 6, 7, 8]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    await act(async () => { await result.loadOlder(); });
+    expect(olderUrls()).toEqual([]);
+    land();
+    await flush();
+    expect(ids(result.data)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+  });
+
+  it("nothing new: one OF read, the head page", async () => {
+    await reopen([1, 2]);
+    land();
+    await flush();
+    expect(result).toMatchObject({ hasOlder: false, headSettled: true });
+    expect(relayGet).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useChatMessages trim on leave", () => {
@@ -690,6 +834,31 @@ describe("prefetchChatMessages", () => {
     expect(calls.filter((u) => u.includes("before_id="))).toEqual([
       `/api/of/v2/chats/${FAN}/messages?limit=30&order=desc&before_id=100`,
     ]);
+  });
+
+  it("a stale head page whose re-read failed still cursors load-older from that page, not from the old block below the gap", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      client.setQueryData(KEY, [msg(1), msg(2)], { updatedAt: Date.now() - 120_000 });
+      relayGet.mockResolvedValue(resp([msg(101), msg(100)], true));
+      await prefetchChatMessages(client, ACCT, FAN, { staleTime: 60_000 });
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      relayGet.mockReset();
+      relayGet.mockImplementation((url: string) => (url.includes("before_id=")
+        ? Promise.resolve(resp([msg(99), msg(98)], true)) : Promise.reject(new Error("offline"))));
+      const { result } = renderHook(
+        () => useChatMessages({ accountId: ACCT, fanId: FAN, prefetchWindowMs: 60_000 }), { wrapper },
+      );
+      await waitFor(() => expect(client.getQueryState(KEY)).toMatchObject({ status: "error", fetchStatus: "idle" }));
+      expect(ids(result.current.data)).toEqual(["1", "2", "100", "101"]);
+      expect(result.current).toMatchObject({ headSettled: false, hasOlder: true });
+      await act(async () => { await result.current.loadOlder(); });
+      expect(relayGet.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("before_id="))).toEqual([
+        `/api/of/v2/chats/${FAN}/messages?limit=30&order=desc&before_id=100`,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("an inbox reopen inside UNREAD_WARM_REUSE_MS scrolls up from the unread warm's head page, not from the first open's deeper pages below the gap (fetch-diet 16)", async () => {

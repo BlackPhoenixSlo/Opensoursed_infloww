@@ -8,13 +8,17 @@ import { isOfHtml, ofPlainText } from "@/lib/ofRichText";
 import type { BubbleTranslationView } from "./bubbleTranslationView";
 import { OfRichText } from "./OfRichText";
 
+let dividerThisYearCache: Intl.DateTimeFormat | undefined;
+let dividerWithYearCache: Intl.DateTimeFormat | undefined;
+const dividerThisYear = () => (dividerThisYearCache ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }));
+const dividerWithYear = () => (dividerWithYearCache ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }));
+
 export function dateDividerLabel(iso: string, now: Date): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  if (localDateKey(iso) === localDateKey(now.toISOString())) return "Today";
-  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
-    ? { month: "short", day: "numeric" }
-    : { month: "short", day: "numeric", year: "numeric" });
+  const y = d.getFullYear();
+  if (y === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return "Today";
+  return (y === now.getFullYear() ? dividerThisYear() : dividerWithYear()).format(d);
 }
 
 export interface RunLabel {
@@ -38,8 +42,12 @@ export function messageRuns(messages: OFMessage[], ownerUserId: number | string 
 function runKey(m: OFMessage, ownerUserId: number | string | null, label: RunLabel): string {
   const side = (m._tempId ?? 0) < 0 ? "right" : resolveSide(m, ownerUserId);
   const d = new Date(m.createdAt ?? "");
-  const minute = Number.isNaN(d.getTime()) ? "" : `${localDateKey(m.createdAt!)}-${d.getHours()}-${d.getMinutes()}`;
-  return JSON.stringify([side, minute, label.sentBy, !!label.unattributed, side === "right" ? label.receipt : null]);
+  const minute = Number.isNaN(d.getTime())
+    ? ""
+    : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}-${d.getMinutes()}`;
+  const by = label.sentBy == null ? "" : `1:${label.sentBy}`;
+  const receipt = side === "right" ? (label.receipt ?? "") : "";
+  return `${side}\0${minute}\0${by}\0${label.unattributed ? "1" : "0"}\0${receipt}`;
 }
 
 export function QuoteCard({
@@ -105,14 +113,15 @@ export function TranslatableText({
   lead?: ReactNode;
   textClassName?: string;
 }) {
-  const original = ofPlainText(raw);
   const line = (body: ReactNode) => (
     <span className="inline-flex flex-wrap items-baseline gap-1.5 align-baseline">{lead}{body}</span>
   );
-  if (translation.kind === "shown" && !translation.partial && hideOriginal) return line(<span className={textClassName} title={original}>{translation.text}</span>);
+  if (translation.kind === "shown" && !translation.partial && hideOriginal) {
+    return line(<span className={textClassName} title={ofPlainText(raw)}>{translation.text}</span>);
+  }
   const text = line(isOfHtml(raw)
     ? <OfRichText raw={raw} className={textClassName} />
-    : <span className={textClassName}>{original}</span>);
+    : <span className={textClassName}>{ofPlainText(raw)}</span>);
   if (translation.kind !== "shown" && translation.kind !== "pending") return text;
   const box = cn(MP.ours.MessageList.translation, side === "right" ? "bg-black/20" : "bg-black/25");
   return (

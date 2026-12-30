@@ -5,6 +5,10 @@ import {
   QueryClient,
   QueryClientProvider,
   IsRestoringProvider,
+  type DefaultError,
+  type DefaultedQueryObserverOptions,
+  type QueryKey,
+  type QueryObserverOptions,
 } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { useEffect, useMemo, useState } from "react";
@@ -33,6 +37,71 @@ import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } fro
 const CACHE_BUSTER = "v3.6";
 const PERSIST_MAX_AGE = 24 * 60 * 60 * 1000;
 const LAST_GOOD_GC_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_GC_MS = 15 * 60 * 1000;
+const GC_SWEEP_MS = 60_000;
+
+const SWEEP_TTL = Symbol("sweepGcTime");
+type SweptOpt<T> = T & { [SWEEP_TTL]?: number };
+type SweepCtrl = { usedAt: (q: { queryHash: string; state: { dataUpdatedAt: number } }) => number; setPaused: (p: boolean) => void };
+const sweepControls = new WeakMap<QueryClient, SweepCtrl>();
+
+export function effectiveGcTime(qc: QueryClient, queryKey: readonly unknown[]): number {
+  const opts = qc.defaultQueryOptions({ queryKey }) as SweptOpt<{ gcTime?: number }>;
+  return opts[SWEEP_TTL] ?? opts.gcTime ?? DEFAULT_GC_MS;
+}
+
+class SweptQueryClient extends QueryClient {
+  override defaultQueryOptions<T = unknown, E = DefaultError, D = T, QD = T, K extends QueryKey = QueryKey, P = never>(
+    options: QueryObserverOptions<T, E, D, QD, K, P> | DefaultedQueryObserverOptions<T, E, D, QD, K>,
+  ): DefaultedQueryObserverOptions<T, E, D, QD, K> {
+    const r = super.defaultQueryOptions(options) as SweptOpt<DefaultedQueryObserverOptions<T, E, D, QD, K>>;
+    if (SWEEP_TTL in r) return r;
+    const gc = r.gcTime;
+    if (typeof gc === "number" && Number.isFinite(gc) && gc > 0) return Object.assign({ ...r, gcTime: Infinity }, { [SWEEP_TTL]: gc });
+    return gc === Infinity ? Object.assign({ ...r }, { [SWEEP_TTL]: Infinity }) : r;
+  }
+}
+
+function attachGcSweep(qc: QueryClient): SweepCtrl {
+  const cache = qc.getQueryCache();
+  const lastUsed = new Map<string, number>();
+  const ttlByHash = new Map<string, number>();
+  const addedAt = new Map<string, number>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let paused = false;
+  const hasFinite = () => cache.getAll().some((q) => ttlByHash.get(q.queryHash) !== Infinity);
+  const disarm = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const arm = () => { if (!paused && timer === null && hasFinite()) timer = setTimeout(sweep, GC_SWEEP_MS); };
+  const sweep = () => {
+    timer = null;
+    if (paused) return;
+    const now = Date.now();
+    for (const q of cache.getAll()) {
+      if (q.getObserversCount() > 0 || q.state.fetchStatus !== "idle") continue;
+      const ttl = ttlByHash.get(q.queryHash) ?? DEFAULT_GC_MS;
+      if (Number.isFinite(ttl) && now - Math.max(lastUsed.get(q.queryHash) ?? 0, addedAt.get(q.queryHash) ?? 0) >= ttl) cache.remove(q);
+    }
+    arm();
+  };
+  cache.subscribe((ev) => {
+    const hash = ev.query.queryHash;
+    if (ev.type === "removed") {
+      lastUsed.delete(hash);
+      ttlByHash.delete(hash);
+      addedAt.delete(hash);
+      if (!hasFinite()) disarm();
+      return;
+    }
+    if (ev.type === "added") addedAt.set(hash, Date.now());
+    const next = (ev.query.options as SweptOpt<typeof ev.query.options>)[SWEEP_TTL];
+    if (typeof next === "number" && next > (ttlByHash.get(hash) ?? -1)) ttlByHash.set(hash, next);
+    if (ev.type === "observerAdded" || ev.type === "observerRemoved" || ev.type === "updated"
+      || (ev.type === "added" && ev.query.state.dataUpdatedAt === 0)) lastUsed.set(hash, Date.now());
+    if (!hasFinite()) disarm();
+    else arm();
+  });
+  return { usedAt: (q) => lastUsed.get(q.queryHash) ?? q.state.dataUpdatedAt, setPaused: (p) => { paused = p; if (p) disarm(); else arm(); } };
+}
 
 function DropWatcherScope() {
   const watchers = useWatcherAccounts();
@@ -42,12 +111,12 @@ function DropWatcherScope() {
 }
 
 export function createAppQueryClient(): QueryClient {
-  const qc = new QueryClient({
+  const qc = new SweptQueryClient({
     defaultOptions: {
       queries: {
         // chatters re-open tabs across days; per-query overrides where freshness matters
         staleTime: 3 * 24 * 60 * 60 * 1000,
-        gcTime:    15 * 60 * 1000,
+        gcTime:    DEFAULT_GC_MS,
         refetchOnWindowFocus: false,
         retry: queryRetry,
       },
@@ -56,6 +125,7 @@ export function createAppQueryClient(): QueryClient {
       },
     },
   });
+  sweepControls.set(qc, attachGcSweep(qc));
   qc.setQueryDefaults(["chats"], { retry: chatListRetry, gcTime: PER_QUERY_MAX_IDLE_MS });
   qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay, gcTime: LAST_GOOD_GC_MS });
   qc.setQueryDefaults(["accounts"], { gcTime: PER_QUERY_MAX_IDLE_MS });
@@ -105,24 +175,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
-    const lastUsed = new Map<string, number>();
-    const queryCache = queryClient.getQueryCache();
-    for (const q of queryCache.getAll()) {
-      lastUsed.set(q.queryHash, q.state.dataUpdatedAt || Date.now());
-    }
-    const unsubLastUsed = queryCache.subscribe((event) => {
-      // observerAdded = read from cache (dataUpdatedAt does not bump on reads), updated = fetch/set
-      if (event.type === "observerAdded" || event.type === "updated") {
-        lastUsed.set(event.query.queryHash, Date.now());
-      } else if (event.type === "removed") {
-        lastUsed.delete(event.query.queryHash);
-      }
-    });
-
+    const ctrl = sweepControls.get(queryClient);
+    ctrl?.setPaused(false);
     // the old localStorage copy could pin the origin at its ~5MB quota and starve every other localStorage write
     try { window.localStorage.removeItem(LEGACY_LOCALSTORAGE_KEY); } catch { }
-    const usedAt = (q: { queryHash: string; state: { dataUpdatedAt: number } }) =>
-      lastUsed.get(q.queryHash) ?? q.state.dataUpdatedAt;
+    const usedAt = ctrl?.usedAt ?? ((q: { queryHash: string; state: { dataUpdatedAt: number } }) => q.state.dataUpdatedAt);
     const unsubBounds = attachRqBounds(queryClient, usedAt);
     const [unsubscribe, restorePromise] = persistQueryClientLazily({
       queryClient,
@@ -138,8 +195,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     };
     restorePromise.then(restored, restored);
     return () => {
+      ctrl?.setPaused(true);
       unsubBounds();
-      unsubLastUsed();
       unsubscribe();
     };
   }, [queryClient]);

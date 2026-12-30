@@ -119,7 +119,7 @@ def _db_pool_unbounded_overflow() -> None:
 
     from sqlalchemy.pool import AsyncAdaptedQueuePool
 
-    import db.engine  # noqa: F401 — the package re-exports `engine` over the module name
+    import db.engine  # noqa: F401
     pool = sys.modules["db.engine"].engine.sync_engine.pool
     if "_queue" in pool._pool.__dict__ or pool.checkedout() or pool.checkedin():
         raise SystemExit("slop: db-pool-unbounded-overflow must be applied before the first DB session")

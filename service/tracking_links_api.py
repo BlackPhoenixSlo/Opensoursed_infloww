@@ -24,6 +24,7 @@ import click_classify
 import public_links
 import token_bucket
 import turnstile
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from db.engine import get_session
 from db.models import TrackingClick, TrackingLink
@@ -269,8 +270,9 @@ class _CreateBody(BaseModel):
 
 
 @router.post("/admin/tracking-links")
-async def create_tracking_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
+async def create_tracking_link(request: Request, body: _CreateBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(422, "name is required")
@@ -312,12 +314,13 @@ class _PatchBody(BaseModel):
 
 
 @router.patch("/admin/tracking-links/{link_id}")
-async def patch_tracking_link(link_id: int, body: _PatchBody = Body(...)) -> dict[str, Any]:
+async def patch_tracking_link(link_id: int, request: Request, body: _PatchBody = Body(...)) -> dict[str, Any]:
     async with get_session() as s:
         row = await s.get(TrackingLink, link_id)
         if row is None:
             raise HTTPException(404, "tracking link not found")
         assert_account_owned(row.account_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         row.bot_check = body.bot_check
         await s.flush()
         out = _serialize(row)
@@ -326,12 +329,13 @@ async def patch_tracking_link(link_id: int, body: _PatchBody = Body(...)) -> dic
 
 
 @router.delete("/admin/tracking-links/{link_id}")
-async def delete_tracking_link(link_id: int) -> dict[str, Any]:
+async def delete_tracking_link(link_id: int, request: Request) -> dict[str, Any]:
     async with get_session() as s:
         row = await s.get(TrackingLink, link_id)
         if row is None:
             raise HTTPException(404, "tracking link not found")
         assert_account_owned(row.account_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         slug, account_id = row.slug, row.account_id
         await s.delete(row)
     await public_links.release("slug", slug, account_id)

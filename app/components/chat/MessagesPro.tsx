@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentProps } from "react";
 import { useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -47,7 +47,7 @@ import { accountPlatform } from "@/lib/platformTable";
 import { cn } from "@/lib/utils";
 import { afterDelayThenIdle } from "@/lib/idle";
 import { nextUnread } from "@/lib/chatUnread";
-import { relay, setRelayFocus, type OFChatItem } from "@/lib/relay";
+import { relay, setRelayFocus, type FanRecord, type OFChatItem } from "@/lib/relay";
 import { deepLinkChat } from "@/lib/deepLinkChat";
 import { sameUserId, type FanId } from "@/lib/fanId";
 
@@ -98,18 +98,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     setRelayFocus(focusAccountId);
     return () => setRelayFocus(null);
   }, [focusAccountId]);
-
-  const arrivalFanQ = useFan(deepLink?.accountId ?? null, deepLink?.fanId ?? null);
-  const arrivalHasIdentity = !!(arrivalFanQ.data?.of_display_name || arrivalFanQ.data?.of_username);
-  const profileQ = useQuery({
-    ...ofUserNameQuery(deepLink?.accountId ?? "", deepLink?.fanId ?? ""),
-    enabled: !!deepLink && arrivalFanQ.isFetched && !arrivalHasIdentity && rowCan(accountRows(deepLink.accountId), "fan_profile") === true,
-    refetchOnWindowFocus: false,
-  });
-  const arrivalChat = useMemo(
-    () => arrival && deepLinkChat(arrival, profileQ.data, arrivalFanQ.data),
-    [arrival, profileQ.data, arrivalFanQ.data],
-  );
 
   const warmDrawer = useCallback((accountId: string, fanId: FanId) => {
     const row = accountRows(accountId);
@@ -363,10 +351,12 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             compact
             className="flex-1 min-w-0 h-full"
           >
-            <LazyChatSurface
+            <ArrivalChatSurface
+              arrival={arrival}
+              canProfile={!!arrival && rowCan(accountRows(arrival.accountId), "fan_profile") === true}
               accountId={selected.accountId}
               fanId={selected.fanId}
-              chat={arrivalChat || selected.chat}
+              fallbackChat={selected.chat}
               insightsOpenAtStart={!arrival}
               pressHold={pressHold}
               prefetchWindowMs={UNREAD_WARM_REUSE_MS}
@@ -381,6 +371,72 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     </InflowwPalette>
   );
 }
+
+function pickArrivalFan(fan: FanRecord) {
+  return {
+    of_display_name: fan.of_display_name,
+    of_username: fan.of_username,
+    custom_nickname: fan.custom_nickname,
+    avatar_url: fan.avatar_url,
+  };
+}
+
+function pickArrivalProfile(profile: OFUserName | null) {
+  if (!profile) return null;
+  return {
+    id: profile.id,
+    name: profile.name,
+    username: profile.username,
+    avatar: profile.avatar ?? null,
+    customNickname: profile.customNickname ?? null,
+  };
+}
+
+function sameDeepLinkChat(a: OFChatItem, b: OFChatItem): boolean {
+  return a.__accountId === b.__accountId
+    && a.withUser.id === b.withUser.id
+    && a.withUser.name === b.withUser.name
+    && a.withUser.username === b.withUser.username
+    && a.withUser.avatar === b.withUser.avatar
+    && a.withUser.customNickname === b.withUser.customNickname;
+}
+
+const ArrivalChatSurface = memo(function ArrivalChatSurface({
+  arrival,
+  canProfile,
+  fallbackChat,
+  ...props
+}: Omit<ComponentProps<typeof LazyChatSurface>, "chat"> & {
+  arrival: MessagesProDeepLink | undefined;
+  canProfile: boolean;
+  fallbackChat: OFChatItem;
+}) {
+  const arrivalFanQ = useFan(arrival?.accountId ?? null, arrival?.fanId ?? null, {
+    subscribed: !!arrival,
+    select: pickArrivalFan,
+  });
+  const arrivalHasIdentity = !!(arrivalFanQ.data?.of_display_name || arrivalFanQ.data?.of_username);
+  const profileQ = useQuery({
+    ...ofUserNameQuery(arrival?.accountId ?? "", arrival?.fanId ?? ""),
+    enabled: !!arrival && arrivalFanQ.isFetched && !arrivalHasIdentity && canProfile,
+    subscribed: !!arrival,
+    refetchOnWindowFocus: false,
+    select: pickArrivalProfile,
+  });
+  const arrivalChatRef = useRef<OFChatItem | null>(null);
+  const chat = useMemo(() => {
+    if (!arrival) {
+      arrivalChatRef.current = null;
+      return fallbackChat;
+    }
+    const next = deepLinkChat(arrival, profileQ.data, arrivalFanQ.data);
+    const prev = arrivalChatRef.current;
+    if (prev && sameDeepLinkChat(prev, next)) return prev;
+    arrivalChatRef.current = next;
+    return next;
+  }, [arrival, profileQ.data, arrivalFanQ.data, fallbackChat]);
+  return <LazyChatSurface {...props} chat={chat} />;
+});
 
 function stripSearchParam(name: string) {
   setSearchParam(name, null);

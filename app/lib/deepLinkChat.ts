@@ -10,7 +10,7 @@ export interface DeepLinkTarget {
 export function deepLinkChat(
   link: DeepLinkTarget,
   profile: OFUserMini | null | undefined,
-  fan?: FanRecord,
+  fan?: Pick<FanRecord, "of_display_name" | "of_username" | "custom_nickname" | "avatar_url">,
   fallbackName?: string,
 ): OFChatItem {
   return {

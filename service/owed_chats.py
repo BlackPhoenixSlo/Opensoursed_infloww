@@ -43,18 +43,26 @@ def owed_filter(stmt, now: datetime):
     )
 
 
-async def owed_counts(account_id: str, split: dict[str, Any] | None = None) -> tuple[int, dict[int, int]]:
-    import split_inbox
-    from db.engine import get_session
-    group = split_inbox.group_sql(Chat.fan_id, split) if split is not None else None
-    cols = (group.label("g"), func.count()) if group is not None else (func.count(),)
-    now, recent = datetime.utcnow(), aliased(Message)
-    q = owed_filter(select(*cols).select_from(Chat).where(
+def _owed_of(stmt, account_id: str, now: datetime):
+    recent = aliased(Message)
+    return owed_filter(stmt.select_from(Chat).where(
         Chat.account_id == str(account_id),
         Chat.fan_id.in_(select(recent.fan_id).where(
             recent.account_id == str(account_id), recent.direction == "in",
             recent.created_at >= now - OWED_WINDOW - RECENT_IN_SLACK)),
     ), now)
+
+
+def owed_fans_stmt(account_id: str, now: datetime):
+    return _owed_of(select(Chat.fan_id), account_id, now)
+
+
+async def owed_counts(account_id: str, split: dict[str, Any] | None = None) -> tuple[int, dict[int, int]]:
+    import split_inbox
+    from db.engine import get_session
+    group = split_inbox.group_sql(Chat.fan_id, split) if split is not None else None
+    cols = (group.label("g"), func.count()) if group is not None else (func.count(),)
+    q = _owed_of(select(*cols), account_id, datetime.utcnow())
     if group is not None:
         q = q.group_by("g")
     async with get_session() as s:

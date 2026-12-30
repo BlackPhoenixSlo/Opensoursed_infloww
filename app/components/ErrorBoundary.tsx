@@ -3,7 +3,7 @@
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
-import { flushChatDrafts } from "@/lib/chatDrafts";
+import { flushLoadedChatDrafts as flushChatDrafts } from "@/lib/chatDraftFlush";
 import { reloadOnStaleChunk } from "@/lib/chunkReload";
 import { reportError } from "@/lib/errorReporter";
 import { reloadHeld } from "@/lib/staleTab";

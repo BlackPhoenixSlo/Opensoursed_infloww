@@ -1,7 +1,7 @@
 import { beforeAll, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { DeployNotice, prePopupMod } from "@/components/DeployNotice";
+import { DeployNotice, prePopupMod, updateEpisodeMod } from "@/components/DeployNotice";
 import { UpdatingBanner } from "@/components/UpdatingBanner";
 import { resetVisibleWaitForTests } from "@/hooks/useVisibleWait";
 import { dispatchDeployNotice, fromFrame } from "@/lib/deployNotice";
@@ -238,4 +238,29 @@ it("a pop-up file that stalls falls back to the countdown banner after 4 s", asy
     expect(screen.queryByRole("dialog")).toBeNull();
     return until;
   });
+});
+
+it("done state Reload calls episodeFlush when useUpdateEpisode is loaded", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NEXT_PUBLIC_BUILD_ID", "old");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "new" })));
+  const mod = await updateEpisodeMod.preload();
+  const flush = vi.spyOn(mod, "episodeFlush");
+  const until = Date.now() + 5_000;
+  try {
+    render(<DeployNotice />);
+    const now = Date.now() / 1000;
+    act(() => feed.notice({ deploy_notice: { deadline_ts: now + 5, set_at: now, linger_s: 30 } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(flush).toHaveBeenCalledTimes(1);
+  } finally {
+    flush.mockRestore();
+    cleanup();
+    dispatchDeployNotice({ type: "expire", until });
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  }
 });

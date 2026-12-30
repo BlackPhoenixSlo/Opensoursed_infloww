@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  explicitFans, filtersOf, intList, MASS_AUDIENCE_KEYS, massReaches, onlineWithoutList, ppvPrice,
+  explicitFans, filtersOf, intList, massReaches, onlineWithoutList, ppvPrice,
   sendAdvice, sendGap, truthy, type Kind, type SendGap,
 } from "@/components/compose/payloadRules";
 
@@ -22,9 +22,6 @@ describe("readers", () => {
 });
 
 describe("massReaches (the backend's empty_audience, statically)", () => {
-  it("iterates exactly the audience keys the help line names", () => {
-    expect(MASS_AUDIENCE_KEYS).toEqual(["user_lists", "included_users", "list_ids", "filters", "recent_chat_hours", "unread_limit"]);
-  });
   it.each<[string, Record<string, unknown>, boolean]>([
     ["nothing", { text: "a" }, false],
     ["user_lists", { user_lists: ["fans"] }, true],

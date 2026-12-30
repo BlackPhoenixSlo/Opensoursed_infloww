@@ -87,7 +87,7 @@ def view(aid: str, inputs: Inputs, knobs: Knobs) -> dict[str, Any]:
 
 
 def _compared(v: Mapping[str, Any]) -> tuple:
-    slots = {k: {f: x for f, x in s.items() if f != "at"} if isinstance(s, Mapping) else s
+    slots = {k: {f: x for f, x in s.items() if f not in ("at", "amber_at")} if isinstance(s, Mapping) else s
              for k, s in (v.get("values") or {}).items()}
     return v.get("cycle_s"), v.get("live"), slots
 

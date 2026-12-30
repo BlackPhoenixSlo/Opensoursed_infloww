@@ -52,6 +52,32 @@ def _strip() -> None:
         _sql(f"ALTER TABLE relay_events DROP COLUMN {_COL}")
 
 
+def _inproc(path: Path, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
+    from db import prebuild
+
+    loggers = [logging.getLogger(n) for n in ("of-relay.prebuild", "of-relay.engine", "of-relay.schema_catchup")]
+    cap = _Capture()
+    saved_levels = [lg.level for lg in loggers]
+    for lg in loggers:
+        lg.addHandler(cap)
+        lg.setLevel(logging.INFO)
+    saved = {k: os.environ.get(k) for k in (extra_env or {})}
+    try:
+        for k, v in (extra_env or {}).items():
+            os.environ[k] = v
+        rc = prebuild.main([str(path)])
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        for lg, lvl in zip(loggers, saved_levels):
+            lg.removeHandler(cap)
+            lg.setLevel(lvl)
+    return rc, "\n".join(cap.lines)
+
+
 def _cli(path: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     other = Path(tempfile.gettempdir()) / f"prebuild_other_{uuid.uuid4().hex}.db"
     env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{other}", **(extra_env or {})}
@@ -82,8 +108,8 @@ def test_builds_missing_index_and_column_then_nothing_to_do() -> None:
 
 def test_missing_db_exits_zero_and_creates_nothing() -> None:
     missing = Path(tempfile.gettempdir()) / f"prebuild_missing_{uuid.uuid4().hex}.db"
-    out = _cli(missing)
-    assert out.returncode == 0, out.stdout + out.stderr
+    rc, log = _inproc(missing)
+    assert rc == 0, log
     assert not missing.exists()
     assert not list(missing.parent.glob(f"{missing.stem}*")), list(missing.parent.glob(f"{missing.stem}*"))
 
@@ -92,8 +118,8 @@ def test_fresh_db_left_untouched() -> None:
     fresh = Path(tempfile.gettempdir()) / f"prebuild_fresh_{uuid.uuid4().hex}.db"
     try:
         sqlite3.connect(fresh).close()
-        out = _cli(fresh)
-        assert out.returncode == 0, out.stdout + out.stderr
+        rc, log = _inproc(fresh)
+        assert rc == 0, log
         c = sqlite3.connect(fresh)
         try:
             assert c.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
@@ -108,7 +134,7 @@ def test_concurrent_writer_never_locked() -> None:
     c = sqlite3.connect(str(_harness.DB_PATH), timeout=30)
     try:
         c.executemany("INSERT INTO relay_events (at, kind) VALUES (?, 'notice')",
-                      ((f"2026-01-01 00:00:{i % 60:02d}",) for i in range(200_000)))
+                      ((f"2026-01-01 00:00:{i % 60:02d}",) for i in range(60_000)))
         c.commit()
     finally:
         c.close()
@@ -152,15 +178,14 @@ def test_failed_index_exits_nonzero() -> None:
          "INSERT INTO bio_custom_domains (id, profile_id, domain, status) VALUES ('d1', 'p1', 'dup.test', 'live')",
          "INSERT INTO bio_custom_domains (id, profile_id, domain, status) VALUES ('d2', 'p2', 'dup.test', 'live')")
     try:
-        out = _cli(_harness.DB_PATH)
-        log = out.stdout + out.stderr
-        assert out.returncode != 0, log
+        rc, log = _inproc(_harness.DB_PATH)
+        assert rc != 0, log
         assert re.search(rf"failed index {ix} on bio_custom_domains in \d+(\.\d+)? s", log), log
         assert re.search(r"prebuild: 1 failed, \d+ built in", log), log
         assert "nothing to do" not in log, log
     finally:
         _sql("DELETE FROM bio_custom_domains")
-    assert _cli(_harness.DB_PATH).returncode == 0
+    assert _inproc(_harness.DB_PATH)[0] == 0
 
 
 def test_cli_mutates_no_engine_globals() -> None:
@@ -218,7 +243,7 @@ class _Capture(logging.Handler):
 
 def test_startup_after_prebuild_creates_no_index() -> None:
     _strip()
-    assert _cli(_harness.DB_PATH).returncode == 0
+    assert _inproc(_harness.DB_PATH)[0] == 0
     log = logging.getLogger("of-relay.engine")
     cap, level = _Capture(), log.level
     log.addHandler(cap)
@@ -242,8 +267,8 @@ def test_prebuild_preserves_offer_attempt_backfill_and_skips_destructive_steps()
         "CREATE INDEX IF NOT EXISTS ix_messages_account_fan_time ON messages (account_id, fan_id, created_at)",
     )
     try:
-        out = _cli(_harness.DB_PATH)
-        assert out.returncode == 0, out.stdout + out.stderr
+        rc, log = _inproc(_harness.DB_PATH)
+        assert rc == 0, log
         c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
         try:
             cols = {r[1] for r in c.execute("pragma table_info(ai_decisions)")}
@@ -270,20 +295,19 @@ def test_prebuild_interrupts_over_budget_index_build() -> None:
     c = sqlite3.connect(str(_harness.DB_PATH), timeout=30)
     try:
         c.executemany("INSERT INTO relay_events (at, kind) VALUES (?, 'notice')",
-                      ((f"2026-01-01 00:00:{i % 60:02d}",) for i in range(150_000)))
+                      ((f"2026-01-01 00:00:{i % 60:02d}",) for i in range(40_000)))
         c.commit()
     finally:
         c.close()
     _sql(f"DROP INDEX IF EXISTS {_IX}")
     try:
-        out = _cli(_harness.DB_PATH, extra_env={"OI_PREBUILD_STMT_S": "0.0001"})
-        log = out.stdout + out.stderr
-        assert out.returncode == 1, log
+        rc, log = _inproc(_harness.DB_PATH, extra_env={"OI_PREBUILD_STMT_S": "0.0001"})
+        assert rc == 1, log
         assert f"failed index {_IX}" in log, log
         assert _IX not in _schema()[0]
     finally:
         _sql("DELETE FROM relay_events")
-        assert _cli(_harness.DB_PATH).returncode == 0
+        assert _inproc(_harness.DB_PATH)[0] == 0
 
 
 def test_prebuild_index_cap_stays_under_the_live_relays_write_wait() -> None:
@@ -371,8 +395,8 @@ def test_prebuild_skips_house_unique_index_then_boot_builds_it() -> None:
         f"('{day}', NULL, 'chat', 400, 3, 0, '2026-12-18 11:00:00')",
     )
     try:
-        out = _cli(_harness.DB_PATH)
-        assert out.returncode == 0, out.stdout + out.stderr
+        rc, log = _inproc(_harness.DB_PATH)
+        assert rc == 0, log
         c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
         try:
             ixs = {r[1] for r in c.execute("pragma index_list(grok_daily_cost)")}

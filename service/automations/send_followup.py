@@ -37,7 +37,6 @@ from .welcome_compose import (
     _slot_image_id,
     _time_activity,
 )
-from ._daylog import slot_key as _slot_key
 from .send_followup_decide import (
     _COOLING, _STEP_THRESHOLDS_H, Complete, Cooldown, Effect, Entry, Resume, Save, Seen, Send, Sent, Tick,
     Wait, _resolve_step_thresholds, decide,
@@ -412,71 +411,6 @@ async def attempt_saved(account_id: str, fan_id: int, mass_run_id: int | None,
     return any(parse_iso(str(v)) == since for v in (sent.values() if isinstance(sent, dict) else ()))
 
 
-async def preview_compose(
-    account_id: str, *, fan_id: int | None = None, test_name: str | None = None,
-    step: int | None = None, model: str | None = None,
-) -> dict:
-    cfg = await _load_ai_config(account_id)
-    strip_emoji_on = await load_strip_emojis(account_id)
-    hour = _model_hour(cfg.get("tz_hours"))
-    tod, activity = _time_activity(hour, cfg.get("time_activities") or {})
-    clock = _model_clock(cfg.get("tz_hours"))
-
-    try:
-        step = int(step) if step is not None else 1
-    except (TypeError, ValueError):
-        step = 1
-    step = min(3, max(1, step))
-
-    name = (test_name or "").strip()
-    bio = ""
-    fan_lang = None
-    if fan_id is not None:
-        async with get_session() as s:
-            row = (await s.execute(
-                select(Fan.of_display_name, Fan.real_name, Fan.generated_nickname, Fan.custom_nickname,
-                       Fan.nickname_for_bot, Fan.home_country, Fan.home_city, Fan.language).where(
-                    Fan.account_id == str(account_id),
-                    Fan.fan_id == int(fan_id),
-                )
-            )).first()
-        if row and not name:
-            name = resolve_fan_name(row)
-        fan_lang = row.language if row else None
-        bio = (await _load_bios(account_id, [int(fan_id)])).get(int(fan_id), "")
-
-    lang = _language.resolve_language(await _language.load_account_language(account_id), fan_lang)
-    silence_hours = float(_STEP_THRESHOLDS_H[step])
-    model = model or await resolve_model(account_id, _PURPOSE, None)
-    res = await llm_client.chat(
-        model=model,
-        messages=[
-            {"role": "system", "content": _compose_system(
-                cfg, tod, activity, clock, name, bio, lang,
-                platforms.prompt_label(account_id))},
-            {"role": "user", "content": _compose_user(
-                step, name, silence_hours,
-                fan_address(cfg))},
-        ],
-        purpose=_PURPOSE,
-        account_id=account_id,
-        fan_id=int(fan_id) if fan_id is not None else 0,
-        temperature=_TEMPERATURE,
-    )
-    fid_num = int(fan_id) if fan_id is not None else 0
-    restrict_lang = "en" if platforms.of_word_list(account_id) else None
-    voice_blocks = await load_voice_blocks(account_id)
-    banned_words, banned_mode = await load_banned_words(account_id)
-    text = await _shape_followup_draft(
-        getattr(res, "content", "") or "",
-        account_id=account_id, fan_id=fid_num, fan_name=name, fan_lang=lang,
-        strip_emoji_on=strip_emoji_on, restrict_lang=restrict_lang,
-        voice_blocks=voice_blocks, banned_words=banned_words, banned_mode=banned_mode,
-    ) or ""
-    return {"text": text, "image": _slot_image_id(cfg, hour),
-            "name": name, "slot": _slot_key(hour), "step": step}
-
-
 async def _shape_followup_draft(
     raw_in: str, *, account_id: str, fan_id: int, fan_name: str, fan_lang: str,
     strip_emoji_on: bool, restrict_lang: str | None, voice_blocks,
@@ -606,6 +540,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     from fan_reply_control import stopped_fans
     reply_stopped = await stopped_fans(account_id, [f["fan_id"] for f in eligible]) if eligible else set()
+
+    async def _raced_before_wire(fid: int, pre_out: datetime | None, fresh: dict) -> bool:
+        nonlocal skipped_cooldown
+        if await ax.fan_on_cooldown(account_id, fid):
+            skipped_cooldown += 1
+            return True
+        if fid in await stopped_fans(account_id, (fid,)):
+            return True
+        return fresh["out"] is not None and (pre_out is None or fresh["out"] > pre_out)
     pending_saves: dict[int, Entry] = {}
     try:
         for fan in eligible:
@@ -640,6 +583,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 skipped_locked += 1
                 continue
             sent_ok = False
+            pre_out = times["out"]
             try:
                 if pending_saves:
                     await _save_entries_batch(account_id, pending_saves, now)
@@ -695,7 +639,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
                 # msg_times predates the loop and the generate takes minutes: re-read so a fan who just wrote goes to reply_cooldown.
                 fresh = await _load_fan_message_times(account_id, fid)
-                e, effects = decide(e, Seen(now, fresh["in"], fresh["out"], fid in guard_ids),
+                if await _raced_before_wire(fid, pre_out, fresh):
+                    continue
+                e, effects = decide(e, Seen(datetime.utcnow(), fresh["in"], fresh["out"], fid in guard_ids),
                                     thresholds)
                 due = await _perform(fid, e, effects)
                 if due is None:
@@ -726,7 +672,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     # The send-once marker is committed before OF can take anything; the DM-rate wait stays outside it.
                     await dm_rate.turn(account_id)
                     fresh = await _load_fan_message_times(account_id, fid)
-                    e, effects = decide(e, Seen(now, fresh["in"], fresh["out"], fid in guard_ids), thresholds)
+                    if await _raced_before_wire(fid, pre_out, fresh):
+                        dm_rate.release(account_id)
+                        continue
+                    e, effects = decide(e, Seen(datetime.utcnow(), fresh["in"], fresh["out"], fid in guard_ids), thresholds)
                     due = await _perform(fid, e, effects)
                     if due is None:
                         dm_rate.release(account_id)
@@ -801,7 +750,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                         log.warning("send_followup cooldown set failed account=%s fan=%s",
                                     account_id, fid, exc_info=True)
                 else:
-                    await ax.release_fan_lease(account_id, fid)
+                    await ax.release_fan_lease(account_id, fid, holder="send_followup")
     finally:
         if pending_saves and not slot_lost:
             await _save_entries_batch(account_id, pending_saves, now)

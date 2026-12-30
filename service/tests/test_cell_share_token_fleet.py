@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
@@ -114,12 +115,14 @@ def _ask(port: int, method: str, path: str, headers: dict | None = None, body: d
 
 def _env(work: Path, sid: str, role: str, placement: Path, extra: dict) -> dict:
     db = work / "relay.db"
-    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-            "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
-            "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-            "SESSION_SECRET": "cell-share-session", "CHATTER_SESSION_SECRET": "cell-share-chatter",
-            "ADMIN_PASSWORD": "cell-share-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-            "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": role, "OI_EPOCH": "1", **extra}
+    return _relay_boot.inherit_env({
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+        "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+        "SESSION_SECRET": "cell-share-session", "CHATTER_SESSION_SECRET": "cell-share-chatter",
+        "ADMIN_PASSWORD": "cell-share-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+        "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": role, "OI_EPOCH": "1", **extra,
+    })
 
 
 def _layout(root: Path) -> tuple[Path, dict, dict]:
@@ -150,6 +153,7 @@ def _control_and_cell():
             for sid, role in (("s01", "control"), ("s02", "data")):
                 work = root / sid
                 (work / "home").mkdir(parents=True)
+                _relay_boot.seed_db(work / "relay.db")
                 log = open(work / "relay.log", "wb")
                 procs.append((subprocess.Popen(
                     ["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",

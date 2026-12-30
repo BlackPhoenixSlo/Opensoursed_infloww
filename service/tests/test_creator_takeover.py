@@ -64,7 +64,7 @@ def test_transfer_unlinks_chatter_whose_last_restricted_creator_moved():
         path = str(Path(d) / "c.db")
         _db(path)
         with contextlib.closing(sqlite3.connect(path)) as db:
-            assert ct.transfer(db, "91", "b", take_held=True) == "moved"
+            assert ct.transfer_displaced(db, "91", "b", take_held=True)[0] == "moved"
             db.commit()
         assert sorted(_rows(path, "SELECT chatter_id, user_id FROM chatter_users")) == [
             ("ca", "a"), ("dual", "a"), ("dual", "b"), ("kb", "b"),

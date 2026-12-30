@@ -149,7 +149,7 @@ async def _vault_setup(aid: str, wire: Wire):
 
 def _vault_item(ctx) -> dict:
     import vault_upload
-    run = vault_upload.latest_run(ctx["aid"]) or {}
+    run = vault_upload.latest_of(vault_upload.account_runs(ctx["aid"])) or {}
     return ((run.get("items") or [None])[0]) or {}
 
 

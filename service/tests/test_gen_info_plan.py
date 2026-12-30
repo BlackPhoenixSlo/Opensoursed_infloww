@@ -62,7 +62,6 @@ def case_build_user_prompt_golden():
     pb = P.build_user_prompt(b)
     assert (hashlib.sha256(pb.encode()).hexdigest(), len(pb)) == (_GOLDEN_102_SHA, _GOLDEN_102_LEN), len(pb)
     assert P.build_user_prompt(c) == _GOLDEN_103, repr(P.build_user_prompt(c))
-    assert gen_info._build_user_prompt is P.build_user_prompt
 
 
 

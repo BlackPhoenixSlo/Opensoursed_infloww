@@ -3687,6 +3687,7 @@ def _assemble_chats_page(
 
 
 _CHATS_429_HOLD = chats_page.ThrottleHold()
+_bg_tab_notes: set[asyncio.Task] = set()
 _SETTLE_WAIT_S = 2.0
 
 
@@ -3754,6 +3755,12 @@ async def list_chats(
                              chats_page.list_caller(_list_header("x-list-caller")), secs)
                 raise
         value, fence = await relay_coalesce.coalesce(coalesce_key, _upstream)
+        if value:
+            import chat_tabs
+            tabs_noted = asyncio.create_task(chat_tabs.note_page(aid, value.get("list") or [], None if q else filter),
+                                             name=f"chat-tabs-{aid}")
+            _bg_tab_notes.add(tabs_noted)
+            tabs_noted.add_done_callback(_bg_tab_notes.discard)
         # Reconcile the local `chats` mirror from a FRESH OF read only: a cached value is a stale SWR window or WS-patched, not OF's read state.
         if value and plain_view:
             chats = value.get("list") or value.get("chats") or []

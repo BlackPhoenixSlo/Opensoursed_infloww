@@ -2,7 +2,7 @@
 
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { extendQueryResult } from "@/lib/extendQueryResult";
 
@@ -13,7 +13,7 @@ import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
-import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
+import { absorbEcho, appendMsg, awaitingEcho, carryOptimisticMeta, dropMsg, dropTombstoned, failMsg, reconcileMsg, sameSend, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { chatUpKey } from "@/lib/perfUpstream";
 import { watchWire, wireNow, wireTiming } from "@/lib/perfResource";
@@ -88,6 +88,10 @@ function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined)
   return head.continuation ?? (data.some((m) => sameUserId(m.id, head.oldest)) ? head.oldest : null);
 }
 
+function saysNoOlder(head: ThreadHead | undefined, data: OFMessage[] | undefined): boolean {
+  return head?.hasMore === false && !!data?.some((m) => sameUserId(m.id, head.oldest));
+}
+
 export function isHeadMessagesUrl(fanId: FanId, peek: boolean): (name: string) => boolean {
   const path = `/api/of/v2/chats/${fanId}/messages`;
   return (name) => {
@@ -132,7 +136,7 @@ export function prefetchChatMessages(
         const { list } = await fetchHeadPage(accountId, fanId, {
           priority: user ? undefined : "background", signal, peek: true,
         });
-        return dropTombstoned(accountId, mergeTopPage(qc.getQueryData<OFMessage[]>(queryKey) || [], list));
+        return dropTombstoned(accountId, mergeTopPage(qc.getQueryData<OFMessage[]>(queryKey) || [], dropTombstoned(accountId, list)));
       };
       return yieldOnOpen ? asBackground(queryKey, read) : read();
     },
@@ -180,35 +184,30 @@ export function useChatMessages({
     (list: OFMessage[]) => dropTombstoned(accountId, selectMessages(list)), [accountId],
   );
 
-  const startPager = (): OlderPager => {
-    const key = `${accountId}:${fanId}`;
-    const head = ridesPrefetch ? heads.get(key) : undefined;
-    const cached = qc.getQueryData<OFMessage[]>(queryKey) || [];
-    return initialOlderPager(
-      head?.hasMore === false && cached.some((m) => sameUserId(m.id, head.oldest)),
-    );
-  };
-  const [pager, setPager] = useState<OlderPager>(startPager);
-  const pagerRef = useRef(pager);
-  const dispatchPager = useCallback((action: OlderPagerAction) => {
-    const next = olderPagerReducer(pagerRef.current, action);
-    if (next === pagerRef.current) return;
-    pagerRef.current = next;
-    setPager(next);
-  }, []);
-  const olderSeqRef = useRef(0);
-  const olderAbortRef = useRef<AbortController | null>(null);
-
   const chatKey = `${accountId ?? ""}:${fanId ?? ""}`;
   const chatRef = useRef(chatKey);
   const [openedAt, setOpenedAt] = useState(Date.now);
-  if (chatRef.current !== chatKey) {
+  const switched = chatRef.current !== chatKey;
+  const opened = switched ? Date.now() : openedAt;
+  const freshSince = opened - (prefetchWindowMs ?? STALE_MS);
+  const lastHead = ridesPrefetch ? heads.get(chatKey) : undefined;
+  const prefetchHead = lastHead && lastHead.at >= freshSince ? lastHead : undefined;
+  const startPager = (): OlderPager => initialOlderPager(saysNoOlder(prefetchHead, qc.getQueryData<OFMessage[]>(queryKey)));
+  const [pager, setPager] = useState<OlderPager>(startPager);
+  const pagerRef = useRef(pager);
+  const dispatchPager = useCallback((action: OlderPagerAction) => {
+    pagerRef.current = olderPagerReducer(pagerRef.current, action);
+    setPager((s) => olderPagerReducer(s, action));
+  }, []);
+  useLayoutEffect(() => { pagerRef.current = pager; }, [pager]);
+  const olderSeqRef = useRef(0);
+  const olderAbortRef = useRef<AbortController | null>(null);
+
+  if (switched) {
     chatRef.current = chatKey;
-    setOpenedAt(Date.now());
+    setOpenedAt(opened);
     oldestCursorRef.current = null;
-    const fresh = startPager();
-    pagerRef.current = fresh;
-    if (pager !== fresh) setPager(fresh);
+    setPager(startPager());
   }
   useEffect(() => () => {
     olderAbortRef.current?.abort();
@@ -243,7 +242,7 @@ export function useChatMessages({
         });
         // Refetch overwrites the cache: merge the fresh page so load-older pages and optimistic rows survive
         const prev = qc.getQueryData<OFMessage[]>(queryKey) || [];
-        return dropTombstoned(accountId, mergeTopPage(prev, list));
+        return dropTombstoned(accountId, mergeTopPage(prev, dropTombstoned(accountId, list)));
       } catch (err) {
         perfError(opId, "chat.messages", {
           message: (err as Error)?.message, aborted: signal?.aborted, phase,
@@ -272,13 +271,15 @@ export function useChatMessages({
   const olderCursor = useCallback((): FanId | null => {
     const current = qc.getQueryData<OFMessage[]>(queryKey);
     if (oldestCursorRef.current != null) return oldestCursorRef.current;
-    const head = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
+    const head = ridesPrefetch ? heads.get(chatKey) : undefined;
+    const newHeadComing = !!head && head.at < freshSince && qc.getQueryState(queryKey)?.fetchStatus === "fetching";
+    if (newHeadComing) return null;
     const cursor = headCursor(head, current);
     if (cursor != null) return cursor;
     const oldest = current?.find((m) =>
       isValidFanId(m.id) && !(typeof m.id === "number" && m.id >= MASS_PLACEHOLDER_MIN))?.id;
     return oldest ?? null;
-  }, [qc, queryKey, accountId, fanId, ridesPrefetch]);
+  }, [qc, queryKey, chatKey, ridesPrefetch, freshSince]);
 
   const loadOlder = useCallback(async (): Promise<{ added: number; hasMore: boolean }> => {
     if (!accountId || fanId == null) return { added: 0, hasMore: false };
@@ -360,8 +361,10 @@ export function useChatMessages({
     [qc, queryKey],
   );
 
-  const prefetchHead = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
-  const staleMs = prefetchWindowMs ?? STALE_MS;
+  if (saysNoOlder(prefetchHead, query.data)) {
+    const exhaust = { type: "head", hasMore: false, settled: true } as const;
+    if (olderPagerReducer(pager, exhaust) !== pager) setPager((s) => olderPagerReducer(s, exhaust));
+  }
   return extendQueryResult(query, {
     loadOlder,
     olderCursor,
@@ -369,7 +372,7 @@ export function useChatMessages({
     isLoadingOlder: pagerLoading(pager),
     olderFailed: pagerFailed(pager),
     headSettled: pager.headSettled || prefetchHead?.hasMore === false || headCursor(prefetchHead, query.data) != null,
-    liveHead: (heads.get(chatKey)?.at ?? -Infinity) >= openedAt - staleMs,
+    liveHead: (heads.get(chatKey)?.at ?? -Infinity) >= freshSince,
     refresh,
     appendLocal,
     reconcileLocal,
@@ -461,11 +464,36 @@ export function mergeTopPage(
   now: number = Date.now(),
 ): OFMessage[] {
   if (prev.length === 0) return fresh;
-  const freshIds = new Set(fresh.map((m) => String(m.id)));
+  const prevById = new Map(prev.map((m) => [String(m.id), m]));
+  const pending = prev.filter(awaitingEcho);
+  const absorbed = new Set<number>();
+  const matchesPoll = (p: OFMessage, m: OFMessage) =>
+    p.fromUser?.id != null && m.fromUser?.id != null && sameUserId(p.fromUser.id, m.fromUser.id) && sameSend(p, m)
+    && Date.parse(toUtcIso(m.createdAt)) >= Date.parse(toUtcIso(p.createdAt)) - 60_000;
+  const freshMerged = fresh.map((m, idx) => {
+    const had = prevById.get(String(m.id));
+    if (had?._tempId != null) return carryOptimisticMeta(had, m);
+    if (!had && pending.length > 0 && m.fromUser?.id != null) {
+      const cands = pending.filter((p) => !absorbed.has(p._tempId!) && matchesPoll(p, m));
+      if (cands.length > 0) {
+        const hasUncertain = cands.some((p) => p._failedUncertain);
+        const unseenMatches = hasUncertain
+          ? fresh.slice(idx).filter((u) => !prevById.has(String(u.id)) && cands.some((p) => matchesPoll(p, u))).length
+          : cands.length;
+        if (!hasUncertain || cands.length <= unseenMatches) {
+          const hit = cands.find((p) => !p._failed) ?? cands[0];
+          absorbed.add(hit._tempId!);
+          return absorbEcho(hit, m);
+        }
+      }
+    }
+    return m;
+  });
+  const freshIds = new Set(freshMerged.map((m) => String(m.id)));
   let minFreshId = Infinity;
   let maxFreshId = -Infinity;
   let maxFreshAt = 0;
-  for (const m of fresh) {
+  for (const m of freshMerged) {
     const id = numericMessageId(m.id);
     if (!Number.isFinite(id) || id <= 0 || id >= MASS_PLACEHOLDER_MIN) continue;
     if (id < minFreshId) minFreshId = id;
@@ -476,7 +504,7 @@ export function mergeTopPage(
   const older: OFMessage[] = [];
   const tail: OFMessage[] = [];
   for (const m of prev) {
-    if (m._head || freshIds.has(String(m.id))) continue;
+    if (m._head || freshIds.has(String(m.id)) || (m._tempId != null && absorbed.has(m._tempId))) continue;
     const id = numericMessageId(m.id);
     if (id >= MASS_PLACEHOLDER_MIN && id < MASS_PLACEHOLDER_END) {
       const at = Date.parse(toUtcIso(m.createdAt));
@@ -493,8 +521,8 @@ export function mergeTopPage(
     if (id > 0 && id <= maxFreshId) continue;
     tail.push(m);
   }
-  if (older.length === 0 && tail.length === 0) return orderThread(fresh);
-  return orderThread([...older, ...fresh, ...tail]);
+  if (older.length === 0 && tail.length === 0) return orderThread(freshMerged);
+  return orderThread([...older, ...freshMerged, ...tail]);
 }
 
 export function mergeOlderPage(prev: OFMessage[], older: OFMessage[]): OFMessage[] {

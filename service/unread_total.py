@@ -11,11 +11,13 @@ from contextlib import suppress
 from typing import Any
 from urllib.parse import urlsplit
 
+import account_page
 import chat_window
 import of_call_counter
 import of_pacing
 import of_ws
 import platforms
+import relay_cache
 import shared_refresher
 import unread_total_decide as decide
 from env_knob import env_float
@@ -132,13 +134,29 @@ def observe(account_id: str, me_body: Any, asked_at: int) -> None:
                      account_id, "down" if n < (want or 0) else "up", want, n)
 
 
+_ME_TTL_S = 60.0
+_ME_MAX_AGE_S = 1800
+
+
 def socket_opened(client: Any) -> None:
     if not ENABLED:
         return
     aid = client.account_id
     try:
-        with of_pacing.read_budget(2.0):
-            of_pacing.absorb_429(aid, client.me, prio=of_pacing.BACKGROUND)
+        if aid is None:
+            with of_pacing.read_budget(2.0):
+                of_pacing.absorb_429(aid, client.me, prio=of_pacing.BACKGROUND)
+            return
+        aid_s = str(aid)
+        with relay_cache.write_fence("users_me", aid_s, ("users_me",)) as fence, \
+                relay_cache.write_fence("users_me", aid_s, ("users_me", "max_age", _ME_MAX_AGE_S)) as long_fence, \
+                of_pacing.read_budget(2.0):
+            me = of_pacing.absorb_429(aid, client.me, prio=of_pacing.BACKGROUND)
+            if isinstance(me, dict):
+                if relay_cache.put("users_me", aid_s, ("users_me",), me, _ME_TTL_S, fence=fence):
+                    account_page.prime(aid_s, me)
+                relay_cache.put("users_me", aid_s, ("users_me", "max_age", _ME_MAX_AGE_S), me,
+                                float(_ME_MAX_AGE_S), fence=long_fence)
     except (of_pacing.ReadPacingExpired, OFAPIError) as exc:
         if not isinstance(exc, of_pacing.ReadPacingExpired) and of_pacing.retry_after(exc) is None:
             raise

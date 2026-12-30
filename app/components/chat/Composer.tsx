@@ -63,11 +63,9 @@ import { useBlobPreviews } from "./useBlobPreviews";
 import { useScriptSuggestions } from "./useScriptSuggestions";
 import { ScriptSourceError } from "./ScriptSourceError";
 import {
-  ComposerInput, ComposerSensitiveWarning, createDraftChannel, type ComposerInputHandle,
+  ComposerInput, ComposerSensitiveWarning, createDraftChannel, createSlashController, type ComposerInputHandle,
 } from "./ComposerInput";
-import {
-  activeSlashQuery, composerSignalReducer, initialComposerSignal, type ComposerTextSignal,
-} from "./composerSignal";
+import { textSignal, type ComposerTextSignal } from "./composerSignal";
 import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover";
 import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
@@ -116,6 +114,7 @@ export interface ComposerProps {
 
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
+const mediaIdOf = (m: VaultMedia) => m.id;
 const isOutSendError = (s: OutboundSendStatus): s is Extract<OutboundSendStatus, { draft: string }> =>
   s.kind === "failed" || s.kind === "too-long" || s.kind === "detect-failed";
 
@@ -140,13 +139,9 @@ export const Composer = memo(function Composer({
     return { ...EMPTY_DRAFT, rich, mode: richMode(PLAIN_MODE, { type: "loaded", formatted: !!rich, allowed: allowRich }) };
   });
   const [draftChannel] = useState(() => createDraftChannel(readChatDraft(accountId, fanId)));
-  const [textState, dispatchText] = useReducer(
-    composerSignalReducer,
-    null,
-    () => initialComposerSignal(readChatDraft(accountId, fanId), draft.rich?.plain ?? null),
-  );
-  const { signal } = textState;
-  const slashQuery = activeSlashQuery(textState);
+  const [slashController] = useState(() => createSlashController(draftChannel));
+  useEffect(() => slashController.attach(), [slashController]);
+  const [signal, setSignal] = useState(() => textSignal(readChatDraft(accountId, fanId), null, draft.rich?.plain ?? null));
   const savedRich = useRef(draft.rich);
   // Never save while rich text is off (cold accounts cache): this mount never read the stored markup, so null would wipe it.
   useEffect(() => {
@@ -160,9 +155,9 @@ export const Composer = memo(function Composer({
   const gifPickerOpen = gifPickerWanted && gifCap.mode === "show";
   const previews = useBlobPreviews(attached);
   const setTags = useStableHandler((tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags }));
-  const [pickerOpenedAt, setPickerOpenedAt] = useState<number | null>(null);
-  const pickerOpen = pickerOpenedAt != null;
-  const vaultPicker = useLazyModule(vaultPickerMod, pickerOpen);
+  const vaultOpenRef = useRef<((openedAt: number) => void) | null>(null);
+  const attachedRef = useRef(attached);
+  attachedRef.current = attached;
   const [sendToast, setSendToast] = useState<string | null>(null);
   const { offers: refusedOffers } = useRefusedOffers();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -196,7 +191,7 @@ export const Composer = memo(function Composer({
     }
   }, [richOn, richEditorMod]);
   const gifStripMod = useLazyModule(gifPickerStripMod, gifPickerOpen);
-  const outbound = useOutboundTranslation(accountId, fanId, draftChannel, detected);
+  const outbound = useOutboundTranslation(accountId, fanId, draftChannel);
   const qc = useQueryClient();
   const roster = useRosterRef();
   const [sendTranslated] = useSendTranslated(accountId);
@@ -251,7 +246,8 @@ export const Composer = memo(function Composer({
   const sensitiveWords = useSensitiveWords(accountId).data?.words;
   const compiledWords = useMemo(() => compileWords(sensitiveWords ?? []), [sensitiveWords]);
 
-  const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
+  const reorderAttached = useCallback((next: VaultMedia[]) => act({ type: "reorder", attached: next }), [act]);
+  const reorder = useReorder(attached, reorderAttached, mediaIdOf);
   const blocked = !chatCanSend;
   const queue = useQueueKeys({ accountId, fanId, held: view.held, onAdvance, onHoldChange, enterAdvances });
 
@@ -540,7 +536,7 @@ export const Composer = memo(function Composer({
   function onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
     // An IME's Enter picks its candidate: no key here sends or moves on.
     if (isImeComposing(e)) return;
-    if (e.key === "Enter" && ((!e.shiftKey && slashQuery !== null) || (e.repeat && (!e.shiftKey || e.ctrlKey || e.metaKey)))) {
+    if (e.key === "Enter" && ((!e.shiftKey && slashController.get() !== null) || (e.repeat && (!e.shiftKey || e.ctrlKey || e.metaKey)))) {
       e.preventDefault();
       return;
     }
@@ -563,7 +559,7 @@ export const Composer = memo(function Composer({
   }
 
   const handleSignal = useCallback((next: ComposerTextSignal) => {
-    dispatchText({ type: "signal", next });
+    setSignal(next);
   }, []);
   const handleTextEmpty = useCallback(() => act({ type: "editText", to: "" }), []);
   const handleRichChange = useCallback((rich: typeof draft.rich) => act({ type: "setRich", rich }), []);
@@ -585,7 +581,7 @@ export const Composer = memo(function Composer({
   };
   const openVault = () => {
     warmVaultHistory();
-    setPickerOpenedAt(nowMs());
+    vaultOpenRef.current?.(nowMs());
   };
 
   /** The picker pre-selects from `attached`, so its pick replaces them
@@ -606,7 +602,7 @@ export const Composer = memo(function Composer({
 
   function emptyComposer(type: "sent" | "clear") {
     inputRef.current?.setText("");
-    dispatchText({ type: "resetSlash" });
+    slashController.reset();
     savedRich.current = null;
     writeChatRich(accountId, fanId, null);
     act({ type });
@@ -704,9 +700,21 @@ export const Composer = memo(function Composer({
   const pickSuggestion = useStableHandler(onPickSuggestion);
   const pickScript = useStableHandler((t: PickedTemplate, at?: number) => void onPickScript(t, false, at));
   const pickScriptSend = useStableHandler((t: PickedTemplate, at?: number, ts?: number) => void onPickScript(t, true, at, ts));
-  const closeSlash = useStableHandler(() => {
-    dispatchText({ type: "dismissSlash", text: draftChannel.get() });
-  });
+  const pickVault = useStableHandler(onPicked);
+  const useTranslation = useStableHandler(editText);
+  const sendOutboundTranslation = useStableHandler((s: string, ts?: number) => sendTranslation(s, false, ts));
+  const cancelQuoted = useStableHandler(() => onClearQuoted?.());
+  const setPrice = useCallback((raw: string) => act({ type: "setPrice", raw }), [act]);
+  const setLockText = useCallback((on: boolean) => act({ type: "setLockText", on }), [act]);
+  const setScheduleAt = useCallback((at: string) => act({ type: "schedule", at }), [act]);
+  const stepPreviews = useCallback((by: 1 | -1) => act({ type: "stepPreviews", by }), [act]);
+  const clearPpv = useStableHandler(clearPpvRow);
+  const removeVaultAttachment = useStableHandler(removeAttachment);
+  const removeGif = useStableHandler((id: string) => act({ type: "removeGif", id, text: draftChannel.get() }));
+  const ppvView = useMemo(
+    () => ({ previews: view.previews, paid: view.paid, priceLabel: view.priceLabel, showDivider: view.showDivider }),
+    [view.previews, view.paid, view.priceLabel, view.showDivider],
+  );
   const startTimed = useStableHandler((m: number) => submit({ delayMinutes: m }));
   const presetTimed = useStableHandler((m: number) => act({ type: "schedule", open: true, at: localFutureForInput(m) }));
   const toggleGif = useStableHandler(() => setGifPickerOpen(!gifPickerOpen));
@@ -748,10 +756,9 @@ export const Composer = memo(function Composer({
       pinnedScriptId={pinnedScriptId}
       fanId={fanId}
       messagesPro
-      slashQuery={slashQuery}
-      onSlashClose={closeSlash}
+      slashController={slashController}
     />
-  ), [accountId, fanId, pickScript, pickScriptSend, warmVault, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
+  ), [accountId, fanId, pickScript, pickScriptSend, warmVault, activeScriptId, pinnedScriptId, slashController]);
   const timedSlot = useMemo(() => (
     <TimedMessagePopover
       accountId={accountId}
@@ -862,11 +869,13 @@ export const Composer = memo(function Composer({
               </button>
             </div>
           )}
-          <ComposerSensitiveWarning channel={draftChannel} compiledWords={compiledWords} translated={outbound.translated} />
+          <ComposerSensitiveWarning channel={draftChannel} compiledWords={compiledWords} translatedChannel={outbound.translatedChannel} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
-          <OutboundTranslationStrip t={outbound} onUse={editText} onSend={(s, ts) => sendTranslation(s, false, ts)} canSend={canSendNow}
-            formatted={richOn && richHtml != null} detected={detected}
-            accountId={accountId} />
+          {outbound.open && (
+            <OutboundTranslationStrip t={outbound} onUse={useTranslation} onSend={sendOutboundTranslation} canSend={canSendNow}
+              formatted={richOn && richHtml != null} detected={detected}
+              accountId={accountId} />
+          )}
           {scripts.sourceError && <ScriptSourceError error={scripts.sourceError} onRetry={scripts.sourceRetry} />}
           {scripts.nextSteps.map((nextStep) => {
             const loadedStep = draft.script?.scriptId === nextStep.scriptId && draft.script.scriptStep === nextStep.step;
@@ -975,7 +984,7 @@ export const Composer = memo(function Composer({
 
         {quoted && (
           <div className={MP.ours.Composer.reply}>
-            <ReplyStrip quoted={quoted} onCancel={() => onClearQuoted?.()} />
+            <ReplyStrip quoted={quoted} onCancel={cancelQuoted} />
           </div>
         )}
         {view.ppvRowOpen && ppvLoad.failed && (
@@ -987,27 +996,27 @@ export const Composer = memo(function Composer({
         {view.ppvRowOpen && ppvSection && (
           <ppvSection.ComposerPpvSection
             price={price}
-            onPrice={(raw) => act({ type: "setPrice", raw })}
+            onPrice={setPrice}
             lockText={lockedText}
-            onLockText={(on) => act({ type: "setLockText", on })}
+            onLockText={setLockText}
             scheduleOn={scheduleOpen}
             at={scheduleAt}
-            onAt={(at) => act({ type: "schedule", at })}
-            onClear={clearPpvRow}
+            onAt={setScheduleAt}
+            onClear={clearPpv}
             disabled={disabled}
             lockOffReason={offReason(lockCap)}
             attached={attached}
             previews={view.previews}
             paid={view.paid}
-            onStepPreviews={(by) => act({ type: "stepPreviews", by })}
-            view={view}
+            onStepPreviews={stepPreviews}
+            view={ppvView}
             uploads={uploads}
             accountId={accountId}
             reorder={reorder}
             byMedia={fanVaultQ.data?.by_media}
-            onRemove={removeAttachment}
+            onRemove={removeVaultAttachment}
             gifs={pickedGifs}
-            onRemoveGif={(id) => act({ type: "removeGif", id, text: draftChannel.get() })}
+            onRemoveGif={removeGif}
           />
         )}
 
@@ -1039,20 +1048,51 @@ export const Composer = memo(function Composer({
         />
       </div>
 
-      {pickerOpen && vaultPicker && (
-        <vaultPicker.VaultPicker
-          open={pickerOpen}
-          openedAt={pickerOpenedAt}
-          onClose={() => setPickerOpenedAt(null)}
-          accountId={accountId}
-          fanId={fanId}
-          initialSelectedIds={attached.filter(canBeFreePreview).map((m) => m.id)}
-          onConfirm={onPicked}
-          messagesPro
-          sheet={MP.sheet}
-        />
-      )}
+      <ComposerVaultHost
+        openRef={vaultOpenRef}
+        accountId={accountId}
+        fanId={fanId}
+        attachedRef={attachedRef}
+        onConfirm={pickVault}
+      />
     </>
+  );
+});
+
+const ComposerVaultHost = memo(function ComposerVaultHost({
+  openRef, accountId, fanId, attachedRef, onConfirm,
+}: {
+  openRef: React.MutableRefObject<((openedAt: number) => void) | null>;
+  accountId: string | null;
+  fanId: FanId;
+  attachedRef: React.MutableRefObject<VaultMedia[]>;
+  onConfirm: (picked: VaultMedia[]) => void;
+}) {
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
+  const open = openedAt != null;
+  const vaultPicker = useLazyModule(vaultPickerMod, open);
+  const close = useCallback(() => setOpenedAt(null), []);
+  useLayoutEffect(() => {
+    openRef.current = (at: number) => setOpenedAt(at);
+    return () => { openRef.current = null; };
+  }, [openRef]);
+  const initialSelectedIds = useMemo(
+    () => (open ? attachedRef.current.filter(canBeFreePreview).map((m) => m.id) : []),
+    [open, openedAt, attachedRef],
+  );
+  if (!open || !vaultPicker) return null;
+  return (
+    <vaultPicker.VaultPicker
+      open={open}
+      openedAt={openedAt}
+      onClose={close}
+      accountId={accountId}
+      fanId={fanId}
+      initialSelectedIds={initialSelectedIds}
+      onConfirm={onConfirm}
+      messagesPro
+      sheet={MP.sheet}
+    />
   );
 });
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
@@ -35,11 +36,14 @@ def _boot(root: Path, sid: str, extra: dict, port: int, service: Path = SERVICE)
     work = root / sid
     (work / "home").mkdir(parents=True, exist_ok=True)
     db = work / "relay.db"
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-           "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
-           "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-           "SESSION_SECRET": "cell-legacy-session", "CHATTER_SESSION_SECRET": "cell-legacy-chatter",
-           "ADMIN_PASSWORD": "cell-legacy-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"), **extra}
+    _relay_boot.seed_db(db)
+    env = _relay_boot.inherit_env({
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+        "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+        "SESSION_SECRET": "cell-legacy-session", "CHATTER_SESSION_SECRET": "cell-legacy-chatter",
+        "ADMIN_PASSWORD": "cell-legacy-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"), **extra,
+    })
     log = open(work / "relay.log", "ab")
     return subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",
                              "--port", str(port)], cwd=service, env={k: v for k, v in env.items() if v != ""} | {"SHARE_TOKEN": env["SHARE_TOKEN"]},
@@ -127,7 +131,7 @@ def _live(proc, port: int, log: Path) -> None:
             if _ask_h(port, "GET", "/livez")[0] == 200:
                 return
         assert time.monotonic() < deadline, "relay never answered /livez"
-        time.sleep(0.5)
+        time.sleep(0.03)
 
 
 def _stop(proc, log) -> None:

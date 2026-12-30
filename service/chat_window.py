@@ -28,6 +28,45 @@ def provisional_window(aid: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def live_chat_row(aid: str, chat_id: int) -> dict | None:
+    import of_ws
+    import platforms
+    import relay_host
+    if platforms.for_account(aid) is not platforms.ONLYFANS:
+        return None
+    ws_since = of_ws.connected_since(aid)
+    srv = relay_host.loaded_server()
+    fetched_at = srv._chats_window_fetched_at.get(aid) if srv is not None else None
+    if ws_since is None or fetched_at is None or fetched_at < ws_since:
+        return None
+    if relay_cache.is_unconfirmed("list_chats", aid, unread_total_decide.WINDOW_KEY):
+        return None
+    window = relay_cache.peek_fresh("list_chats", aid, unread_total_decide.WINDOW_KEY)
+    if not isinstance(window, dict) or relay_cache.is_get_chat_dirty(aid, chat_id):
+        return None
+    row = next(
+        (r for r in unread_total_decide.window_rows(window)
+         if isinstance(r, dict) and unread_total_decide.window_fan_id(r) == chat_id),
+        None,
+    )
+    if row is None or not isinstance(lm := row.get("lastMessage"), dict):
+        return None
+    from_id = (lm.get("fromUser") or {}).get("id") if isinstance(lm.get("fromUser"), dict) else None
+    msg_id = lm.get("id")
+    if from_id is None or msg_id is None or isinstance(msg_id, bool):
+        return None
+    if str(from_id) == str(aid):
+        read_id = row.get("lastReadMessageId")
+        if read_id is None or isinstance(read_id, bool):
+            return None
+        try:
+            if int(read_id) <= 0 or int(read_id) < int(msg_id):
+                return None
+        except (TypeError, ValueError):
+            return None
+    return dict(row)
+
+
 def drop_other_chat_lists(aid: str) -> None:
     relay_cache.invalidate("list_chats", aid, match=lambda key: key != unread_total_decide.WINDOW_KEY, keep_held=True)
 

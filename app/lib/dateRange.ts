@@ -1,10 +1,35 @@
-function wallParts(at: Date, timeZone?: string | null) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timeZone ?? undefined, hourCycle: "h23",
+const WALL_FORMAT_MAX = 32;
+const wallFormats = new Map<string, Intl.DateTimeFormat>();
+
+function wallFormat(timeZone: string): Intl.DateTimeFormat {
+  let fmt = wallFormats.get(timeZone);
+  if (fmt) return fmt;
+  fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23",
     year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
-  }).formatToParts(at);
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  return { y: part("year"), m: part("month"), d: part("day"), h: part("hour"), mi: part("minute"), s: part("second") };
+  });
+  if (wallFormats.size >= WALL_FORMAT_MAX) {
+    const oldest = wallFormats.keys().next().value;
+    if (oldest !== undefined) wallFormats.delete(oldest);
+  }
+  wallFormats.set(timeZone, fmt);
+  return fmt;
+}
+
+function wallParts(at: Date, timeZone?: string | null) {
+  if (timeZone == null) {
+    return { y: at.getFullYear(), m: at.getMonth() + 1, d: at.getDate(), h: at.getHours(), mi: at.getMinutes(), s: at.getSeconds() };
+  }
+  let y = NaN, m = NaN, d = NaN, h = NaN, mi = NaN, s = NaN;
+  for (const p of wallFormat(timeZone).formatToParts(at)) {
+    if (p.type === "year") y = Number(p.value);
+    else if (p.type === "month") m = Number(p.value);
+    else if (p.type === "day") d = Number(p.value);
+    else if (p.type === "hour") h = Number(p.value);
+    else if (p.type === "minute") mi = Number(p.value);
+    else if (p.type === "second") s = Number(p.value);
+  }
+  return { y, m, d, h, mi, s };
 }
 
 export function daysAgoISO(n: number, timeZone?: string | null): string {

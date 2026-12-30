@@ -136,8 +136,9 @@ def _node_modules() -> Path:
 
 
 @pytest.fixture()
-def repo(tmp_path, monkeypatch):
+def repo(tmp_path, monkeypatch, tmp_path_factory, request):
     monkeypatch.setenv("COMMENT_BASE", "origin/main")
+    monkeypatch.setenv("NODE_COMPILE_CACHE", str(tmp_path_factory.getbasetemp() / "node-cache"))
     (tmp_path / "scripts").mkdir()
     for t in TOOLS:
         shutil.copy(REPO / "scripts" / t, tmp_path / "scripts" / t)
@@ -149,6 +150,7 @@ def repo(tmp_path, monkeypatch):
         (tmp_path / "src" / name).write_text(text)
     git = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
     git("init", "-q")
+    (tmp_path / ".git" / "info" / "exclude").write_text("".join(f"/scripts/{t}\n" for t in getattr(request.module, "UNTRACKED_TOOLS", ())))
     git("add", "-A")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     git("update-ref", "refs/remotes/origin/main", "HEAD")

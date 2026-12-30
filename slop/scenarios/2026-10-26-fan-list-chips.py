@@ -26,7 +26,7 @@ EXTRA_SORT = "Spend + unread on top"
 SORT_KEY = "chatterly:chat-sort-mode"
 CHIPS = ["All", "Owe reply", "Pinned", "Unread", "With Tips", "Priority"]
 PINNED = "VIP whales"
-PIN_LISTS = "Pin lists as chips"
+PIN_LISTS = "Edit filter chips"
 PLUS = re.compile(r" extras$")
 SEARCH_KEY_MS = 100
 TS = Path(__file__).resolve().parents[1] / "lib" / "fan_list_ts.mjs"
@@ -51,7 +51,7 @@ C_OWE_ROWS = "Owe reply lists exactly the owed chats (by Fan)"
 C_DOTS = "owe dots only while Owe reply is on"
 C_SORT = "an extra sort turns the sort button active (blue), named by it, with its ✓, and puts unread rows first"
 C_SORT_STORED = "the sort choice is in localStorage and survives a reload"
-C_PENCIL = "the pencil shows only for one Creator with an OF list, and opens the folder picker"
+C_PENCIL = "the pencil always shows and opens the chip editor"
 C_PIN = "pinning a list in the pencil's picker is one pin write and adds its chip"
 C_ONE_LINE = "the filter row keeps one line at the 400px pane (All Models and one Creator)"
 C_MENU_ORDER = ("the sort menu lists Sort by, then Newest first, Amount spent, Spend + unread on top, Spend + recency,"
@@ -665,7 +665,7 @@ async def _screens(ctx, view, creators) -> None:
         if pencil_c0:
             await _filter_row(page).get_by_role("button", name=PIN_LISTS).click()
             try:
-                await page.get_by_text("Pin folders to chat sidebar").wait_for(timeout=10_000)
+                await page.get_by_text("Tick to show").wait_for(timeout=10_000)
                 picker_open = True
             except Exception:  # noqa: BLE001 — the picker did not open
                 pass
@@ -697,7 +697,7 @@ async def _screens(ctx, view, creators) -> None:
 
         await _creator_tab(page, c1)
         pencil_c1 = await _pencil_shown(page, 5000)
-        ctx.check(C_PENCIL, not pencil_all_models and pencil_c0 and picker_open and not pencil_c1,
+        ctx.check(C_PENCIL, pencil_all_models and pencil_c0 and picker_open and pencil_c1,
                   all_models=pencil_all_models, with_lists=pencil_c0, picker_open=picker_open, no_lists=pencil_c1)
         ctx.check(C_ONE_LINE, lines_all["lines"] == 1 and lines_one["lines"] == 1,
                   all_models=lines_all, one_creator=lines_one)

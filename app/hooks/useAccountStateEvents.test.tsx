@@ -846,11 +846,33 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     badgesCells.clear();
   });
 
+  it.each([
+    ["a read on a Creator with no live total", () => {
+      emit("creator_refreshed", {
+        __account_id: "10", creator_refreshed: { account_id: "10", boot: 1, seq: 1, now: 1, values: { unread_total: null } },
+      });
+      emit("chat_read_changed", { __account_id: "10", chat_read_changed: { fan_id: 7, unread: 0, at: 1 } });
+    }],
+    ["a badges stream's resync", () => {
+      badgesCells.add("s03");
+      emit("resync", { accounts: ["20"], cell: "s03" });
+      badgesCells.clear();
+    }],
+  ])("%s drops the unconsumed SSR inline roster-counts", (_what, fire) => {
+    resetInline();
+    seedInline({ "/admin/accounts/roster-counts": Promise.resolve({ status: 200, body: "{}" }) });
+    mount();
+    fire();
+    expect(takeInline("/admin/accounts/roster-counts")).toBeNull();
+    resetInline();
+  });
+
   it("assignment_changed and permissions_changed drop unconsumed SSR inline roster, settings, and screen bundles", () => {
     resetInline();
     seedInline({
       "/chatter/me/accounts": Promise.resolve({ status: 200, body: "[]" }),
       "/admin/accounts": Promise.resolve({ status: 200, body: "{}" }),
+      "/admin/employees?include_disabled=true": Promise.resolve({ status: 200, body: "{}" }),
       "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }),
       "/admin/screens/chat?account=1&fan=2&lacks=settings": Promise.resolve({ status: 200, body: "{}" }),
     });
@@ -859,6 +881,7 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     emit("assignment_changed", {});
     expect(takeInline("/chatter/me/accounts")).toBeNull();
     expect(takeInline("/admin/accounts")).toBeNull();
+    expect(takeInline("/admin/employees?include_disabled=true")).toBeNull();
     expect(takeInline("/admin/settings/applied")).toBeNull();
     expect(takeInline("/admin/screens/chat?account=1&fan=2&lacks=settings")).toBeNull();
 

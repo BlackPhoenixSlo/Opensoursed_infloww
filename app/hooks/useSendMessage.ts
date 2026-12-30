@@ -21,6 +21,7 @@ import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
 import { echoSettled, setMsgQueued } from "@/lib/threadCache";
+import { revokeOnceReplaced, shownPreviews } from "@/lib/shownPreviews";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
@@ -333,7 +334,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         }
         qc.invalidateQueries({ queryKey: msgAttributionKey(capturedAccountId, capturedFanId) });
         const firstReceipt = !sendStash.delivered(tempId);
-        sendStash.sent(tempId, shownPreviews(qc, tempId));
+        const kept = shownPreviews(qc, tempId);
+        sendStash.sent(tempId, new Set(kept.keys()));
+        revokeOnceReplaced(qc, kept);
         if (firstReceipt && body.saved_reply_id != null) {
           void markScriptSent(body.saved_reply_id, capturedAccountId);
           void refreshFanSent(qc, capturedAccountId, capturedFanId);
@@ -688,20 +691,6 @@ function patchChatListAfterPaint(qc: ReturnType<typeof useQueryClient>, accountI
   };
   const cancel = afterPaint(run);
   pendingListPatch.set(msg.tempId, () => { cancel(); run(); });
-}
-
-function shownPreviews(qc: ReturnType<typeof useQueryClient>, tempId: number): Set<string> {
-  const shown = new Set<string>();
-  for (const [, thread] of qc.getQueriesData<OFMessage[]>({ queryKey: ["messages"] })) {
-    if (!Array.isArray(thread)) continue;
-    for (const m of thread) {
-      if (m._tempId !== tempId) continue;
-      for (const media of m.media ?? []) {
-        for (const url of [media.files?.thumb?.url, media.files?.source?.url]) if (url) shown.add(url);
-      }
-    }
-  }
-  return shown;
 }
 
 function setChatQueued(

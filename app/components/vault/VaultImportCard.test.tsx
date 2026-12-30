@@ -17,7 +17,7 @@ vi.mock("@/components/vault/VaultAccount", () => ({
 }));
 
 import VaultImportCard from "./VaultImportCard";
-import { detailsNote, itemLabel, runSummary, showsError } from "./importRunText";
+import { itemLabel, runSummary } from "./importRunText";
 import { metaToWire } from "./VaultImportDetails";
 import { relay } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
@@ -129,46 +129,6 @@ describe("metaToWire", () => {
 
   it("drops a price that is not a number", () => {
     expect(metaToWire({ price: "free" })).toBeNull();
-  });
-});
-
-describe("detailsNote", () => {
-  it("says how many files' details were not saved, and why", () => {
-    expect(detailsNote({ details_saved: { applied: 1, skipped: 2, why: "not synced" } })).toBe(
-      "Details for 2 files were not saved: not synced.",
-    );
-  });
-
-  it("stays quiet when every file's details were saved, or none were given", () => {
-    expect(detailsNote({ details_saved: { applied: 3, skipped: 0, why: null } })).toBeNull();
-    expect(detailsNote({ details_saved: null })).toBeNull();
-  });
-});
-
-describe("showsError", () => {
-  const DAY = 24 * 60 * 60 * 1000;
-  const now = Date.parse("2026-09-08T12:00:00Z");
-
-  it("shows a fresh failure", () => {
-    expect(showsError(
-      { running: false, run_id: "r", status: "failed", error: "no disk",
-        finished_at: "2026-09-08T11:00:00Z" }, now)).toBe(true);
-  });
-
-  it("stops showing a failure from last week on every page load", () => {
-    expect(showsError(
-      { running: false, run_id: "r", status: "failed", error: "no disk",
-        finished_at: new Date(now - 7 * DAY).toISOString() }, now)).toBe(false);
-  });
-
-  it("never shows an error banner over a run that succeeded", () => {
-    expect(showsError(
-      { running: false, run_id: "r", status: "done", error: "stale text",
-        finished_at: new Date(now - 60_000).toISOString() }, now)).toBe(false);
-  });
-
-  it("has nothing to show when there is no error", () => {
-    expect(showsError({ running: false, run_id: "r", status: "failed" }, now)).toBe(false);
   });
 });
 

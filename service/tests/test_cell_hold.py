@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 _harness.bootstrap()
 _harness.make_client()
@@ -90,12 +91,15 @@ def _table(db: Path) -> bool:
 def _relay(work: Path, cells_on: bool, share_token: str = ""):
     db = work / "data" / "chatterly.db"
     db.parent.mkdir(parents=True, exist_ok=True)
+    _relay_boot.seed_db(db)
     (work / "home").mkdir(exist_ok=True)
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-           "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": share_token, "ALLOW_ANONYMOUS_ADMIN": "1",
-           "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-           "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
-           "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"), "FLEET_SECRET": SECRET}
+    env = _relay_boot.inherit_env({
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+        "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": share_token, "ALLOW_ANONYMOUS_ADMIN": "1",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+        "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
+        "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"), "FLEET_SECRET": SECRET,
+    })
     if cells_on:
         placement = work / "placement.json"
         placement.write_text(json.dumps({
@@ -120,7 +124,7 @@ def _relay(work: Path, cells_on: bool, share_token: str = ""):
                     if _ask(port, "GET", "/livez")[0] == 200:
                         break
                 assert time.monotonic() < deadline, "relay never answered /livez"
-                time.sleep(0.5)
+                time.sleep(0.03)
             yield port
         finally:
             p.terminate()
@@ -327,10 +331,11 @@ async def case_claim_checks_hold_after_opening_db():
     async with held_cell(set_hold=False):
         connect = send_ops._connect
 
-        def connect_after_hold():
+        def connect_after_hold(**kw):
             _set_hold()
-            return connect()
+            return connect(**kw)
 
+        send_ops._clear_pool()
         with patch.object(send_ops, "_connect", connect_after_hold):
             try:
                 send_ops.begin("onlyfans", AID, "hold-race", "composer", "1", "digest")

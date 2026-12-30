@@ -4,7 +4,9 @@ import sys
 
 import pytest
 
-from comment_gate_common import JS, OTHER, PY, PY_PRUNED, REPO, SH_PRUNED, TSX, TSX_PRUNED, commit, git, read, repo, run, write
+from comment_gate_common import JS, OTHER, PY, PY_PRUNED, REPO, SH_PRUNED, TOOLS, TSX, TSX_PRUNED, commit, git, read, repo, run, write
+
+UNTRACKED_TOOLS = TOOLS
 
 
 def test_pure_comment_prune_passes(repo):
@@ -595,6 +597,14 @@ def test_reader_exports_and_doc_string_keys(monkeypatch, src, unresolved, reads)
     tf = comment_lang.tree_facts(ast.parse(src))
     assert (tf.unresolved, tf.reads_docs) == (unresolved, reads)
     assert comment_lang.py_context([src]).all_docs is unresolved
+
+
+def test_name_imported_twice_resolves_to_the_last_import(monkeypatch):
+    import ast
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    import comment_lang
+    src = "from a import Foo as F\nfrom b import Bar as F\nprint(F.__doc__)\n"
+    assert comment_lang.tree_facts(ast.parse(src)).doc_names == {"Bar", "F"}
 
 
 def test_unparsable_context_file_naming_any_doc_reader_protects_all(monkeypatch):

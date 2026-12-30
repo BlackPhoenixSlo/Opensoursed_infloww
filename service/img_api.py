@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import anyio
 import functools
 import hashlib
 import logging
@@ -381,6 +382,51 @@ def _pin_sent_media(account_id: str, result: Any) -> None:
             log.debug("pin dispatch failed (media_id=%s)", media_id, exc_info=True)
 
 
+_img_inflight_lock = threading.Lock()
+_img_inflight: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Future[str]] = {}
+_ImgFlight = tuple[tuple[asyncio.AbstractEventLoop, str], asyncio.Future[str]]
+_IMG_FLIGHT_WAIT_S = 1.5
+
+
+def _finish_flight(flight: _ImgFlight | None, outcome: str = "retry") -> None:
+    if flight is None:
+        return
+    fkey, fut = flight
+    with _img_inflight_lock:
+        if _img_inflight.get(fkey) is not fut:
+            return
+        _img_inflight.pop(fkey, None)
+    try:
+        fkey[0].call_soon_threadsafe(lambda: fut.done() or fut.set_result(outcome))
+    except RuntimeError:
+        pass
+
+
+async def _acquire_img_flight(u: str, account: str | None, scope: str, want_webp: bool, width: int | None, fit: str | None) -> tuple[_ImgFlight | None, Response | None]:
+    global _img_cache_collapsed
+    if (cache_k := _img_cache_key(u, account, scope)) is None:
+        return None, None
+    fkey = (loop := asyncio.get_running_loop(), cache_k)
+    for _ in range(3):
+        with _img_inflight_lock:
+            if (existing := _img_inflight.get(fkey)) is None:
+                _img_inflight[fkey] = (fut := loop.create_future())
+                return (fkey, fut), None
+        try:
+            outcome = await asyncio.wait_for(
+                asyncio.shield(existing),
+                min(_IMG_FLIGHT_WAIT_S, admission.IMG_FETCH.wait_s),
+            )
+        except TimeoutError:
+            return None, None
+        if (cached := await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope, want_webp, width, fit)) is not None:
+            _img_cache_collapsed += 1
+            return None, cached
+        if outcome != "retry":
+            return None, None
+    return None, None
+
+
 @streams_router.get("/admin/streams")
 def admin_streams() -> dict:
     """Live view of the /img stream budget. `active` = currently streaming
@@ -394,6 +440,7 @@ def admin_streams() -> dict:
         "total_started": _img_total_started,
         "total_aborted": _img_total_aborted,
         "img_cache_collapsed": _img_cache_collapsed,
+        "img_inflight": len(_img_inflight),
         **admission.all_stats(),
     }
 
@@ -487,8 +534,20 @@ async def proxy_image(
     if range_hdr:
         upstream_headers["Range"] = range_hdr
 
+    flight: _ImgFlight | None = None
+    if not range_hdr:
+        flight, collapsed_resp = await _acquire_img_flight(u, account, scope, want_webp, width, fit)
+        if collapsed_resp is not None:
+            return collapsed_resp
+
     held = admission.VIDEO_STREAM if range_hdr else admission.IMG_FETCH
-    if not await held.enter_async(_log_name(u)[:80]):
+    try:
+        entered = await held.enter_async(_log_name(u)[:80])
+    except BaseException:
+        _finish_flight(flight, "retry")
+        raise
+    if not entered:
+        _finish_flight(flight, "error")
         raise HTTPException(
             status_code=503,
             detail=f"too many {held.name} requests in flight; retry shortly",
@@ -504,6 +563,7 @@ async def proxy_image(
         if cached is not None:
             global _img_cache_collapsed
             _img_cache_collapsed += 1
+            _finish_flight(flight, "cached")
             slot.exit()
             return cached
         try:
@@ -542,11 +602,13 @@ async def proxy_image(
                     _buffer_or_stream_webp, stale, u, slot,
                     account_id_hdr=hash_aid,
                     account=account, scope=scope, width=width, fit=fit, advertised=advertised,
+                    flight=flight,
                 )
         return _stream_upstream(
             r, u, slot, range_hdr,
-            account_id_hdr=hash_aid, account=account, scope=scope)
-    except BaseException:
+            account_id_hdr=hash_aid, account=account, scope=scope, flight=flight)
+    except BaseException as exc:
+        _finish_flight(flight, "error" if isinstance(exc, HTTPException) else "retry")
         try:
             # Default executor, NOT the anyio pool: a token-needing close while the slot is held is a deadlock cycle; closing a streamed response joins its thread, a cancelled frame cannot await.
             asyncio.get_running_loop().run_in_executor(None, _close_then_exit, r, slot)
@@ -590,6 +652,53 @@ def _close_then_exit(r: Any, held: Any) -> None:
         pass
     finally:
         held.exit()
+
+
+def _close_once(r: Any) -> Callable[[], None]:
+    lock, done = threading.Lock(), False
+
+    def close() -> None:
+        nonlocal done
+        with lock:
+            if done:
+                return
+            done = True
+        try:
+            r.close()
+        except Exception:
+            pass
+
+    return close
+
+
+class _ImgStream(StreamingResponse):
+    def __init__(self, raw_iter: Any, on_end: Callable[[], None], is_done: Callable[[], bool], **kw: Any) -> None:
+        self._raw_iter, self._on_end, self._is_done = raw_iter, on_end, is_done
+        super().__init__(raw_iter, **kw)
+
+    def _finish(self) -> None:
+        try:
+            self._raw_iter.close()
+        except Exception:
+            pass
+        finally:
+            self._on_end()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                try:
+                    await self.body_iterator.aclose()
+                except Exception:
+                    pass
+                finally:
+                    if not self._is_done():
+                        try:
+                            await asyncio.get_running_loop().run_in_executor(None, self._finish)
+                        except RuntimeError:
+                            self._finish()
 
 
 def _write_variant(bin_p: Path, width: int | None, data: bytes, fit: str | None = None) -> Path | None:
@@ -670,6 +779,7 @@ def _buffer_or_stream_webp(
     r: Any, u: str, held: Any, *,
     account_id_hdr: str, account: str | None, scope: str = "",
     width: int | None = None, fit: str | None = None, advertised: int = 0,
+    flight: _ImgFlight | None = None,
 ) -> Response:
     ct = r.headers.get("Content-Type", "application/octet-stream")
     out_headers = {"Cache-Control": _cache_control(scope), "Vary": "Accept", "X-Img-Cache": "MISS"}
@@ -699,8 +809,13 @@ def _buffer_or_stream_webp(
         else:
             completed = True
         if overflow:
+            _finish_flight(flight, "uncacheable")
             prefix = bytes(buf)
             handed_to_stream = True
+            slot, close_r = (held if isinstance(held, _SlotOnce) else _SlotOnce(held)), _close_once(r)
+            def _on_end() -> None:
+                close_r()
+                slot.exit()
             def _rest():
                 try:
                     yield prefix
@@ -708,8 +823,8 @@ def _buffer_or_stream_webp(
                         if chunk:
                             yield chunk
                 finally:
-                    _close_then_exit(r, held)
-            return StreamingResponse(_rest(), media_type=ct, status_code=200, headers=out_headers)
+                    _on_end()
+            return _ImgStream(_rest(), _on_end, lambda: slot._done, media_type=ct, status_code=200, headers=out_headers)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"upstream fetch failed: {e}") from e
     finally:
@@ -723,11 +838,13 @@ def _buffer_or_stream_webp(
     wrote = len(raw) <= _IMG_CACHE_MAX_BYTES and _img_cache_write(u, ct, raw, account, scope)
     out, busy = img_wire.transcode_webp_bounded(raw, ct, width=width, fit=fit)
     cache_var = (out is not None and len(out[0]) <= _IMG_CACHE_MAX_BYTES) or (wrote and not busy)
+    wrote_var = False
     if cache_var:
         h = _img_cache_key(u, account, scope)
         if h is not None:
             bin_p, _ = _img_cache_paths(h)
-            _write_variant(bin_p, width, out[0] if out is not None else b"", fit)
+            wrote_var = _write_variant(bin_p, width, out[0] if out is not None else b"", fit) is not None
+    _finish_flight(flight, "cached" if (wrote or wrote_var) else "uncacheable")
     if out is not None:
         return Response(out[0], media_type=out[1], headers=out_headers)
     if busy:
@@ -737,7 +854,8 @@ def _buffer_or_stream_webp(
 
 def _stream_upstream(r: Any, u: str, held: admission.Lane,
                      range_hdr: str | None, *,
-                     account_id_hdr: str, account: str | None, scope: str = "") -> StreamingResponse:
+                     account_id_hdr: str, account: str | None, scope: str = "",
+                     flight: _ImgFlight | None = None) -> StreamingResponse:
     ct = r.headers.get("Content-Type", "application/octet-stream")
     out_headers = {"Cache-Control": _cache_control(scope)}
     if account_id_hdr:
@@ -772,6 +890,14 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
     elif r.status_code == 206:
         global _img_cache_skipped_partial
         _img_cache_skipped_partial += 1
+    if cache_buffer is None:
+        _finish_flight(flight, "uncacheable")
+
+    slot, close_r = (held if isinstance(held, _SlotOnce) else _SlotOnce(held)), _close_once(r)
+    def _on_end() -> None:
+        close_r()
+        _finish_flight(flight, "retry")
+        slot.exit()
 
     def _safe_iter():
         global _img_active, _img_high_water, _img_total_started, _img_total_aborted
@@ -792,6 +918,7 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
                         if len(local_buf) + len(chunk) > _IMG_CACHE_MAX_BYTES:
                             _img_cache_skipped_too_big += 1
                             local_buf = None
+                            _finish_flight(flight, "uncacheable")
                         else:
                             local_buf.extend(chunk)
                     yield chunk
@@ -806,19 +933,20 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
             if aborted:
                 _img_total_aborted += 1
             _img_active = max(0, _img_active - 1)
-            try:
-                r.close()
-            except Exception:
-                pass
+            close_r()
+            wrote = False
             if completed and not aborted and local_buf is not None and len(local_buf) > 0:
                 try:
-                    _img_cache_write(u, ct, bytes(local_buf), account, scope)
+                    wrote = _img_cache_write(u, ct, bytes(local_buf), account, scope)
                 except Exception:
                     _warn("img cache write failed", u)
-            held.exit()
+            _finish_flight(flight, "cached" if wrote else "retry")
+            slot.exit()
 
-    return StreamingResponse(
+    return _ImgStream(
         _safe_iter(),
+        _on_end,
+        lambda: slot._done,
         media_type=ct,
         status_code=r.status_code,
         headers=out_headers,

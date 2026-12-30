@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { keepChatEntry } from "@/hooks/useChatBackEntry";
 import type { useChatMessages } from "@/hooks/useChatMessages";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import type { FanId } from "@/lib/fanId";
 
 import { anchorNext } from "./jumpAnchor";
@@ -19,11 +20,11 @@ export function useJumpToMessage({ accountId, fanId, handle, loadOlder, onJump }
   const anchorRef = useRef<string | null>(null);
   const anchorPagesRef = useRef(0);
 
-  function jumpToMessage(id: number) {
+  const jumpToMessage = useStableHandler((id: number) => {
     setHighlightId(id);
     onJump();
     setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 3000);
-  }
+  });
 
   useEffect(() => {
     const want = new URLSearchParams(window.location.search).get("msg");

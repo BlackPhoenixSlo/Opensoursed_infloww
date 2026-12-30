@@ -154,12 +154,12 @@ def case_redact_masks_passwords() -> None:
     assert proxy_registry.redact_line("1.2.3.4:x") == "1.2.3.4:x"
 
 
-def case_upsert_from_line_keeps_bindings() -> None:
+def case_upsert_line_keeps_bindings() -> None:
     _reset()
-    e = proxy_registry.upsert_from_line(f"1.2.3.4:8080:bob:{PW} hu-1")
+    e = proxy_registry.upsert_line(f"1.2.3.4:8080:bob:{PW} hu-1")[0]
     assert e["label"] == "hu-1" and e["user_id"] is None
     proxy_registry.assign_account("hu-1", "acct1")
-    proxy_registry.upsert_from_line("1.2.3.4:8080:bob:newpw hu-1")
+    proxy_registry.upsert_line("1.2.3.4:8080:bob:newpw hu-1")[0]
     got = proxy_registry.get_by_label("hu-1")
     assert got["password"] == "newpw", "re-paste must refresh credentials"
     assert got["assigned_account_ids"] == ["acct1"], got
@@ -208,7 +208,7 @@ def case_bulk_mixed_good_and_bad() -> None:
 def case_bulk_ownership_mirrors_single_upsert() -> None:
     _reset()
     _srv, _ = _stub_server()
-    proxy_registry.upsert_from_line("1.1.1.1:1 shared")
+    proxy_registry.upsert_line("1.1.1.1:1 shared")[0]
     out = as_user(_U("u1"), proxies_admin_api.admin_proxies_bulk, proxies_admin_api._ProxyBulkBody(
         text=f"2.2.2.2:2:bob:{PW} mine\n1.1.1.1:1:bob:{PW} shared"))
     assert [a["label"] for a in out["added"]] == ["mine"]
@@ -247,7 +247,7 @@ def case_bulk_tests_each_and_drops_new_failures() -> None:
 def case_bulk_existing_failing_label_is_kept() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_registry.upsert_line(f"1.1.1.1:1:bob:{PW} hu-1")[0]
     proxy_registry.assign_account("hu-1", "acct1")
     _FAIL["hu-1"] = "timeout"
     out = _bulk("1.1.1.1:1:bob:newpw hu-1")
@@ -261,7 +261,7 @@ def case_bulk_existing_failing_label_is_kept() -> None:
 def case_bulk_keeps_a_binding_made_while_the_test_ran() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_registry.upsert_line(f"1.1.1.1:1:bob:{PW} hu-1")[0]
     _DURING["hu-1"] = lambda: proxy_registry.assign_account("hu-1", "acct9")
     out = _bulk("1.1.1.1:1:bob:newpw hu-1")
     got = proxy_registry.get_by_label("hu-1")
@@ -282,7 +282,7 @@ def case_bulk_duplicate_label_reports_the_superseded_line() -> None:
 def case_bulk_deadline_reports_untested() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line(f"3.3.3.3:3:bob:{PW} old")
+    proxy_registry.upsert_line(f"3.3.3.3:3:bob:{PW} old")[0]
     _HANG["slow"] = _HANG["old"] = threading.Event()
     old = proxies_admin_api._BULK_TEST_DEADLINE_S
     proxies_admin_api._BULK_TEST_DEADLINE_S = 0.3
@@ -310,7 +310,7 @@ def _row(label):
 def case_manual_test_stores_probe_for_speed_column() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_registry.upsert_line(f"1.1.1.1:1:bob:{PW} hu-1")[0]
     proxy_health._state.pop("hu-1", None)
     out = as_user(None, proxies_admin_api.admin_proxies_test, "hu-1")
     assert out["ok"] and out["ttfb_ms"] == 7, out
@@ -325,7 +325,7 @@ def case_manual_test_stores_probe_for_speed_column() -> None:
 def case_manual_test_of_a_proxy_deleted_meanwhile_leaves_no_state() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_registry.upsert_line(f"1.1.1.1:1:bob:{PW} hu-1")[0]
     proxy_health._state.pop("hu-1", None)
 
     def delete():
@@ -350,7 +350,7 @@ def case_list_rows_always_carry_user_id_and_fresh_ttfb() -> None:
 def case_failover_counts_on_shared_proxies_are_site_owner_only() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line("1.1.1.1:1 shared")
+    proxy_registry.upsert_line("1.1.1.1:1 shared")[0]
     proxy_registry.upsert({**proxy_registry.parse_proxy_line("2.2.2.2:2 mine"), "user_id": "u1"})
     for label in ("shared", "mine"):
         proxy_health._state[label] = {**proxy_health_decide.blank(), "failed_over": 3, "failed_over_at": 9.0}
@@ -380,7 +380,7 @@ def case_upsert_owned_checks_the_owner_against_the_entry_it_writes() -> None:
     finally:
         proxy_registry._load_for_write = real
     assert proxy_registry.upsert_owned(proxy_registry.parse_proxy_line("1.2.3.4:1 hu-1"), "u1")[0]["user_id"] == "u1"
-    proxy_registry.upsert_from_line("3.3.3.3:3 shared")
+    proxy_registry.upsert_line("3.3.3.3:3 shared")[0]
     for line, want in (("1.2.3.4:2 hu-1", "not your proxy"), ("3.3.3.3:4 shared", "shared default proxy is read-only")):
         try:
             proxy_registry.upsert_owned(proxy_registry.parse_proxy_line(line), "u2")
@@ -440,7 +440,7 @@ def case_another_owners_proxy_is_not_found_for_test_and_delete() -> None:
 def case_list_quality_reads_ok_only_once_a_speed_probe_measured_it() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line("1.1.1.1:1 hu-1")
+    proxy_registry.upsert_line("1.1.1.1:1 hu-1")[0]
     proxy_health._state.pop("hu-1", None)
     assert _row("hu-1").get("quality") is None, _row("hu-1")
     proxy_health.note_speed(proxy_registry.get_by_label("hu-1"), {"small_ms": 120})
@@ -456,7 +456,7 @@ def case_an_endpoint_edit_by_form_or_paste_forgets_the_old_endpoints_health() ->
                  lambda: _bulk("2.2.2.2:2 hu-1")):
         _reset()
         _stub_server()
-        proxy_registry.upsert_from_line("1.1.1.1:1 hu-1")
+        proxy_registry.upsert_line("1.1.1.1:1 hu-1")[0]
         proxy_health._state["hu-1"] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "down"}
         proxy_quality._speed["hu-1"] = {"streak": 1, "exit": "4:aaaa"}
         edit()
@@ -475,7 +475,7 @@ def case_a_paste_or_form_without_auth_over_an_authed_label_saves_and_probes_no_c
                      lambda: _bulk("2.2.2.2:2 hu-1")):
             _reset()
             _stub_server()
-            proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+            proxy_registry.upsert_line(f"1.1.1.1:1:bob:{PW} hu-1")[0]
             seen.clear()
             edit()
             got = proxy_registry.get_by_label("hu-1")
@@ -487,7 +487,7 @@ def case_a_paste_or_form_without_auth_over_an_authed_label_saves_and_probes_no_c
 
 def case_an_endpoint_edit_clears_the_old_verified_ip() -> None:
     _reset()
-    proxy_registry.upsert_from_line("1.1.1.1:1 hu-1")
+    proxy_registry.upsert_line("1.1.1.1:1 hu-1")[0]
     proxy_registry.record_verification("hu-1", ip="203.0.113.1", geo="HU", ok=True)
     proxy_registry.upsert({**proxy_registry.get_by_label("hu-1"), "notes": "x"})
     assert proxy_registry.get_by_label("hu-1")["verified_ip"] == "203.0.113.1"
@@ -557,7 +557,7 @@ def case_a_capped_bulk_row_never_overwrites_a_label_added_meanwhile() -> None:
 def case_a_test_result_for_a_replaced_endpoint_writes_no_verified_ip() -> None:
     _reset()
     _stub_server()
-    proxy_registry.upsert_from_line("1.1.1.1:1 hu-1")
+    proxy_registry.upsert_line("1.1.1.1:1 hu-1")[0]
     _DURING["hu-1"] = lambda: proxy_registry.upsert_line("2.2.2.2:2 hu-1")
     as_user(None, proxies_admin_api.admin_proxies_test, "hu-1")
     got = proxy_registry.get_by_label("hu-1")

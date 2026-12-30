@@ -14,7 +14,7 @@ from sqlalchemy import select  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import llm_client  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import gen_info  # noqa: E402
+from automations import gen_info, gen_info_plan  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, AutomationRun, Fan, FanProfile, Message, SkipList  # noqa: E402
 from llm_client import LLMCapExceeded  # noqa: E402
@@ -105,7 +105,7 @@ async def case_cap_recorded_no_crash():
 async def case_force_ids_bypasses_rerun_gate():
     aid, fid = "acc_pofg_force", 9201
     await _seed(aid, fid, in_msgs=3)
-    assert gen_info._MIN_NEW_MSGS > 3, gen_info._MIN_NEW_MSGS
+    assert gen_info_plan.MIN_NEW_MSGS > 3, gen_info_plan.MIN_NEW_MSGS
     fake = _use_fake()
     llm_calls: list = []
     _patch_llm(calls=llm_calls)

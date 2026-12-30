@@ -5,7 +5,13 @@ export const ACCOUNTS_PATH = "/admin/accounts";
 export const APPLIED_SETTINGS_PATH = "/admin/settings/applied";
 export const CELL_MAP_PATH = "/auth/cells";
 export const ROSTER_COUNTS_PATH = "/admin/accounts/roster-counts";
+export const CLOCK_STATUS_PATH = "/admin/shifts/clock-status";
+export const EMPLOYEES_ALL_PATH = "/admin/employees?include_disabled=true";
 export const RECENT_SEED_LIMIT = 25;
+
+export function splitInboxPath(accountId: string): string {
+  return `/admin/split-inbox?account_id=${encodeURIComponent(accountId)}`;
+}
 
 export function recentChatsPath(limit = RECENT_SEED_LIMIT, accountId: string | null = null): string {
   const qs = new URLSearchParams({ limit: String(limit) });

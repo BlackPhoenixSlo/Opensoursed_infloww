@@ -263,14 +263,25 @@ export function usePaged(accountId: string | null, route: ((param: PageParam) =>
 export const isV2 = (body: unknown) => isObj(body);
 const V2_PROBE = "/api/of/v2/streaks/top";
 const V2_KEY = "oi:ofm:stats:v2";
+const V3_KEY = "oi:ofm:stats:v3";
 export const STATS_NOW_BUCKET_MS = 120_000;
 export const statsNow = (ms = Date.now()) => new Date(Math.floor(ms / STATS_NOW_BUCKET_MS) * STATS_NOW_BUCKET_MS);
-const readV2 = () => {
-  try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(V2_KEY) === "1"; } catch { return false; }
+const readFlag = (k: string) => {
+  try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(k) === "1"; } catch { return false; }
 };
-const markV2 = () => {
-  try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(V2_KEY, "1"); } catch {}
+const markFlag = (k: string) => {
+  try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(k, "1"); } catch {}
 };
+
+const V3_ROUTES = new Set<StatSource>(["payoutRequests", "referralRequests"]);
+const V2_SHAPED = new Set<StatSource>(["profileStats", "subsChart", "postsChart", "transactions", "massMessages", "postsTop", ...V2_ONLY]);
+const needsV3 = (sub: string, sources: StatSource[]) =>
+  sources.some((s) => V3_ROUTES.has(s)) ||
+  sub === "engagement/posts" ||
+  sub === "overview/top-highlights" ||
+  sub === "reach/promotions" ||
+  sub === "reach/trial-links" ||
+  sub === "reach/tracking-links";
 
 export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
   const qc = useQueryClient();
@@ -282,8 +293,10 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const sources = statsSources(page);
   const sub = basePage(page).slice("statistics/".length);
   const now = useMemo(() => statsNow(), [key, src]); // eslint-disable-line react-hooks/exhaustive-deps
-  const knownV2 = readV2();
+  const knownV2 = readFlag(V2_KEY);
+  const knownV3 = readFlag(V3_KEY);
   const needV2Probe = sources.length > 0 && (!knownV2 || sources.includes("streaksTop"));
+  const needV3Probe = sources.length > 0 && !knownV3 && needsV3(sub, sources);
   let phase2 = false;
   const query = (source: StatSource | "probe", route: string | null, selection?: string, probeEnabled = sources.length > 0) => ({
     queryKey: route ? statsKey(accountId, route, false) : [...statsKey(accountId, null, false), source],
@@ -298,21 +311,25 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     queries: [
       query("startDate", fixedRoute("startDate")),
       query("probe", V2_PROBE, undefined, needV2Probe),
-      { ...query("probe", POST_STATS_PROBE), ...postStatsProbe(accountId) },
+      { ...query("probe", POST_STATS_PROBE, undefined, needV3Probe), ...postStatsProbe(accountId) },
     ],
   });
   const v2 = knownV2 || isV2(probeQ.data);
-  useEffect(() => { if (isV2(probeQ.data)) markV2(); }, [probeQ.data]);
-  const v3 = v2 && probe3Q.data === true;
+  useEffect(() => { if (isV2(probeQ.data)) markFlag(V2_KEY); }, [probeQ.data]);
+  const v3 = v2 && (knownV3 || probe3Q.data === true);
+  useEffect(() => { if (probe3Q.data === true) markFlag(V3_KEY); }, [probe3Q.data]);
   const { data: me } = useQuery(ofMeQuery(accountId));
   phase2 = v2;
-  const known = ((!needV2Probe || !probeQ.isPending) && !(v2 && probe3Q.isPending)) || !accountId;
+  const v2Known = !accountId || !needV2Probe || !probeQ.isPending;
+  const v3Known = !accountId || !needV3Probe || !probe3Q.isPending;
   const userStart = startOf(startQ.data, tz);
   const p = periodOf(key, now, tz, userStart);
   const selection = selectionOf(p);
-  const ready = (key !== "all" || !!userStart) && known;
+  const periodReady = key !== "all" || !!userStart;
+  const sourceReady = (s: StatSource) =>
+    periodReady && (V3_ROUTES.has(s) ? v2Known && (!v2 || v3Known) : V2_SHAPED.has(s) ? v2Known : true);
   const x: RouteCtx = { picks: pk, v2, v3, sub, tz, top: probeQ.data };
-  const routes = ALL_SOURCES.map((s) => (FIXED.includes(s) ? fixedRoute(s) : ready ? statsRoute(s, p, x) : null));
+  const routes = ALL_SOURCES.map((s) => (FIXED.includes(s) ? fixedRoute(s) : sourceReady(s) ? statsRoute(s, p, x) : null));
   const results = useQueries({ queries: ALL_SOURCES.map((s, i) => query(s, routes[i], selection)) });
   const skipAhead: Partial<Record<StatSource, boolean>> = v3
     ? {}
@@ -321,12 +338,12 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     : { transactions: sub === "statements/earnings", payoutRequests: sub === "statements/payout-request", referralRequests: sub.startsWith("statements/referrals/") };
   const lists = PAGED.map((s) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    usePaged(accountId, sources.includes(s) && ready && (v2 || !V2_ONLY.includes(s)) ? (param) => listRoute(s, p, param, x) : null, (last, pages) => nextParam(s, last, pages, x), p, !!skipAhead[s]),
+    usePaged(accountId, sources.includes(s) && sourceReady(s) && (v2 || !V2_ONLY.includes(s)) ? (param) => listRoute(s, p, param, x) : null, (last, pages) => nextParam(s, last, pages, x), p, !!skipAhead[s]),
   );
   const stamp = [...results.map((r) => `${r.dataUpdatedAt}:${r.status}`), ...lists.map((l) => l.stamp), probeQ.dataUpdatedAt].join(",");
   const failed = [...results.filter((r, i) => r.isError && sources.includes(ALL_SOURCES[i])), ...lists.filter((l, i) => l.error && sources.includes(PAGED[i]))];
   const retry = failed.length ? () => failed.forEach((q) => void q.refetch()) : null;
-  useEffect(() => resetPicks(), [src]);
+  useEffect(() => resetPicks, [src]);
 
   useEffect(() => {
     const frame = frameRef.current;

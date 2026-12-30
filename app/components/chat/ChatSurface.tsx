@@ -432,10 +432,14 @@ export const ChatSurface = memo(function ChatSurface({
   const canPin = useCan(accountId, "pin_message");
   const pinP = useCapability(accountId, "pin_message");
   const replyP = useCapability(accountId, "reply_to_message_id");
-  const loadedPinned = useMemo(
-    () => (handle.data ?? []).filter((m) => m.isPinned),
-    [handle.data],
-  );
+  const prevLoadedPinnedRef = useRef<OFMessage[]>([]);
+  const loadedPinned = useMemo(() => {
+    const next = (handle.data ?? []).filter((m) => m.isPinned);
+    const prev = prevLoadedPinnedRef.current;
+    if (next.length === prev.length && next.every((m, i) => m === prev[i])) return prev;
+    prevLoadedPinnedRef.current = next;
+    return next;
+  }, [handle.data]);
   const knownPinCount = liveChat?.countPinnedMessages ?? chat.countPinnedMessages;
   const needPinnedRead = !isPhone && threadSettled && knownPinCount !== 0 && handle.hasOlder;
   const pinnedQ = useChatPinned(accountId, fanId, needPinnedRead);
@@ -476,6 +480,9 @@ export const ChatSurface = memo(function ChatSurface({
   const onEditName = useCallback(() => dispatchDrawer({ type: "editName" }), []);
   const onToggleInsights = useCallback(() => dispatchDrawer({ type: "toggle" }), []);
   const onToggleFind = useCallback(() => setSearchOpen((v) => !v), []);
+  const onCloseSearch = useCallback(() => setSearchOpen(false), []);
+  const onTogglePinned = useCallback(() => setPinnedOpen((v) => !v), []);
+  const onClosePinned = useCallback(() => setPinnedOpen(false), []);
   const onComposeWith = useCallback((t: PickedTemplate) => composerApiRef.current?.applyTemplate(t), []);
   const onClearQuoted = useCallback(() => setQuoted(null), []);
   const priorSend = useStableHandler((text: string, target?: { accountId: string; fanId: FanId }) => {
@@ -591,9 +598,9 @@ export const ChatSurface = memo(function ChatSurface({
           hasOlder={handle.hasOlder}
           loadingOlder={handle.isLoadingOlder}
           olderFailed={handle.olderFailed}
-          onLoadOlder={() => loadOlderSeeded()}
+          onLoadOlder={loadOlderSeeded}
           onPick={jumpToMessage}
-          onClose={() => setSearchOpen(false)}
+          onClose={onCloseSearch}
         />
       )}
 
@@ -606,7 +613,7 @@ export const ChatSurface = memo(function ChatSurface({
           <PinnedBar
             pinned={pinnedMessages}
             open={pinnedOpen}
-            onToggle={() => setPinnedOpen((v) => !v)}
+            onToggle={onTogglePinned}
           />
         </div>
       )}
@@ -656,7 +663,7 @@ export const ChatSurface = memo(function ChatSurface({
           pinned={pinnedMessages}
           ownerUserId={ownerUserId}
           open={pinnedOpen}
-          onClose={() => setPinnedOpen(false)}
+          onClose={onClosePinned}
           onJumpTo={jumpToMessage}
         />
       )}

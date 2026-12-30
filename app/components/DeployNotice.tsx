@@ -7,7 +7,6 @@ import { IfButton } from "@/components/ui/ifControls";
 import { IF_MODAL_BOX } from "@/components/ui/ifModalBox";
 import { useScopeAccountId } from "@/contexts/ScopeContext";
 import { useNow } from "@/hooks/useNow";
-import { episodeFlush } from "@/hooks/useUpdateEpisode";
 import { useUpdateWait } from "@/hooks/useVisibleWait";
 import { BRAND_NAME } from "@/lib/brand";
 import {
@@ -15,7 +14,7 @@ import {
 } from "@/lib/deployNotice";
 import { eventBus } from "@/lib/events";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
-import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
+import { lazyModule, preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
 import { reloadFor } from "@/lib/reloadCause";
 import { watchStaleBuild } from "@/lib/staleTab";
 import { cn } from "@/lib/utils";
@@ -24,6 +23,7 @@ const FLOAT = "fixed left-1/2 -translate-x-1/2 top-[calc(var(--shell-top,0px)+12
 const POPUP_LOAD_MS = 4_000;
 
 export const prePopupMod = lazyModule(() => import("./DeployPrePopup"));
+export const updateEpisodeMod = lazyModule(() => import("@/hooks/useUpdateEpisode"));
 
 export function DeployNotice() {
   useEffect(() => eventBus.on("deploy_notice", (event) => {
@@ -35,6 +35,7 @@ export function DeployNotice() {
   const n = useDeployNotice();
   const popupOpen = n.phase === "pre" && n.open;
   const popup = useLazyModuleState(prePopupMod, popupOpen, false);
+  useLazyModuleState(updateEpisodeMod, n.phase === "done", false);
   const popupMissing = popupOpen && !popup.mod;
   useEffect(() => {
     if (!popupMissing) return;
@@ -60,6 +61,7 @@ export function DeployNotice() {
     return n.open && popup.mod ? <popup.mod.PrePopup left={n.until - now} total={n.total} accountId={accountId} /> : null;
   }
   if (n.phase === "done") {
+    const preloadFlush = () => preloadQuietly(updateEpisodeMod);
     return (
       <div ref={doneRef} role="status" data-deploy-notice="done"
         className={cn(FLOAT, IF_MODAL_BOX, "flex w-[min(440px,calc(100vw-32px))] items-center gap-3 border border-border py-3 pl-4 pr-3")}>
@@ -68,7 +70,14 @@ export function DeployNotice() {
           {BRAND_NAME} updated{" "}
           <span className="text-fg/70">— reload to get the latest version</span>
         </p>
-        <IfButton variant="primary" onClick={() => { episodeFlush(); leaveDone(); reloadFor("deploy_notice"); }}>Reload</IfButton>
+        <IfButton
+          variant="primary"
+          onPointerEnter={preloadFlush}
+          onFocus={preloadFlush}
+          onClick={() => { updateEpisodeMod.current?.episodeFlush(); leaveDone(); reloadFor("deploy_notice"); }}
+        >
+          Reload
+        </IfButton>
         <button type="button" aria-label="Close" onClick={() => dispatchDeployNotice({ type: "close" })}
           className="grid h-6 w-6 shrink-0 place-items-center rounded text-fg/70 hover:text-fg">
           <X className="h-4 w-4" aria-hidden />

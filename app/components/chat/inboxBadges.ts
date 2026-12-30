@@ -1,5 +1,5 @@
 import type { FanBumps } from "@/hooks/rosterBumps";
-import type { GroupCount, InboxCount, RosterCount } from "@/hooks/useRosterCounts";
+import { TAB_KEYS, type GroupCount, type InboxCount, type RosterCount, type TabCounts, type TabKey } from "@/hooks/useRosterCounts";
 import type { FreshnessValues } from "@/lib/creatorFreshness";
 import type { InboxModel } from "@/lib/splitInbox";
 
@@ -27,14 +27,41 @@ export function pendingIn(fans: FanBumps | undefined, since: number, keep: ((fan
 export function oweTotal(
   creators: readonly string[], picks: Readonly<Record<string, number>>,
   slotOf: (aid: string) => Slot, counts: Readonly<Record<string, RosterCount>>,
-): number | null {
-  if (!creators.length) return null;
+  fallback: (creators: ReadonlySet<string>) => number,
+): number {
+  const unknown = new Set<string>();
   let sum = 0;
   for (const aid of creators) {
     const { slot, count } = badgeSource(slotOf(aid), counts[aid], picks[aid]);
     const n = typeof slot?.amber === "number" ? slot.amber : count?.owe_reply;
-    if (typeof n !== "number") return null;
-    sum += n;
+    if (typeof n === "number") sum += n;
+    else unknown.add(aid);
   }
-  return sum;
+  return unknown.size ? sum + fallback(unknown) : sum;
+}
+
+export interface TabTotals extends TabCounts {
+  short?: readonly TabKey[];
+}
+
+export function tabTotals(
+  creators: readonly string[], picks: Readonly<Record<string, number>>, counts: Readonly<Record<string, RosterCount>>,
+  open: string | null, openIsWhole: boolean, openRows: (creators: ReadonlySet<string> | null) => number,
+  honours: (aid: string, tab: TabKey) => boolean,
+): TabTotals {
+  const out: TabTotals = {};
+  const short: TabKey[] = [];
+  for (const tab of TAB_KEYS) {
+    if (tab === open && openIsWhole) {
+      out[tab] = openRows(null);
+      continue;
+    }
+    const asked = creators.filter((aid) => honours(aid, tab));
+    const known = asked.map((aid) => badgeSource(undefined, counts[aid], picks[aid]).count?.tabs?.[tab]);
+    const unknown = new Set(asked.filter((_, i) => known[i] === undefined));
+    if (unknown.size === asked.length && tab !== open) continue;
+    out[tab] = known.reduce<number>((sum, n) => sum + (n ?? 0), 0) + (tab === open && unknown.size ? openRows(unknown) : 0);
+    if (asked.some((aid) => counts[aid]?.tabs_short)) short.push(tab);
+  }
+  return short.length ? { ...out, short } : out;
 }

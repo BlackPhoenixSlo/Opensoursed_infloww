@@ -74,6 +74,7 @@ export interface MessageMenuContext {
   accountId: string | null;
   copy(text: string): Promise<void>;
   newWrites: boolean;
+  subscribe?: (cb: () => void) => () => void;
 }
 
 const MENU_BTN = "button[data-oi-msg-menu]";
@@ -419,13 +420,27 @@ export function useOfMessageMenu(frameRef: RefObject<HTMLIFrameElement | null>, 
     const pinnedKey = ["chat-pinned", accountId ?? "", String(fanId ?? "")];
     const key = isPinned ? pinnedKey : threadKey;
     const writes = accountId && chat ? messageWrites(accountId, chat, qc, (m) => unsend.current(m)) : null;
+    const reads = new Map<string, MessageRead>();
+    const byId = new Map<string, MenuMessage>();
+    const listeners = new Set<() => void>();
+    const sameKey = (qk: readonly unknown[]) => qk.length === key.length && qk.every((v, i) => v === key[i]);
+    const stamp = () => {
+      const list = qc.getQueryData<MenuMessage[]>(key);
+      byId.clear();
+      for (const m of list ?? []) byId.set(String(m.id), m);
+      stampReads(reads, list);
+    };
+    const subscribe = (cb: () => void) => {
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    };
     const bind = () => {
       unbind?.();
       const doc = frame.contentDocument;
       if (!doc?.body) return void (unbind = undefined);
       unbind = bindMessageMenu(doc, {
         chat,
-        message: (id) => (qc.getQueryData<MenuMessage[]>(key) ?? []).find((m) => String(m.id) === id),
+        message: (id) => byId.get(id),
         left: (m) => unsendLeft(reads, m),
         limited,
         pins,
@@ -434,13 +449,15 @@ export function useOfMessageMenu(frameRef: RefObject<HTMLIFrameElement | null>, 
         accountId,
         copy: (text) => copyTextOrThrow(text, doc),
         newWrites,
+        subscribe,
       });
     };
-    const reads = new Map<string, MessageRead>();
-    const stamp = () => stampReads(reads, qc.getQueryData<MenuMessage[]>(key));
     stamp();
     const unsubscribe = qc.getQueryCache().subscribe((e) => {
-      if (e.type === "updated" && JSON.stringify(e.query.queryKey) === JSON.stringify(key)) stamp();
+      if (e.type === "updated" && sameKey(e.query.queryKey)) {
+        stamp();
+        for (const f of listeners) f();
+      }
     });
     if (frame.contentDocument?.readyState === "complete") bind();
     frame.addEventListener("load", bind);

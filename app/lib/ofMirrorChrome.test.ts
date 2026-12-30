@@ -46,6 +46,12 @@ describe("injectOfChrome", () => {
     );
   });
 
+  it("clears gratuitous permanent will-change and stationary swiper 3d layers across mirror pages", () => {
+    expect(OF_CHROME_CSS).toContain(".g-btn,.vue-recycle-scroller.ready .vue-recycle-scroller__item-view");
+    expect(OF_CHROME_CSS).toContain(".l-wrapper__sidebar .b-profile__content__item");
+    expect(OF_CHROME_CSS).toContain(".post_media .swiper-wrapper,.post_media .swiper-slide{transform:none!important}");
+  });
+
   it("waits for a document with a head", () => {
     expect(injectOfChrome(null)).toBe(false);
   });

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import Any, Awaitable, Callable, Iterable
 
-from sqlalchemy import select, union_all
+from sqlalchemy import DateTime, bindparam, text
 
 from db.engine import get_session
-from db.models import Message
 from events import js_safe_id
-from messages import has_expiring_placeholder, row_to_dict, seed_where
+from messages import SEED_WHERE_SQL, has_expiring_placeholder, seed_where_params
 
 log = logging.getLogger(__name__)
 
@@ -17,9 +17,10 @@ HEAD_CHATS = 15
 HEAD_MESSAGES = 4
 HEADS_WAIT_S = 0.3
 
-_COLS = tuple(c for c in Message.__table__.c if c.key not in ("raw_json", "image_desc"))
-_HEAD_KEYS = ("message_id", "direction", "sender_name", "body", "media_count", "price_cents", "is_tip", "is_paid",
-              "created_at")
+_SQL_COLS = (
+    "account_id, fan_id, message_id, direction, sender_name, body, "
+    "media_count, price_cents, is_tip, is_paid, created_at"
+)
 
 
 def _fan_id(ch: dict) -> int | None:
@@ -47,15 +48,31 @@ def top_unread(rows: Iterable[tuple[str, dict]], k: int = HEAD_CHATS) -> list[tu
     return out
 
 
+def _at_dt(v: Any) -> datetime:
+    return v if isinstance(v, datetime) else datetime.fromisoformat(v)
+
+
+def _opt_bool(v: Any) -> bool | None:
+    return None if v is None else bool(v)
+
+
 def _row(r: Any) -> dict[str, Any]:
-    d = row_to_dict(r)
-    return {k: d[k] for k in _HEAD_KEYS}
+    at = r.created_at
+    return {
+        "message_id": js_safe_id(r.message_id), "direction": r.direction, "sender_name": r.sender_name,
+        "body": r.body, "media_count": r.media_count, "price_cents": r.price_cents,
+        "is_tip": _opt_bool(r.is_tip), "is_paid": _opt_bool(r.is_paid),
+        "created_at": _at_dt(at).isoformat() if at is not None else None,
+    }
+
+
+def _copy_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [dict(it) for it in items]
 
 
 async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> dict[tuple[str, int], list[dict]]:
     if not pairs:
         return {}
-    import copy
     import read_cache
     tables = ("messages",)
     out: dict[tuple[str, int], list[dict]] = {}
@@ -71,26 +88,26 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
         hit, cached = read_cache.get(tables, ckey, account_id=aid, fan_id=fid)
         if hit:
             if cached:
-                out[pair] = copy.deepcopy(cached)
+                out[pair] = _copy_items(cached)
         else:
             stamps[pair] = read_cache.stamp(tables, account_id=aid, fan_id=fid)
             missing.append(pair)
     if not missing:
         return out
-    where = seed_where()
-    parts = [
-        select(*_COLS)
-        .where(Message.account_id == aid, Message.fan_id == fid)
-        .where(*where)
-        .order_by(Message.created_at.desc(), Message.message_id.desc())
-        .limit(per_chat)
-        .subquery()
-        for aid, fid in missing
-    ]
-    q = union_all(*(select(p) for p in parts)) if len(parts) > 1 else select(parts[0])
+    params: dict[str, Any] = {**seed_where_params(), "lim": per_chat}
+    parts = []
+    for i, (aid, fid) in enumerate(missing):
+        params[f"a{i}"] = aid
+        params[f"f{i}"] = fid
+        parts.append(
+            f"SELECT * FROM (SELECT {_SQL_COLS} FROM messages "
+            f"WHERE account_id = :a{i} AND fan_id = :f{i} AND {SEED_WHERE_SQL} "
+            f"ORDER BY created_at DESC, message_id DESC LIMIT :lim) AS t{i}"
+        )
+    q = text(" UNION ALL ".join(parts)).bindparams(bindparam("floor", type_=DateTime))
     async with get_session() as s:
-        rows = (await s.execute(q)).all()
-    rows.sort(key=lambda r: (r.created_at, r.message_id), reverse=True)
+        rows = (await s.execute(q, params)).all()
+    rows.sort(key=lambda r: (_at_dt(r.created_at), r.message_id), reverse=True)
     by_pair_rows: dict[tuple[str, int], list[Any]] = {}
     for r in rows:
         by_pair_rows.setdefault((r.account_id, r.fan_id), []).append(r)
@@ -104,7 +121,7 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
             read_cache.store(
                 tables,
                 ("thread_head", aid, fid, per_chat),
-                copy.deepcopy(items),
+                _copy_items(items),
                 stamps[pair],
                 account_id=aid,
                 fan_id=fid,

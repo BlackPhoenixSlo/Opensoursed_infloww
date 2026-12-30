@@ -11,7 +11,7 @@ import {
   useFlagsReview,
   type FlagsReviewItem,
 } from "@/hooks/useVaultCache";
-import { mirrorFullSrc } from "@/lib/mediaUrl";
+import { mirrorFullSrc, thumbWidth } from "@/lib/mediaUrl";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { MediaMeta, OverLines, REGION_LABEL, Reasons, STATE_TONE } from "@/components/vault/regionBits";
 import { IfButton, IfHelp, IfInput, IfModal } from "@/components/ui/infloww";
@@ -64,8 +64,10 @@ function Card({
     >
       {/* Full frame, letterboxed: a square crop hides edge-of-frame waistband/genitalia, which is what the reviewer checks. */}
       <img
-        src={mirrorFullSrc(accountId, item.media_id)}
+        src={mirrorFullSrc(accountId, item.media_id, thumbWidth(320), "contain")}
         alt=""
+        loading="lazy"
+        decoding="async"
         onClick={() => setZoom(true)}
         title="Click to view full size"
         className="w-full h-60 object-contain bg-black/70 cursor-zoom-in"

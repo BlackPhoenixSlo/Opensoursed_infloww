@@ -12,6 +12,7 @@ from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, BeforeValidator, Field
 
+import audit_log
 import of_pacing
 import platforms
 from accounts import UUID_SHAPE
@@ -675,11 +676,12 @@ async def _check_bought(account_id: str, fan_id: int, read_at: Sequence[datetime
     key = (account_id, fan_id)
     now = datetime.utcnow()
     if (platforms.for_account(account_id) is not platforms.ONLYFANS
-            or time.monotonic() < _BOUGHT_FAILED.get(key, 0.0)
             or any(at is not None and now - at < SYNC_FRESH for at in read_at)):
         return "skipped"
     if account_id in _BOUGHT_BUSY or _sync_lock(account_id, fan_id).locked() or of_pacing.cooling(account_id):
         return "busy"
+    if time.monotonic() < _BOUGHT_FAILED.get(key, 0.0):
+        return "failed"
     _BOUGHT_BUSY.add(account_id)
     if len(_BOUGHT_FAILED) >= BOUGHT_REMEMBERED:
         _BOUGHT_FAILED.clear()
@@ -767,7 +769,7 @@ async def _stamp_sync(account_id: str, fan_id: int, **vals: Any) -> None:
 
 
 @router.post("/admin/vault/fan-history/sync")
-async def admin_vault_fan_history_sync(body: _FanHistorySyncBody = Body(...)) -> dict[str, Any]:
+async def admin_vault_fan_history_sync(request: Request, body: _FanHistorySyncBody = Body(...)) -> dict[str, Any]:
     """GET /admin/vault/fan-history's body (`history`), after first filling `vault_sends` from OF's chat
     gallery when this Fan was not synced in 7 days (`synced: true`). Synced recently, or a failed walk
     within the hour: no OF call (`cached: true`). A failed walk returns the local history (`synced: false`).
@@ -780,6 +782,7 @@ async def admin_vault_fan_history_sync(body: _FanHistorySyncBody = Body(...)) ->
     from sqlalchemy import select
 
     if body.bought_only:
+        audit_log.skip(request)
         async with get_session() as s:
             row = (await s.execute(select(FanMediaSync.synced_at, FanMediaSync.bought_checked_at).where(
                 FanMediaSync.account_id == body.account_id, FanMediaSync.fan_id == body.fan_id))).first()

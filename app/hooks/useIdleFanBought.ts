@@ -10,6 +10,7 @@ import { setVaultHistory, type FanVaultHistoryResp } from "./useFanVaultHistory"
 
 export const BOUGHT_OPEN_MS = 3_000;
 export const BOUGHT_RETRY_MS = 10 * 60_000;
+export const BOUGHT_ANSWERED_MS = 24 * 60 * 60_000;
 export const BOUGHT_BUSY_MS = 3_000;
 export const BOUGHT_PARALLEL = 4;
 
@@ -79,7 +80,7 @@ export function useIdleFanBought(selected: OpenChat | null, targets: readonly Op
       running.add(accountId);
       due.current.set(keyOf(chat), Date.now() + BOUGHT_RETRY_MS);
       arm();
-      const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null; busy?: boolean } | undefined>(
+      const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null; synced?: boolean; cached?: boolean; busy?: boolean } | undefined>(
         "/admin/vault/fan-history/sync",
         { account_id: accountId, fan_id: fanId, bought_only: true },
         { accountId, priority: "background" },
@@ -87,6 +88,7 @@ export function useIdleFanBought(selected: OpenChat | null, targets: readonly Op
       ).catch(() => undefined);
       if (live) await setVaultHistory(qc, accountId, fanId, resp?.history);
       if (resp?.busy) due.current.set(keyOf(chat), Date.now() + BOUGHT_BUSY_MS * (1 + Math.random()));
+      else if (resp?.synced || resp?.cached) due.current.set(keyOf(chat), Date.now() + BOUGHT_ANSWERED_MS);
       running.delete(accountId);
       tabsFrom.set(accountId, Date.now() + PREFETCH_QUIET_MS);
       arm();

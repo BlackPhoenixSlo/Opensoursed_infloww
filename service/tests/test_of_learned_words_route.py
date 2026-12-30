@@ -59,7 +59,7 @@ class _RefusingOF:
     def __init__(self) -> None:
         self.client = of_client.OFClient.__new__(of_client.OFClient)
         self.client.account_id = A
-        self.client._signed_slots = threading.BoundedSemaphore(8)
+        self.client._signed_slots = of_client._SignedSlotPool(8, 0)
         self.client._http_call = self._http_call
         self.posted: list[dict] = []
 

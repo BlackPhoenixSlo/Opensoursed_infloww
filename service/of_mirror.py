@@ -4,9 +4,10 @@ import asyncio
 import logging
 from typing import Any, Callable, Iterable
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import automation_executor as ax
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from db.engine import get_session
 
@@ -48,6 +49,7 @@ async def delete_mirrored(
     of_delete: Callable[[Any, int], Any],
     not_found: str,
     label: str,
+    request: Request,
 ) -> dict[str, Any]:
     async with get_session() as s:
         row = await s.get(model, mirror_id)
@@ -55,6 +57,7 @@ async def delete_mirrored(
             raise HTTPException(404, not_found)
         assert_account_owned(row.account_id)
         account_id = row.account_id
+        setattr(request.state, AUDIT_ACCOUNT, account_id)
         of_id = getattr(row, of_id_attr, None)
 
     # Session is closed before the OF call (a network round-trip that can hang; SQLite has one writer) and re-opened after.

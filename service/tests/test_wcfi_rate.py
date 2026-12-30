@@ -1198,10 +1198,21 @@ async def case_restart_after_rating_sends_the_discount_once():
 
 
 async def case_full_ai_release_graduates_quietly():
+    from automations import full_ai_owner_io
+
     aid, fid = "acc_rate11", 8111
     fake, _ = await _entered(aid, fid)
-    assert await wcfi_rate.release(aid, [fid]) == 1
-    assert await wcfi_rate.release(aid, [fid]) == 0
+    orig = full_ai_owner_io.stand_down
+
+    async def _claim(_aid, fids, **_kw):
+        return ({int(f) for f in fids}, {})
+
+    full_ai_owner_io.stand_down = _claim
+    try:
+        assert await wcfi_rate.sweep(aid, datetime.utcnow(), [fid]) == 1
+        assert await wcfi_rate.sweep(aid, datetime.utcnow(), [fid]) == 0
+    finally:
+        full_ai_owner_io.stand_down = orig
     assert (await _listed(aid, fid)).reason == "info"
     assert (await _st(aid, fid))["done_reason"] == "full_ai" and len(fake.sent) == 1
 

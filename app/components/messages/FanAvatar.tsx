@@ -3,7 +3,7 @@
 
 import { FanOnlineDot } from "@/components/chat/OnlineDot";
 import type { FanId } from "@/lib/fanId";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 
 export default function FanAvatar({
@@ -17,7 +17,7 @@ export default function FanAvatar({
   alt: string;
   fanId?: FanId | null;
 }) {
-  const src = url ? proxyImage(url, accountId) : "";
+  const src = url ? proxyImage(url, accountId, null, thumbWidth(40), "cover") : "";
   return (
     <div className="relative flex-shrink-0">
       <div

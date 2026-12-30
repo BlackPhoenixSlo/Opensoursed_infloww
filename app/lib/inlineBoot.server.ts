@@ -1,8 +1,9 @@
 import type { InlineAnswer, InlineData } from "@/lib/inlineBoot";
 import { inlineKey, isBootedPath } from "@/lib/inlineBoot";
 import {
-  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, ME_PATH,
-  RECENT_SEED_LIMIT, recentChatsPath, ROSTER_COUNTS_PATH, splitAccountInline, threadHeadInlineKey,
+  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CELL_MAP_PATH, CHATTER_ACCOUNTS_PATH, CHATTER_ME_PATH, CLOCK_STATUS_PATH,
+  EMPLOYEES_ALL_PATH, ME_PATH, RECENT_SEED_LIMIT, recentChatsPath, ROSTER_COUNTS_PATH, splitAccountInline,
+  splitInboxPath, threadHeadInlineKey,
 } from "@/lib/bootPaths";
 import { bundlePath, type Screen } from "@/lib/screenKey";
 import { bootScreen, type CookieRead } from "@/lib/screenEntry";
@@ -10,7 +11,7 @@ import { bootScreen, type CookieRead } from "@/lib/screenEntry";
 export const INLINE_TIMEOUT_MS = 2_500;
 const PROBES = [ME_PATH, CHATTER_ME_PATH];
 // Cells: only agency-scoped reads Control answers itself; Creator/fan-in keys carry actor+grant+placement gen. The map releases the Cell reads, and without oi_actor a Cell answers them with an empty 200.
-const CELLS_EXTRAS = new Set([APPLIED_SETTINGS_PATH]);
+const CELLS_EXTRAS = new Set([APPLIED_SETTINGS_PATH, CLOCK_STATUS_PATH, EMPLOYEES_ALL_PATH]);
 
 export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): string[] {
   if (!pathAndSearch) return [];
@@ -23,20 +24,29 @@ export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): s
   return [...PROBES, ...map, ...extra.filter((p) => CELLS_EXTRAS.has(p))].map(inlineKey);
 }
 
+function isChatterOnly(cookie: CookieRead): boolean {
+  return !!(cookie("chatterly_chatter_session") && !cookie("chatterly_session"));
+}
+
 function accountPaths(cookie: CookieRead): string[] {
-  if (cookie("chatterly_chatter_session") && !cookie("chatterly_session")) return [CHATTER_ACCOUNTS_PATH];
-  return [ACCOUNTS_PATH];
+  return isChatterOnly(cookie) ? [CHATTER_ACCOUNTS_PATH] : [ACCOUNTS_PATH];
+}
+
+function shellPaths(cookie: CookieRead): string[] {
+  return isChatterOnly(cookie)
+    ? [APPLIED_SETTINGS_PATH, CLOCK_STATUS_PATH]
+    : [APPLIED_SETTINGS_PATH, CLOCK_STATUS_PATH, EMPLOYEES_ALL_PATH];
 }
 
 function extraPaths(pathname: string, s: Screen | null, cookie: CookieRead): string[] {
-  if (pathname === "/") return [APPLIED_SETTINGS_PATH, ...(s ? [bundlePath(s)] : [])];
+  if (pathname === "/") return [...shellPaths(cookie), ...(s ? [bundlePath(s)] : [])];
   if (pathname === "/messages-pro") {
-    return [...accountPaths(cookie), APPLIED_SETTINGS_PATH, ROSTER_COUNTS_PATH, ...(s ? [recentChatsPath(), bundlePath(s)] : [])];
+    return [...accountPaths(cookie), ...shellPaths(cookie), ROSTER_COUNTS_PATH, ...(s ? [recentChatsPath(), bundlePath(s)] : [])];
   }
   if (s?.kind === "chat") {
     return [
-      ...accountPaths(cookie), APPLIED_SETTINGS_PATH, recentChatsPath(RECENT_SEED_LIMIT, s.accountId), bundlePath(s),
-      threadHeadInlineKey(s.accountId, s.fanId),
+      ...accountPaths(cookie), ...shellPaths(cookie), ROSTER_COUNTS_PATH, splitInboxPath(s.accountId),
+      recentChatsPath(RECENT_SEED_LIMIT, s.accountId), bundlePath(s), threadHeadInlineKey(s.accountId, s.fanId),
     ];
   }
   return [];

@@ -52,6 +52,8 @@ html[${OF_INSIGHTS_ATTR}] .b-chats__conversations-content{max-width:none!importa
 .b-make-post__actions .b-chat__btn-submit{flex:0 0 auto!important}
 .b-chats__conversations-list .vue-recycle-scroller__item-view,.b-chats__conversations-list .vue-recycle-scroller__item-view .g-btn,.b-chats__conversations-list .swipeout .swipeout-content{will-change:auto!important}
 .b-chats__conversations-list .vue-recycle-scroller__item-view .g-btn .g-icon{transform:none!important}
+.g-btn,.vue-recycle-scroller.ready .vue-recycle-scroller__item-view,.swipeout .swipeout-action,.swipeout .swipeout-content,.l-wrapper__sidebar .b-profile__content__item,.l-wrapper__sidebar .b-profile__content__item:after,.b-profile-list,.g-page__header.m-real-sticky,.l-stories .swiper-slide,.swiper-button-prev,.swiper-button-next,.b-memory-post__body .b-post{will-change:auto!important}
+.post_media .swiper-wrapper,.post_media .swiper-slide{transform:none!important}
 `;
 
 export function injectOfChrome(doc: Document | null | undefined): boolean {

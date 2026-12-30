@@ -23,7 +23,7 @@ function marker(lm: LastMessage): Marker | null {
   return null;
 }
 
-export function previewText(c: OFChatItem): string {
+export function previewText(c: OFChatItem, plain?: string): string {
   const lm = c.lastMessage;
   if (!lm) return "";
   // Same sameUserId compare as the awaiting-reply dot, or the two disagree on Fansly rows.
@@ -31,7 +31,7 @@ export function previewText(c: OFChatItem): string {
   const prefix = !mine ? "" : lm._sendState === "failed" ? "not sent: " : lm._sendState === "uncertain" ? "not confirmed: " : "you: ";
   const m = marker(lm);
   const mk = m ? `${m} ` : "";
-  if (lm.text) return prefix + mk + ofPreviewText(lm.text);
+  if (lm.text) return prefix + mk + (plain !== undefined ? plain.replace(/\s+/g, " ") : ofPreviewText(lm.text));
   if (lm.mediaCount) return `${prefix}${mk}${lm.mediaCount} media`;
   return (prefix + mk).trim();
 }
@@ -43,7 +43,7 @@ export function fanRowPreview(
   if (s.draft && !s.selected) return { text: `[Draft] ${s.draft}`, title: s.draft };
   const lm = c.lastMessage;
   const m = lm ? marker(lm) : null;
-  const full = lm?.text ? ofPlainText(lm.text).trim() : "";
+  const full = lm?.text ? ofPlainText(lm.text) : "";
   const title = [m ? PREVIEW_MARKER_LABEL[m] : "", full].filter(Boolean).join("\n") || undefined;
-  return { text: previewText(c), title };
+  return { text: previewText(c, full), title };
 }

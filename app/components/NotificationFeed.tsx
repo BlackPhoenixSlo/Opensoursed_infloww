@@ -11,7 +11,7 @@ import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions, onScreenGate } from "@/lib/ofReadGate";
 import { relay } from "@/lib/relay";
 import { accountPlatform, canAccount, copyPlatformName, PLATFORM_NAME, useFallbackPlatform } from "@/lib/platform";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FanOnlineDot } from "@/components/chat/OnlineDot";
@@ -268,11 +268,11 @@ export function Row({
   size?: NotifSize;
 }) {
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
+  const page = size === "page";
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, thumbWidth(page ? 36 : 28), "cover");
   const rawText = renderText(n.text || n.description || "", n.replacePairs, "");
   const text = stripLeadingFanName(rawText, user.name);
   const href = notificationHref(accountId, user);
-  const page = size === "page";
   const body = (
     <>
       <div className="relative shrink-0">

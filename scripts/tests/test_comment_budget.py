@@ -545,3 +545,65 @@ def test_cached_python_counts_match_comment_lang_scan(repo):
     assert ref["src/routes.py"] == [10]
     assert ref["src/other.py"] == [11]
     assert ref["src/pkg/docmod.py"] == ref["src/clicky.py"] == ref["src/named_mod.py"] == ref["src/dc.py"] == []
+
+
+def test_fast_ast_and_ts_comment_scanner_avoid_redundant_walks_with_full_parity(repo, monkeypatch):
+    import ast
+    import importlib
+    import json
+
+    scripts_dir = str(repo / "scripts")
+    sys.path.insert(0, scripts_dir)
+    try:
+        sys.modules.pop("comment_lang", None)
+        cl = importlib.import_module("comment_lang")
+        src = (
+            "from pathlib import Path\n"
+            "ROOT = Path(__file__).resolve().parent\n"
+            "class Box:\n"
+            "    def run(self, x):\n"
+            "        if x:\n"
+            "            def inner():\n"
+            "                return x + 1\n"
+            "            return inner()\n"
+            "        return 0\n"
+        )
+        tree = ast.parse(src)
+        walk_calls = 0
+        orig_walk = ast.walk
+
+        def counting_walk(node):
+            nonlocal walk_calls
+            walk_calls += 1
+            return orig_walk(node)
+
+        monkeypatch.setattr(ast, "walk", counting_walk)
+        tf = cl.tree_facts(tree)
+        assert not tf.self_read and not tf.reads_docs and not tf.unresolved
+        assert walk_calls == 0, f"tree_facts walked AST redundantly ({walk_calls} ast.walk calls)"
+        owner_keys = [k for k, _ in cl.owners(tree)]
+        assert owner_keys == ["<module>", "Box", "Box.run", "Box.run.inner"]
+    finally:
+        sys.path.remove(scripts_dir)
+        sys.modules.pop("comment_lang", None)
+
+    edge_tsx = (
+        'export const s = "https://a.test // not /* a */ comment";\n'
+        'export const re = /a\\/\\*b\\/\\/c/;\n'
+        'export const tpl = `head // not ${/* inner */ 1} tail /* not */`;\n'
+        'export const View = () => (\n'
+        '  <div>\n'
+        '    <p>// jsx text /* not comment */</p>\n'
+        '    {/* real jsx comment */}\n'
+        '  </div>\n'
+        '); // trailing\n'
+    )
+    commit(repo, {"edge.tsx": edge_tsx})
+    r = run(repo, "comment_budget.py", "--report", "--json")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["src/edge.tsx"] == 3
+    r = run(repo, "comment_strip.py", "--no-pr-skip", "src/edge.tsx")
+    assert r.returncode == 0, r.stderr
+    r = run(repo, "comment_equality.py", "HEAD")
+    assert r.returncode == 0, r.stderr
+

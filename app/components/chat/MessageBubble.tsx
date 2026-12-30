@@ -80,7 +80,7 @@ export const Bubble = memo(function Bubble({
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
-  const strippedText = msg.text ? ofPlainText(msg.text) : "";
+  const strippedText = msg.text && (translateAllowed || threadTranslate) ? ofPlainText(msg.text) : "";
   const own = translateAllowed ? ownTranslate : null;
   const ownTexts = useMemo(() => (own && strippedText ? [strippedText] : []), [own, strippedText]);
   const hint = translationHintForSide(side, fanLanguage);

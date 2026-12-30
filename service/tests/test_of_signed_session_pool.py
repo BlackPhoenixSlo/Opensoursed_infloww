@@ -55,7 +55,7 @@ os.environ["OF_API_ORIGIN"] = URL
 import client_pool  # noqa: E402
 import of_write  # noqa: E402
 from curl_cffi.requests.exceptions import SessionClosed  # noqa: E402
-from of_client import OFClient, OFSessionRetired, OFSignedPoolBusy  # noqa: E402
+from of_client import OFClient, OFSessionRetired, OFSignedPoolBusy, _SignedSlotPool  # noqa: E402
 from of_managed_session import Unsupported  # noqa: E402
 from of_session_registry import Registry  # noqa: E402
 
@@ -331,15 +331,13 @@ def case_evict_between_acquire_and_send_refuses():
     reg = Registry()
     c = make_client(reg)
 
-    class _EvictedOnAcquire:
-        def acquire(self, timeout=None):
+    class _EvictedOnAcquire(_SignedSlotPool):
+        def acquire_slot(self, deadline, **kw):
+            kind = super().acquire_slot(deadline, **kw)
             c.close_signed_sessions()
-            return True
+            return kind
 
-        def release(self):
-            pass
-
-    c._signed_slots = _EvictedOnAcquire()
+    c._signed_slots = _EvictedOnAcquire(1, 0)
     try:
         c.get(URL + "/api2/v2/slow")
     except OFSessionRetired as e:

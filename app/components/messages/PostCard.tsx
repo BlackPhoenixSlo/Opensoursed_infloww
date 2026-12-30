@@ -6,7 +6,7 @@ import { Lock } from "lucide-react";
 
 import { IfButton } from "@/components/ui/infloww";
 import { postPlainText, postThumbUrl, type OFPost } from "@/hooks/usePosts";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 
 function priceLabel(price: OFPost["price"]): string | null {
   const n = typeof price === "string" ? Number(price) : price ?? 0;
@@ -104,9 +104,10 @@ export function PostCard({
                 {url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={proxyImage(url, accountId)}
+                    src={proxyImage(url, accountId, null, thumbWidth(160), "cover")}
                     alt=""
                     loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 ) : (

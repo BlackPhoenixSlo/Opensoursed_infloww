@@ -17,13 +17,19 @@ export function fanQueryOptions(accountId: string | null, fanId: FanId | null) {
   };
 }
 
-export function useFan(accountId: string | null, fanId: FanId | null) {
+export function useFan<T = FanRecord>(
+  accountId: string | null,
+  fanId: FanId | null,
+  options?: { subscribed?: boolean; select?: (fan: FanRecord) => T },
+) {
   const qc = useQueryClient();
   const { queryKey } = fanQueryOptions(accountId, fanId);
 
-  const q = useQuery<FanRecord>({
+  const q = useQuery<FanRecord, Error, T>({
     ...fanQueryOptions(accountId, fanId),
     enabled: !!accountId && fanId != null,
+    subscribed: options?.subscribed,
+    select: options?.select,
     refetchOnWindowFocus: false,
   });
 

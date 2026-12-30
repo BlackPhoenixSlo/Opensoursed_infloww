@@ -4,7 +4,7 @@ import "./globals.css";
 import { useEffect } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
-import { flushChatDrafts } from "@/lib/chatDrafts";
+import { flushLoadedChatDrafts as flushChatDrafts } from "@/lib/chatDraftFlush";
 import { reloadOnStaleChunk } from "@/lib/chunkReload";
 import { reportError } from "@/lib/errorReporter";
 import { reloadHeld } from "@/lib/staleTab";

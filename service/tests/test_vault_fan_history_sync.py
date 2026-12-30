@@ -672,7 +672,7 @@ def case_bought_check_failure_cools_down() -> None:
     with _Using(fake):
         failed = _bought(c, fan)
         assert (failed["synced"], failed["cached"], failed["busy"]) == (False, False, False), failed
-        _bought(c, fan)
+        assert _bought(c, fan)["cached"] is False, "a failed check inside its cooldown looked answered"
         assert len(fake.calls) == 1, fake.calls
         assert _sync_row(fan) is None
         vault_sends_api._BOUGHT_FAILED[(ACC, fan)] = 0.0
@@ -693,7 +693,7 @@ def case_bought_check_with_no_parseable_row_fails_without_a_stamp() -> None:
         assert (body["synced"], body["cached"]) == (False, False), body
         assert _sync_row(fan) is None
         assert time.monotonic() < vault_sends_api._BOUGHT_FAILED[(ACC, fan)]
-        assert _bought(c, fan)["cached"] is True and len(fake.calls) == 1, fake.calls
+        assert _bought(c, fan)["cached"] is False and len(fake.calls) == 1, fake.calls
 
 
 def case_bought_check_without_a_session_user_fails() -> None:
@@ -747,6 +747,24 @@ def case_bought_check_never_queues() -> None:
             assert _bought(c, 605)["busy"] is True
         assert len(fake.calls) == 1, fake.calls
         assert _bought(c, 605)["synced"] is True, "a skipped Fan must be checked later"
+
+
+def case_bought_check_stays_out_of_the_activity_log() -> None:
+    from sqlalchemy import func
+
+    from db.models import Action
+
+    def logged() -> int:
+        return _q(select(func.count()).where(Action.action == "POST /admin/vault/fan-history/sync"))[0][0]
+
+    c, fan = _login(), 610
+    with _Using(_Gallery()):
+        before = logged()
+        _bought(c, fan)
+        _bought(c, fan)
+        assert logged() == before, "an automatic check was logged as something the person did"
+        _sync(c, fan)
+        assert logged() == before + 1
 
 
 def case_bought_check_is_onlyfans_only_and_owned() -> None:

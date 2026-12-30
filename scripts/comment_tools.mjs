@@ -71,17 +71,6 @@ const kidsOf = (n, sf) => n.getChildren(sf).filter((c) => !isJsDoc(c));
 const isJsxParent = (n) => n && (n.kind === K.JsxElement || n.kind === K.JsxFragment);
 const isEmptyExpr = (n) => n.kind === K.JsxExpression && !n.expression && !n.dotDotDotToken;
 
-// A JsxText starting with // or /* is text, yet the trivia scanners read it as a comment.
-function jsxTextStarts(sf) {
-  const out = [];
-  const visit = (n) => {
-    if (n.kind === K.JsxText) out.push([n.pos, n.end]);
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
-  return out;
-}
-
 function hasJsx(sf) {
   const visit = (n) => n.kind === K.JsxElement || n.kind === K.JsxSelfClosingElement || n.kind === K.JsxFragment
     || ts.forEachChild(n, visit);
@@ -100,22 +89,58 @@ function lastAtOrBefore(sorted, x, key = (v) => v) {
 
 function collectComments(sf) {
   const text = sf.text;
-  const jsxTexts = jsxTextStarts(sf);
-  const inJsxText = (pos) => {
-    const i = lastAtOrBefore(jsxTexts, pos, (r) => r[0]);
-    return i >= 0 && pos < jsxTexts[i][1];
-  };
-  const seen = new Map();
-  const add = (ranges) => {
-    for (const r of ranges || []) if (!seen.has(r.pos) && !inJsxText(r.pos)) seen.set(r.pos, r);
-  };
-  const visit = (node) => {
-    if (node.kind !== K.JsxText) add(ts.getLeadingCommentRanges(text, node.pos));
-    add(ts.getTrailingCommentRanges(text, node.end));
-    for (const c of kidsOf(node, sf)) visit(c);
+  const spans = [];
+  const visit = (n) => {
+    const k = n.kind;
+    if (k === K.JsxText) {
+      spans.push([n.pos, n.end]);
+      return;
+    }
+    if (k === K.StringLiteral || k === K.NoSubstitutionTemplateLiteral || k === K.TemplateHead ||
+        k === K.TemplateMiddle || k === K.TemplateTail || k === K.RegularExpressionLiteral) {
+      spans.push([n.getStart(sf), n.end]);
+      return;
+    }
+    ts.forEachChild(n, visit);
   };
   visit(sf);
-  return [...seen.values()].sort((a, b) => a.pos - b.pos);
+  for (let idx = 1; idx < spans.length; idx++) {
+    if (spans[idx][0] < spans[idx - 1][0]) {
+      spans.sort((a, b) => a[0] - b[0]);
+      break;
+    }
+  }
+  const out = [];
+  const sh = ts.getShebang(text);
+  let i = sh ? sh.length : 0;
+  let si = 0;
+  const len = text.length;
+  while ((i = text.indexOf("/", i)) >= 0) {
+    while (si < spans.length && spans[si][1] <= i) si++;
+    if (si < spans.length && i >= spans[si][0]) {
+      i = spans[si][1];
+      continue;
+    }
+    const next = text.charCodeAt(i + 1);
+    if (next === 47) {
+      let e = i + 2;
+      while (e < len) {
+        const ch = text.charCodeAt(e);
+        if (ch === 10 || ch === 13 || ch === 0x2028 || ch === 0x2029) break;
+        e++;
+      }
+      out.push({ pos: i, end: e });
+      i = e;
+    } else if (next === 42) {
+      const close = text.indexOf("*/", i + 2);
+      const e = close >= 0 ? close + 2 : len;
+      out.push({ pos: i, end: e });
+      i = e;
+    } else {
+      i++;
+    }
+  }
+  return out;
 }
 
 function cleanJsxText(raw) {
@@ -245,19 +270,33 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const mode = process.argv[2] || "count";
 const result = {};
 function scanFile(path, text) {
-  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kindOf(path));
+  const kind = kindOf(path);
+  const needFull = mode !== "count";
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, needFull, kind);
   const diags = (sf.parseDiagnostics || []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
   if (diags.length) return { error: `TS parse: ${diags.slice(0, 2).join("; ")}` };
   if (/\.[mc]js$/.test(path) && hasJsx(sf)) return { error: "JSX in .mjs/.cjs: node cannot parse it" };
   const emits = !/\.d\.[mc]?ts$/.test(path);
   const out = (mode === "dump" && emits) || isPlainJs(path) ? transpile(path, text) : null;
   if (out && out.diagnostics.length) return { error: `TS parse: ${diagText(out.diagnostics)}` };
-  const cp = codePointMap(text);
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const leaves = leafStarts(sf);
-  const comments = collectComments(sf);
-  const rows = [];
   const shebang = ts.getShebang(text);
+  if (!needFull) {
+    const rows = [];
+    if (shebang) rows.push([0, shebang.length, 1, 1, true, 0, true, shebang, 0]);
+    if (text.includes("//") || text.includes("/*")) {
+      for (const r of collectComments(sf)) {
+        const body = text.slice(r.pos, r.end);
+        const allowed = isAllowed(path, body);
+        rows.push([0, 0, lineOf(r.pos), lineOf(r.end), allowed, 0, false, allowed ? body : "", 0]);
+      }
+    }
+    return { comments: rows };
+  }
+  const cp = codePointMap(text);
+  const leaves = leafStarts(sf);
+  const comments = text.includes("//") || text.includes("/*") ? collectComments(sf) : [];
+  const rows = [];
   if (shebang) rows.push([0, cp(shebang.length), 1, 1, true, 0, true, shebang, 0]);
   for (const r of comments) {
     const body = text.slice(r.pos, r.end);

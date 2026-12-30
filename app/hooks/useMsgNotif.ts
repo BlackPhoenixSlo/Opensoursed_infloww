@@ -2,10 +2,10 @@
 
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import {
-  arbitrateMsgNotif, canPop, clearMsgNotif, creatorLabels, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
+  arbitrateMsgNotif, canPop, clearMsgNotif, creatorLabels, msgNotifVisible, ownMsgNotifScreen,
 } from "@/components/chat/msgNotif";
 import { chatBump, dmArrival, knownFanUser, namedArrival } from "@/components/toastStore";
 import { useActiveModelGroupIds } from "@/contexts/ModelGroupContext";
@@ -16,7 +16,7 @@ import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealti
 import { alertFresh } from "@/lib/alertFresh";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
 import { eventBus, type EventEnvelope } from "@/lib/events";
-import { sameUserId, type FanId } from "@/lib/fanId";
+import { type FanId } from "@/lib/fanId";
 import { INBOX_GROUP_EVENT, inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
 import { platformOn } from "@/lib/notifSettings";
 import { accountPlatform } from "@/lib/platformTable";
@@ -37,8 +37,11 @@ export function useMsgNotifOn(): [boolean, (on: boolean) => void] {
 }
 
 function chatOpen(qc: QueryClient, aid: string, fanId: FanId): boolean {
-  return qc.getQueryCache().findAll({ queryKey: ["messages", aid] })
-    .some((q) => sameUserId(q.queryKey[2] as FanId, fanId) && q.isActive());
+  const cache = qc.getQueryCache();
+  if (cache.get(hashKey(["messages", aid, fanId]))?.isActive()) return true;
+  const alt = typeof fanId === "number" ? String(fanId)
+    : /^\d+$/.test(fanId) && Number.isSafeInteger(Number(fanId)) ? Number(fanId) : null;
+  return alt !== null && !!cache.get(hashKey(["messages", aid, alt]))?.isActive();
 }
 
 const allowAll = () => true;
@@ -84,11 +87,11 @@ export function useMsgNotif({
     if (!on) return;
     const release = ownMsgNotifScreen({ creatorOf, platformAllowed });
 
-    const pop = (n: MsgNotifArrival) => {
-      const creator = creatorOf.get(n.aid);
-      if (creator == null || !platformAllowed.has(n.aid) || !picked(n.aid, n.fanId)) return;
-      if (!canPop({ visible: msgNotifVisible(), chatOpen: chatOpen(qc, n.aid, n.fanId) })) return;
-      arbitrateMsgNotif({ kind: "red", arrival: n, creator });
+    const accountById = new Map(active.map((a) => [a.id, a]));
+    const eligibleCreator = (aid: string, fanId: FanId): string | null => {
+      const creator = creatorOf.get(aid);
+      if (creator == null || !platformAllowed.has(aid) || !picked(aid, fanId)) return null;
+      return canPop({ visible: msgNotifVisible(), chatOpen: chatOpen(qc, aid, fanId) }) ? creator : null;
     };
 
     const offs = [
@@ -96,21 +99,25 @@ export function useMsgNotif({
         const target = resolveChatTarget(env as unknown as ChatMessageEvent);
         if (!target || target.isOutbound || target.msg.id == null || target.msg.isTip) return;
         if (!alertFresh(target.msg.createdAt)) return;
-        const a = namedArrival(qc, dmArrival(target, accountPlatform(active.find((a) => a.id === target.accountId) ?? {})));
-        pop({
+        const creator = eligibleCreator(target.accountId, target.fanId);
+        if (creator == null) return;
+        const a = namedArrival(qc, dmArrival(target, accountPlatform(accountById.get(target.accountId) ?? {})));
+        arbitrateMsgNotif({ kind: "red", creator, arrival: {
           aid: target.accountId, messageId: String(target.msg.id), fanId: target.fanId,
           user: a.user, text: a.text, typeKey: a.typeKey ?? "message", hasText: true,
-        });
+        } });
       }),
       eventBus.on("chat_bumped", (env: EventEnvelope) => {
         const b = chatBump(env);
         if (!b || b.isTip || !alertFresh(b.createdAt)) return;
         const { accountId: aid, fanId } = b;
-        pop({
+        const creator = eligibleCreator(aid, fanId);
+        if (creator == null) return;
+        arbitrateMsgNotif({ kind: "red", creator, arrival: {
           aid, messageId: b.messageId, fanId,
           user: knownFanUser(qc, aid, fanId, { id: fanId }),
           text: "New message", typeKey: "message", hasText: false,
-        });
+        } });
       }),
     ];
     return () => {

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -35,6 +37,16 @@ _queue_finishes: dict[str, td.Ring] = {}
 log = logging.getLogger("of-relay.transcode")
 
 _seen_unknown: set[tuple[str, tuple[str, ...]]] = set()
+_TOUCH_FAN_CONCURRENCY = max(1, int(os.environ.get("TOUCH_FAN_CONCURRENCY", "2")))
+_touch_fan_sems: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _touch_fan_sem() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _touch_fan_sems.get(loop)
+    if sem is None:
+        sem = _touch_fan_sems[loop] = asyncio.Semaphore(_TOUCH_FAN_CONCURRENCY)
+    return sem
 
 
 _parse_iso = td.parse_iso
@@ -139,11 +151,12 @@ async def _touch_fan_from_event(account_id: Any, payload: Any) -> None:
         if not fields:
             return
 
-    async with get_session() as s:
-        row = (await s.execute(
-            select(*(getattr(Fan, k) for k in fields))
-            .where(Fan.account_id == aid, Fan.fan_id == fan_id)
-        )).first()
+    async with _touch_fan_sem():
+        async with get_session() as s:
+            row = (await s.execute(
+                select(*(getattr(Fan, k) for k in fields))
+                .where(Fan.account_id == aid, Fan.fan_id == fan_id)
+            )).first()
     if row is None or all(v == cur for v, cur in zip(fields.values(), row)):
         return
     await of_writer.write(_touch_fans, (aid, fan_id, fields), key=("touch", aid, fan_id))

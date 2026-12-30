@@ -7,7 +7,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from audiences import lacks_reason
@@ -19,11 +19,13 @@ from automation_registry import kind_family, register
 from db.engine import get_session
 from db.models import (
     AccountAiConfig, AutomationRule, Blacklist, Fan, FanLease, Message, NudgeState,
-    SkipList, Transaction, WelcomeSent,
+    ScheduledJob, SkipList, Transaction, WelcomeSent,
 )
-from . import welcome_compose
+from dispatch_plan import quiet_band
+from fan_reply_control import stopped_fans
+from . import rhythm, welcome_compose
 from ._fan_notes import substitute_placeholders
-from ._skiplist import persist_roster_performers
+from ._skiplist import persist_roster_performers, should_skip_muted_creator
 from ._style_flags import load_fan_address
 from ._knobs import bool_knob
 
@@ -148,25 +150,16 @@ async def _load_nudge_config(account_id: str) -> dict:
             except Exception:
                 log.warning("bad_nudge_config_json account=%s", account_id, exc_info=True)
     merged["utc_offset"] = utc_offset
+    merged["timezone"] = cfg_row.timezone if cfg_row is not None else None
     merged["time_images"] = time_images
     return merged
 
 
 
-def _in_quiet_hours(cfg: dict) -> bool:
-    qh = cfg.get("quiet_hours")
-    if not isinstance(qh, (list, tuple)) or len(qh) != 2:
-        return False
-    try:
-        start, end = int(qh[0]), int(qh[1])
-    except (TypeError, ValueError):
-        return False
-    if start == end:
-        return False
-    hour = welcome_compose._model_hour(cfg.get("utc_offset") or 0)
-    if start < end:
-        return start <= hour < end
-    return hour >= start or hour < end
+def _in_quiet_hours(cfg: dict, now: datetime | None = None) -> bool:
+    ref = now or datetime.utcnow()
+    off_min = rhythm.tz_offset_for(cfg.get("timezone"), cfg.get("utc_offset"), ref) or 0
+    return quiet_band(cfg.get("quiet_hours"), off_min, ref)
 
 
 def _spend_bound(v) -> int | None:
@@ -267,9 +260,20 @@ def _eval_convo_and_tail_skip(
 
     if not at_fire and isinstance(fan_obj, dict) and fan_obj.get("isMutedNotifications"):
         return "muted"
-    if _in_quiet_hours(cfg):
+    if _in_quiet_hours(cfg, now):
         return "quiet_hours"
     return None
+
+
+def _fan_skip_reason(fan, now: datetime, reply_stopped: bool) -> str | None:
+    if fan is not None:
+        if fan.is_bot:
+            return "is_bot"
+        if should_skip_muted_creator(fan):
+            return "muted_creator"
+        if fan.automation_paused_until is not None and fan.automation_paused_until > now:
+            return "paused"
+    return "reply_control" if reply_stopped else None
 
 
 def _eval_gate_skip_reason(
@@ -277,9 +281,10 @@ def _eval_gate_skip_reason(
     fan, blacklisted: bool, skiplisted: bool, recent_spend: int | None,
     welcome_on: bool, ws, leased: bool, last_out: datetime | None,
     last_in: datetime | None, st, fan_obj: dict | None, at_fire: bool,
+    reply_stopped: bool = False,
 ) -> str | None:
-    if fan is not None and fan.is_bot:
-        return "is_bot"
+    if reason := _fan_skip_reason(fan, now, reply_stopped):
+        return reason
     if blacklisted:
         return "blacklist"
     if skiplisted:
@@ -316,6 +321,7 @@ class _GateSnapshot:
     leased: set[int]
     last_out: dict[int, datetime]
     last_in: dict[int, datetime]
+    reply_stopped: set[int]
 
 
 async def _load_gate_snapshot(
@@ -328,6 +334,7 @@ async def _load_gate_snapshot(
     fans: dict[int, Fan] = {}
     blacklisted: set[int] = set()
     skiplisted: set[int] = set()
+    reply_stopped: set[int] = set()
     recent_spend: dict[int, int] = {}
     welcomed: dict[int, WelcomeSent] = {}
     leased: set[int] = set()
@@ -337,6 +344,7 @@ async def _load_gate_snapshot(
         welcome_on = bool(cfg.get("require_welcomed", True)) and await _welcome_on(s, aid)
         for i in range(0, len(fids), 400):
             chunk = fids[i:i + 400]
+            reply_stopped.update(await stopped_fans(aid, chunk, session=s))
             for f in (await s.execute(
                 select(Fan).where(Fan.account_id == aid, Fan.fan_id.in_(chunk))
             )).scalars().all():
@@ -380,6 +388,7 @@ async def _load_gate_snapshot(
         fans=fans, blacklisted=blacklisted, skiplisted=skiplisted,
         recent_spend=recent_spend, welcome_on=welcome_on, welcomed=welcomed,
         leased=leased, last_out=last_out, last_in=last_in,
+        reply_stopped=reply_stopped,
     )
 
 
@@ -390,8 +399,10 @@ async def _gate_skip_reason(
     aid, fid = str(account_id), int(fan_id)
     async with get_session() as s:
         fan = await s.get(Fan, (aid, fid))
-        if fan is not None and fan.is_bot:
-            return "is_bot"
+        if reason := _fan_skip_reason(fan, now, False):
+            return reason
+        if fid in await stopped_fans(aid, (fid,), session=s):
+            return "reply_control"
         if await s.get(Blacklist, fid) is not None:
             return "blacklist"
         if await s.get(SkipList, (aid, fid)) is not None:
@@ -493,7 +504,7 @@ async def _compose_messages(
     account_id: str, fan_id: int | None, cfg: dict, fan_obj: dict | None, st,
     *, hour: int | None = None, weekday: str | None = None, randomize: bool = False,
 ) -> tuple[list[dict], str]:
-    off = cfg.get("utc_offset") or 0
+    off = rhythm.tz_hours_for(cfg.get("timezone"), cfg.get("utc_offset"))
     h = (int(hour) if hour is not None else welcome_compose._model_hour(off)) % 24
     slot = welcome_compose._slot_key(h)
     weekday = weekday or welcome_compose._model_weekday(off)
@@ -701,16 +712,26 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     skipped = 0
     skip_reasons: dict[str, int] = {}
 
-    candidate_ids = [
-        fid for fid in handled
-        if not ((st := states.get(fid)) is not None and st.pending_job_id is not None)
-    ]
+    pending_ids = [int(st.pending_job_id) for fid in handled if (st := states.get(fid)) and st.pending_job_id is not None]
+    dead_pending: set[int] = set()
+    if pending_ids:
+        async with get_session() as s:
+            for i in range(0, len(pending_ids), 400):
+                dead_pending.update(int(r[0]) for r in (await s.execute(select(ScheduledJob.id).where(
+                    ScheduledJob.account_id == str(account_id), ScheduledJob.id.in_(pending_ids[i:i + 400]),
+                    or_(ScheduledJob.status == "done",
+                        and_(ScheduledJob.status == "cancelled", ScheduledJob.attempts == 0))))).all())
+
+    def _has_pending(st) -> bool:
+        return st is not None and st.pending_job_id is not None and int(st.pending_job_id) not in dead_pending
+
+    candidate_ids = [fid for fid in handled if not _has_pending(states.get(fid))]
     snap = await _load_gate_snapshot(account_id, candidate_ids, cfg, now) if candidate_ids else None
     to_enqueue: list[tuple[int, datetime]] = []
 
     for fid in handled:
         st = states.get(fid)
-        if st is not None and st.pending_job_id is not None:
+        if _has_pending(st):
             skipped += 1
             skip_reasons["pending"] = skip_reasons.get("pending", 0) + 1
             continue
@@ -720,6 +741,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             fan=snap.fans.get(fid),
             blacklisted=fid in snap.blacklisted,
             skiplisted=fid in snap.skiplisted,
+            reply_stopped=fid in snap.reply_stopped,
             recent_spend=snap.recent_spend.get(fid, 0),
             welcome_on=snap.welcome_on,
             ws=snap.welcomed.get(fid),

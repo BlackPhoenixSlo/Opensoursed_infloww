@@ -95,6 +95,9 @@ export function translationScopeCountForTests() {
   return scopes.size;
 }
 
+const EMPTY_TRANSLATIONS = new Map<string, BubbleTranslation | null>();
+const emptySnapshot = () => 0;
+
 export function useTranslations(
   texts: string[],
   enabled: boolean,
@@ -104,12 +107,18 @@ export function useTranslations(
   target: string,
   manual = false,
 ): Map<string, BubbleTranslation | null> {
-  const scope = scopeFor(scopeKey(accountId, hint, fanId, target, manual));
-  const { cache, failedAt, inFlight } = scope;
-  const version = useSyncExternalStore(enabled ? scope.subscribe : subscribeDisabled, scope.snapshot, scope.snapshot);
+  const scope = enabled ? scopeFor(scopeKey(accountId, hint, fanId, target, manual)) : null;
+  const cache = scope?.cache ?? EMPTY_TRANSLATIONS;
+  const failedAt = scope?.failedAt;
+  const inFlight = scope?.inFlight;
+  const version = useSyncExternalStore(
+    scope ? scope.subscribe : subscribeDisabled,
+    scope ? scope.snapshot : emptySnapshot,
+    scope ? scope.snapshot : emptySnapshot,
+  );
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !scope) return;
     const held = new Set(texts);
     held.forEach((t) => scope.wanted.set(t, (scope.wanted.get(t) ?? 0) + 1));
     return () => held.forEach((t) => {
@@ -120,7 +129,7 @@ export function useTranslations(
   }, [texts, enabled, scope]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !scope || !failedAt || !inFlight) return;
     const now = Date.now();
     const chunk = Array.from(new Set(texts)).filter(
       (t) => t && !inFlight.has(t)

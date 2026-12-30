@@ -20,7 +20,9 @@ from db.models import (Account, AgencyNotification, AutomationRule, LinkMeta, Pr
                        PromoCreateReservation, User, UserAccount)
 from fastapi import HTTPException  # noqa: E402
 
-from of_client import OFAPIError, OFDeactivatedError, OFDeniedError, OFSignedPoolBusy  # noqa: E402
+from of_client import (  # noqa: E402
+    OFAPIError, OFDeactivatedError, OFDeniedError, OFSignedPoolBusy, _SignedSlotPool,
+)
 from of_promos import normalise_of_promo  # noqa: E402
 
 BOX = "test-box"
@@ -380,10 +382,10 @@ async def case_clear_open_row():
     res = await g.reserve(aid, None, "manual", MANUAL, {}, [], None)
     assert await g.mark_sending(res, {}) is None
     await g.settle(res, g.Outcome("unknown"))
-    row = await g.open_row(aid)
-    assert row is not None and row.id == res.id
+    row = await _row(res.id)
+    assert row.state in g.OPEN, row.state
     assert await g.clear(row) is True
-    assert (await _row(res.id)).state == "cleared" and await g.open_row(aid) is None
+    assert (await _row(res.id)).state == "cleared"
     assert await g.clear(row) is False
 
 
@@ -391,7 +393,7 @@ async def case_rv_c02_clear_only_from_the_state_shown():
     aid = "gd_c02_clear"
     await _creator(aid)
     res = await g.reserve(aid, None, "manual", MANUAL, {}, [], None)
-    shown = await g.open_row(aid)
+    shown = await _row(res.id)
     assert await g.mark_sending(res, {}) is None
     assert await g.clear(shown) is False
     assert (await _row(res.id)).state == "sending"
@@ -867,7 +869,6 @@ class _WireResp:
 
 
 def _slot_client(aid, sent, answer_id):
-    import threading
     from _of_wire import fake_wire
     from of_client import OFClient
 
@@ -880,7 +881,7 @@ def _slot_client(aid, sent, answer_id):
     c = object.__new__(OFClient)
     c.account_id, c.proxy_label, c.proxy_url, c.timeout_s = aid, None, None, 5
     fake_wire(c, _Http())
-    c._signed_slots = threading.BoundedSemaphore(1)
+    c._signed_slots = _SignedSlotPool(1, 0)
     c._ensure_x_hash = lambda **_k: "h"
     c._signed_headers = lambda url: {}
     c._persist_cf_cookies = lambda r: None
@@ -889,7 +890,7 @@ def _slot_client(aid, sent, answer_id):
 
 
 async def _send_while_held(res, recheck, c, change):
-    c._signed_slots.acquire()
+    held = c._signed_slots.acquire_slot(0)
     task = asyncio.create_task(g.send(res, recheck, lambda: c, TERMS))
     try:
         for _ in range(500):
@@ -899,7 +900,7 @@ async def _send_while_held(res, recheck, c, change):
         assert (await _row(res.id)).state == "sending"
         await change()
     finally:
-        c._signed_slots.release()
+        c._signed_slots.release_slot(held)
     return await asyncio.wait_for(task, 20)
 
 
@@ -987,13 +988,12 @@ async def case_w30_f1_untick_during_proxy_backoff_no_retry():
                               "isFinished": False})
 
     def _client(http):
-        import threading
         from _of_wire import fake_wire
         from of_client import OFClient
         c = object.__new__(OFClient)
         c.account_id, c.proxy_label, c.proxy_url, c.timeout_s = aid, None, None, 5
         fake_wire(c, http)
-        c._signed_slots = threading.BoundedSemaphore(1)
+        c._signed_slots = _SignedSlotPool(1, 0)
         c._ensure_x_hash = lambda **_k: "h"
         c._signed_headers = lambda url: {}
         c._persist_cf_cookies = lambda r: None
@@ -1014,7 +1014,6 @@ async def case_w30_f1_untick_during_proxy_backoff_no_retry():
 
 
 async def case_w30_f22_untick_during_signing_or_telemetry_no_post():
-    import threading
     import of_client
     import proxy_health
     from _of_wire import fake_wire
@@ -1038,7 +1037,7 @@ async def case_w30_f22_untick_during_signing_or_telemetry_no_post():
         c = object.__new__(OFClient)
         c.account_id, c.proxy_label, c.proxy_url, c.timeout_s = aid, label, None, 5
         fake_wire(c, http)
-        c._signed_slots = threading.BoundedSemaphore(1)
+        c._signed_slots = _SignedSlotPool(1, 0)
         c._ensure_x_hash = lambda **_k: "h"
         c._persist_cf_cookies = lambda r: None
         c._note_signed_ok = lambda url, r: None

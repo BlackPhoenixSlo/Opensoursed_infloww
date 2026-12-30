@@ -151,7 +151,7 @@ def case_uvicorn_serves_control_cell_with_empty_oi_accounts():
                         break
                 except OSError:
                     assert time.monotonic() < deadline, "control Cell never answered /livez"
-                    time.sleep(0.5)
+                    time.sleep(0.03)
         finally:
             p.terminate()
             p.wait(30)

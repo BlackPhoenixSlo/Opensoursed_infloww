@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import inspect  # noqa: E402
+import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -217,6 +218,42 @@ async def case_no_enrolment_table_no_migration():
     versions = Path(__file__).resolve().parents[2] / "service/db/migrations/versions"
     hits = [p.name for p in versions.glob("*.py") if "ai_enrolments" in p.read_text()]
     assert hits == [], hits
+
+
+async def case_load_enrolment_uses_time_window_index_after_analyze():
+    aid = "fa_rev_plan"
+    live = T0 + 100 * D
+    old_msgs = [_msg(aid, f, T0 + (k % 90) * D, direction="out" if k % 3 else "in")
+                for f in range(1, 51) for k in range(12)]
+    recent_msgs = [_msg(aid, f, live + D, direction="in") for f in range(1, 6)]
+    await _add(Account(id=aid), _dec(aid, 1, live), *old_msgs, *recent_msgs)
+    con = sqlite3.connect(str(_harness.DB_PATH))
+    try:
+        con.execute("ANALYZE")
+        con.commit()
+    finally:
+        con.close()
+    seen: list[tuple[str, object]] = []
+
+    def before(_conn, _cursor, statement, params, *_):
+        if "FROM messages" in statement:
+            seen.append((statement, params))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", before)
+    try:
+        _live, cohort, _txs, _offers = await rev.load(aid)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", before)
+    assert sorted(c[0] for c in cohort) == [1, 2, 3, 4, 5], cohort
+    assert len(seen) == 1, len(seen)
+    sql, params = seen[0]
+    con = sqlite3.connect(str(_harness.DB_PATH))
+    try:
+        plan = " | ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql, params))
+    finally:
+        con.close()
+    assert "COVERING INDEX ix_messages_dir_created_fan" in plan, plan
+    assert "ix_messages_chat_seq" not in plan, plan
 
 
 _harness.run()

@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -191,7 +192,7 @@ describe("ClockButton", () => {
     });
 
     it("a heartbeat that fails at the network level, then the event auto-closed, says the connection was lost, once", async () => {
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
       status = { ...idle(), open: open(7) };
       const { queryClient } = renderWithProviders(<ClockButton />);
       await screen.findByRole("button", { name: /^Clock out/ });
@@ -210,7 +211,7 @@ describe("ClockButton", () => {
     });
 
     it("a beat that fails after the server already closed the event (a laptop waking offline) says inactivity", async () => {
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
       status = { ...idle(), open: open(7) };
       const { queryClient } = renderWithProviders(<ClockButton />);
       await screen.findByRole("button", { name: /^Clock out/ });
@@ -226,7 +227,7 @@ describe("ClockButton", () => {
     });
 
     it("beats that keep failing past the close (an outage longer than the deadline) say the connection was lost", async () => {
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
       vi.setSystemTime(new Date("2026-10-14T17:05:00Z"));
       status = { ...idle(), open: open(7) };
       const { queryClient } = renderWithProviders(<ClockButton />);
@@ -245,7 +246,7 @@ describe("ClockButton", () => {
     });
 
     it("with no network failure, an HTTP error on the heartbeat still ends in the inactivity text", async () => {
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
       status = { ...idle(), open: open(7) };
       const { queryClient } = renderWithProviders(<ClockButton />);
       await screen.findByRole("button", { name: /^Clock out/ });
@@ -263,7 +264,7 @@ describe("ClockButton", () => {
     });
 
     it("a network failure followed by a successful status read no longer counts: a later Auto clock out is inactivity", async () => {
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
       status = { ...idle(), open: open(7) };
       const { queryClient } = renderWithProviders(<ClockButton />);
       await screen.findByRole("button", { name: /^Clock out/ });
@@ -306,9 +307,6 @@ describe("useClockHeartbeat", () => {
     vi.useFakeTimers();
     status = { ...idle(), open: open(31) };
     const { queryClient } = renderWithProviders(<Beat minutes={10} />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(beats()).toBe(0);
-
     fireEvent.pointerMove(window);
     await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
     expect(beats()).toBe(0);
@@ -319,8 +317,100 @@ describe("useClockHeartbeat", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(beats()).toBe(1);
     fireEvent.keyDown(window, { key: "a" });
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(beats()).toBe(2);
+    for (let s = 0; s < 180; s++) {
+      fireEvent.keyDown(window, { key: "a" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    expect(beats()).toBe(5);
+  });
+
+  it("input 10 s into a period beats at that period's end, not a full period later", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    renderWithProviders(<Beat minutes={10} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(49_000); });
+    expect(beats()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(beats()).toBe(1);
+  });
+
+  it("back after 9.5 idle minutes of a 10 minute limit, the first input beats at once, then at most once a period", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    renderWithProviders(<Beat minutes={10} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9.5 * 60_000); });
+    expect(beats()).toBe(0);
+    fireEvent.keyDown(window, { key: "a" });
+    expect(beats()).toBe(1);
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
+    expect(beats()).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(beats()).toBe(2);
+  });
+
+  it.each([["after", 0], ["while", 3_000]])("a first beat lost to a waking network goes again on input %s it fails, before the limit", async (_when, failsAfter) => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    const answer = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    renderWithProviders(<Beat minutes={10} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9.5 * 60_000); });
+    fetchMock.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, failsAfter));
+      throw new TypeError("Failed to fetch");
+    });
+    fireEvent.keyDown(window, { key: "a" });
+    expect(beats()).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(failsAfter ? 1_000 : 10); });
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(failsAfter); });
+    fetchMock.mockImplementation(answer);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(beats()).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(beats()).toBe(2);
+  });
+
+  it("a first beat that meets a restarting relay goes again on input 5 s later", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    renderWithProviders(<Beat minutes={10} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9.5 * 60_000); });
+    fetchMock.mockImplementation(async () => new Response("Bad Gateway", { status: 502 }));
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(beats()).toBe(2);
+  });
+
+  it("a beat that fails after unmount arms nothing", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    const { unmount } = renderWithProviders(<Beat minutes={10} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    fetchMock.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 1_000));
+      throw new TypeError("Failed to fetch");
+    });
+    fireEvent.keyDown(window, { key: "a" });
+    fireEvent.keyDown(window, { key: "a" });
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(beats()).toBe(1);
+  });
+
+  it("the clock set back an hour delays the beat by no more than a period", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: open(31) };
+    renderWithProviders(<Beat minutes={10} />);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(beats()).toBe(1);
   });
 
   it("ClockHeartbeat, the button-less one Messages Pro mounts, beats after input and announces an Auto clock out", async () => {
@@ -385,5 +475,86 @@ describe("useClockHeartbeat", () => {
     act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
     await waitFor(() => expect(queryClient.getQueryData<Status>(CLOCK_STATUS_KEY)?.open?.clock_event_id).toBe(45));
     focusManager.setFocused(undefined);
+  });
+
+  it("NIZ3 guard: useClockHeartbeat wakes 0 timers while idle or hidden, beats once on return, and once a period under steady input", async () => {
+    vi.useFakeTimers();
+    let ticks = 0;
+    for (const name of ["setInterval", "setTimeout"] as const) {
+      const orig = window[name].bind(window) as (cb: () => void, ms?: number) => number;
+      vi.spyOn(window, name).mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => orig(() => {
+        if (Number(ms) >= 1_000) ticks += 1;
+        if (typeof cb === "function") cb(...args);
+      }, ms)) as never);
+    }
+    try {
+      status = { ...idle(), open: open(31) };
+      renderWithProviders(<Beat minutes={10} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+      expect(ticks).toBe(0);
+      expect(beats()).toBe(0);
+
+      fireEvent.pointerMove(window);
+      expect(beats()).toBe(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+      expect(ticks).toBe(0);
+      expect(beats()).toBe(1);
+
+      fireEvent.keyDown(window, { key: "a" });
+      expect(beats()).toBe(2);
+      for (let s = 0; s < 180; s++) {
+        fireEvent.keyDown(window, { key: "a" });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      }
+      expect(beats()).toBe(5);
+      expect(ticks).toBe(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("NIZ3 guard: ClockButton Elapsed pauses to 0 ticks and 0 commits when hidden and catches up on visible", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-14T17:05:00Z") });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    const origSetInterval = window.setInterval.bind(window);
+    let clockTicks = 0;
+    const periods: number[] = [];
+    vi.spyOn(window, "setInterval").mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
+      const period = Number(ms ?? 0);
+      periods.push(period);
+      return origSetInterval(() => {
+        if (period <= 30_000) clockTicks += 1;
+        if (typeof cb === "function") cb(...args);
+      }, ms);
+    }) as typeof window.setInterval);
+    try {
+      status = { ...idle(), open: open(7) };
+      let commits = 0;
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(CLOCK_STATUS_KEY, status);
+      renderWithProviders(
+        <Profiler id="clock-btn" onRender={() => { commits += 1; }}>
+          <ClockButton />
+        </Profiler>,
+        client,
+      );
+      expect(screen.getByText("1 h 5 min")).toBeInTheDocument();
+      expect(periods).not.toContain(30_000);
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      clockTicks = 0;
+      const beforeHidden = commits;
+      act(() => { vi.advanceTimersByTime(180_000); });
+      expect(clockTicks).toBe(0);
+      expect(commits).toBe(beforeHidden);
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(screen.getByText("1 h 8 min")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      vi.restoreAllMocks();
+    }
   });
 });

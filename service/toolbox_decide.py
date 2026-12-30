@@ -12,8 +12,6 @@ import toolbox_writes as tw
 from toolbox_args import CREATOR as _CREATOR, Args
 
 Effect = Literal["read", "write", "send"]
-METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
-NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 MAX_ROWS = 50
 REPORT_ROWS = 200
 MAX_STR = 500

@@ -10,8 +10,9 @@ import { forgetPush } from "@/lib/webPush";
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 import { prefetchScreen, resetScreenBundles, screenBundleKeys } from "@/lib/screenBundle";
 import { AUTH_SNAPSHOT_KEY, readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
-import { readChatDraft, writeChatDraft } from "@/lib/chatDrafts";
-import { ssePrincipal } from "@/lib/perfIdentity";
+import { chatDraftKey, flushChatDrafts, readChatDraft, writeChatDraft } from "@/lib/chatDrafts";
+import { massDraftKey, tickMassList } from "@/lib/ofMirrorMass";
+import { setPerfIdentity, ssePrincipal } from "@/lib/perfIdentity";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -555,5 +556,57 @@ describe("UserContext NH4 cross-tab identity and SSE principal guards", () => {
     expect(qc.getQueryData(["messages", "a1", 99])).toBeUndefined();
     expect(readChatDraft("a1", 99)).toBe("");
     expect(readAuthSnapshotRecord()?.user.user_id).toBe("u2");
+  });
+
+  it("logout from chat clears loaded RAM mirrors (chatDrafts) and sessionStorage drafts, while same-user refresh and Creator switch keep them", async () => {
+    const realLocation = window.location;
+    const replace = vi.fn();
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, replace } });
+    try {
+      window.sessionStorage.clear();
+      setPerfIdentity("user", "u1", null, true);
+      fetchMock.mockImplementation(async (url: string) =>
+        url === "/auth/logout" ? jsonRes(null, true, 200) : jsonRes(ALICE),
+      );
+      function ChatLogoutProbe() {
+        const { user, logout } = useUser();
+        return (
+          <div>
+            <span>{user?.username ?? "none"}</span>
+            <button type="button" onClick={() => void logout()}>Log out</button>
+          </div>
+        );
+      }
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <UserProvider><ChatLogoutProbe /></UserProvider>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText("alice")).toBeInTheDocument();
+
+      writeChatDraft("100", 7, "creator 100 draft");
+      writeChatDraft("200", 8, "creator 200 draft");
+      flushChatDrafts();
+      tickMassList(window.sessionStorage, "100", "fans");
+
+      advanceNow();
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      await vi.waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => u === "/auth/me")).toHaveLength(2));
+      expect(readChatDraft("100", 7)).toBe("creator 100 draft");
+      expect(readChatDraft("200", 8)).toBe("creator 200 draft");
+      expect(window.sessionStorage.getItem(massDraftKey("100"))).not.toBeNull();
+
+      act(() => { screen.getByRole("button", { name: "Log out" }).click(); });
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+      flushChatDrafts();
+      expect(readChatDraft("100", 7)).toBe("");
+      expect(readChatDraft("200", 8)).toBe("");
+      expect(window.sessionStorage.getItem(chatDraftKey("100", 7))).toBeNull();
+      expect(window.sessionStorage.getItem(massDraftKey("100"))).toBeNull();
+    } finally {
+      setPerfIdentity("user", null, null, false);
+      window.sessionStorage.clear();
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
   });
 });

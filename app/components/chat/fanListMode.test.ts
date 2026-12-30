@@ -18,6 +18,8 @@ describe("fanListModeReducer", () => {
       { aiRequested: false, scope: "acct-1" }, null],
     ["same scope keeps the AI toggle", [{ type: "toggleAi" }, { type: "scopeChanged", scope: "all" }],
       { aiRequested: true }, null],
+    ["hiding the AI replies chip clears the toggle and keeps the rest",
+      [{ type: "pickChip", chip: unread }, { type: "toggleAi" }, { type: "aiChipHidden" }], { aiRequested: false, chip: unread }, null],
     ["chip shown by the scope keeps AI as is", [{ type: "toggleAi" }, { type: "chipShown", chip: unread }],
       { aiRequested: true, chip: unread }, null],
     ["toggling a pick twice drops it", [{ type: "selectStart" }, { type: "togglePick", key: "a" }, { type: "togglePick", key: "b" },

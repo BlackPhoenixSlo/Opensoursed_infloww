@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -8,6 +9,32 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "wt-setup.sh"
+
+
+FAKE_PNPM = """#!/bin/sh
+echo pnpm >> "$BUILDS"
+mkdir -p node_modules/.pnpm && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml
+"""
+FAKE_UV = """#!/bin/sh
+[ "$1" = venv ] || exit 0
+echo uv >> "$BUILDS"
+mkdir -p venv/lib/python3.12/site-packages/a-1.dist-info
+"""
+
+
+def _tool(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / "bin" / name).write_text(text)
+    (tmp_path / "bin" / name).chmod(0o755)
+
+
+@pytest.fixture(autouse=True)
+def _own_store_and_failing_installers(tmp_path: Path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    for name in ("pnpm", "uv"):
+        _tool(tmp_path, name, "#!/bin/sh\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WT_DEPS_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("BUILDS", str(tmp_path / "builds"))
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -109,6 +136,8 @@ def test_wt_setup_refuses_mismatched_locks_and_skips_truncated_tsbuildinfo(tmp_p
     assert "refusing to link venv" in r_mis.stderr
     assert "refusing to link app/node_modules" in r_mis.stderr
     assert "refusing to link web/node_modules" in r_mis.stderr
+    assert "install local deps" not in r_mis.stderr
+    assert "rerun bash scripts/wt-setup.sh" in r_mis.stderr
     assert "tsbuildinfo: skipped (lock mismatch)" in r_mis.stdout
 
     (main / "app/tsconfig.tsbuildinfo").write_text('{"version":"5.9.3","fileNames":[')
@@ -135,6 +164,7 @@ def test_wt_setup_refuses_mismatched_locks_and_skips_truncated_tsbuildinfo(tmp_p
     assert "existing link venv" in r_re.stderr
     assert "existing link app/node_modules" in r_re.stderr
     assert "existing link web/node_modules" in r_re.stderr
+    assert "install local deps" not in r_re.stderr
     assert "installed lock" in r_re.stderr
     assert "tsbuildinfo: skipped (lock mismatch)" in r_re.stdout
 
@@ -174,6 +204,120 @@ def test_wt_setup_refuses_stale_installed_lock_and_lock_missing_in_main(tmp_path
     assert "refusing to link venv" in r.stderr
     assert "refused: venv app/node_modules web/node_modules" in r.stdout
     assert "tsbuildinfo: skipped (lock mismatch)" in r.stdout
+
+
+def test_worktrees_with_the_same_lock_share_one_tree(tmp_path: Path):
+    _tool(tmp_path, "pnpm", FAKE_PNPM)
+    _tool(tmp_path, "uv", FAKE_UV)
+    main, store = tmp_path / "main", tmp_path / "store"
+    _init_repo(main)
+    for d in ("app", "web"):
+        (main / d).mkdir()
+        (main / d / "package.json").write_text("{}\n")
+        (main / d / "pnpm-lock.yaml").write_text(f"lock: {d}\n")
+    (main / "requirements.txt").write_text("a==1\n")
+    (main / ".gitignore").write_text("venv\nnode_modules\n")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "init")
+    (main / "app/node_modules/.pnpm").mkdir(parents=True)
+    (main / "app/node_modules/.pnpm/lock.yaml").write_text("lock: old\n")
+    deps = ("venv", "app/node_modules", "web/node_modules")
+
+    def setup(name: str) -> dict[str, Path]:
+        wt = tmp_path / name
+        if not wt.exists():
+            _git(main, "worktree", "add", "-q", "--detach", str(wt), "main")
+        subprocess.run(["bash", str(SCRIPT), str(wt)], capture_output=True, text=True, check=True)
+        assert all((wt / d).is_symlink() for d in deps)
+        assert _git(wt, "status", "--porcelain") == ""
+        return {d: (wt / d).resolve(strict=True) for d in deps}
+
+    one = setup("one")
+    assert setup("two") == setup("one") == one
+    assert all(p.is_relative_to(store.resolve()) for p in one.values())
+    assert (tmp_path / "builds").read_text().split() == ["uv", "pnpm", "pnpm"]
+
+    (one["app/node_modules"] / ".pnpm/lock.yaml").write_text("lock: someone ran pnpm add\n")
+    three = setup("three")
+    assert three["app/node_modules"] != one["app/node_modules"]
+    assert one["app/node_modules"].is_dir()
+    assert (three["venv"], three["web/node_modules"]) == (one["venv"], one["web/node_modules"])
+    assert setup("one") == three
+
+    (tmp_path / "two/app/node_modules").unlink()
+    (tmp_path / "two/app/node_modules").symlink_to(main / "app/node_modules")
+    assert setup("two") == three
+
+
+def test_a_shared_tree_link_follows_the_lock(tmp_path: Path):
+    main, wt, store = tmp_path / "main", tmp_path / "wt", tmp_path / "store"
+    deps = {"venv": "requirements.txt", "app/node_modules": "app/pnpm-lock.yaml", "web/node_modules": "web/pnpm-lock.yaml"}
+    _init_repo(main)
+    for d in ("app", "web"):
+        (main / d).mkdir()
+        (main / d / "package.json").write_text("{}\n")
+    (main / ".gitignore").write_text("venv\nnode_modules\n")
+
+    def move_to(root: Path, version: str) -> None:
+        for lock in deps.values():
+            (root / lock).write_text(f"{version}\n")
+
+    def installers(work: bool) -> None:
+        _tool(tmp_path, "pnpm", FAKE_PNPM if work else "#!/bin/sh\nexit 1\n")
+        _tool(tmp_path, "uv", FAKE_UV if work else "#!/bin/sh\nexit 1\n")
+
+    def setup() -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(SCRIPT), str(wt)], capture_output=True, text=True, check=True)
+
+    def targets() -> dict[str, Path]:
+        return {d: (wt / d).resolve(strict=True) for d in deps}
+
+    move_to(main, "L1")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "init")
+    _git(main, "worktree", "add", "-q", "--detach", str(wt), "main")
+    installers(True)
+    setup()
+    first = targets()
+    assert all(t.is_relative_to(store.resolve()) for t in first.values())
+
+    move_to(main, "L2")
+    move_to(wt, "L2")
+    (main / "venv").mkdir()
+    for d in ("app", "web"):
+        (main / d / "node_modules/.pnpm").mkdir(parents=True)
+        (main / d / "node_modules/.pnpm/lock.yaml").write_text("L2\n")
+    moved = setup()
+    assert targets() == {d: (main / d).resolve() for d in deps}
+    assert "linked: venv app/node_modules web/node_modules;" in moved.stdout
+    assert "existing: venv app/node_modules web/node_modules;" in setup().stdout
+
+    move_to(wt, "L1")
+    setup()
+    assert targets() == first
+
+    installers(False)
+    move_to(wt, "L3")
+    failed = setup()
+    assert targets() == first
+    assert all(f"existing link {d} ({lock} differs from main checkout, and no shared tree" in failed.stderr for d, lock in deps.items())
+
+
+def test_an_interrupted_build_is_redone(tmp_path: Path):
+    _tool(tmp_path, "uv", FAKE_UV)
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    _init_repo(main)
+    (main / "requirements.txt").write_text("a==1\n")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "init")
+    _git(main, "worktree", "add", "-q", "--detach", str(wt), "main")
+    run = lambda: subprocess.run(["bash", str(SCRIPT), str(wt)], capture_output=True, text=True, check=True)
+    run()
+    tree = (wt / "venv").resolve(strict=True)
+    (tree.parent / ".built").unlink()
+    (tree / "half").write_text("")
+    run()
+    assert (wt / "venv").resolve(strict=True) == tree and not (tree / "half").exists()
 
 
 def test_wt_setup_respects_no_tsbuildinfo(tmp_path: Path):

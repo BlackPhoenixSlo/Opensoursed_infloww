@@ -39,8 +39,9 @@ vi.mock("@/contexts/EmployeeContext", () => ({ EmployeeProvider: pass }));
 vi.mock("@/contexts/ScopeContext", () => ({ ScopeProvider: pass, useDropWatcherScope: vi.fn() }));
 vi.mock("@/hooks/useAccounts", () => ({ useWatcherAccounts: () => [] }));
 
-import { useQueryClient } from "@tanstack/react-query";
-import Providers, { createAppQueryClient } from "./providers";
+import { QueryObserver, dehydrate, hydrate, useQueryClient } from "@tanstack/react-query";
+import Providers, { createAppQueryClient, effectiveGcTime } from "./providers";
+import { snapshotOptions } from "@/lib/persistPolicy";
 import { shownFor } from "@/lib/ofMirrorStatsLastGood";
 import { INACTIVE_FAMILY_CAPS, attachRqBounds } from "@/lib/rqBounds";
 import { chatListRetry, threadRetryDelay } from "@/lib/relay";
@@ -124,8 +125,111 @@ describe("createAppQueryClient per-family gcTime", () => {
     [["of-user", "a1", 7], 15 * 60_000],
     [["fan", "a1", 7], 15 * 60_000],
     [["templates"], 15 * 60_000],
-  ])("%j keeps an unwatched answer for %i ms", (queryKey, gcTime) => {
-    expect(createAppQueryClient().defaultQueryOptions({ queryKey }).gcTime).toBe(gcTime);
+  ])("%j uses Infinity native gcTime and keeps an unwatched answer for %i ms via sweep", (queryKey, gcTime) => {
+    const qc = createAppQueryClient();
+    expect(qc.defaultQueryOptions({ queryKey }).gcTime).toBe(Infinity);
+    expect(effectiveGcTime(qc, queryKey)).toBe(gcTime);
+  });
+
+  it("replaces per-query GC timeouts with one 60 s sweep while preserving TTLs, active protection, Infinity and 0", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    for (let i = 0; i < 40; i++) {
+      qc.setQueryData(["of-user", "a1", i], { i });
+      await qc.prefetchQuery({ queryKey: ["messages-local-seed", "a1", i], queryFn: () => ({ i }), gcTime: 30 * 60_000 });
+      await qc.prefetchQuery({ queryKey: ["fan-chat-media", "a1", i], queryFn: () => ({ i }), gcTime: 24 * 60 * 60_000 });
+    }
+    qc.setQueryData(["messages", "a1", 1], [{ id: 1 }]);
+    qc.setQueryData(["chats", "all", "a1"], { pages: [] });
+    qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey: ["creator-freshness", "u1"], gcTime: Infinity }));
+    qc.setQueryData(["creator-freshness", "u1"], { v: 1 });
+
+    const activeObs = new QueryObserver(qc, { queryKey: ["of-user", "a1", "active"], queryFn: () => ({ active: true }), staleTime: Infinity });
+    const unsubActive = activeObs.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+
+    const zeroObs = new QueryObserver(qc, { queryKey: ["about-diag"], queryFn: () => ({ z: 1 }), gcTime: 0 });
+    const unsubZero = zeroObs.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    unsubZero();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(qc.getQueryData(["about-diag"])).toBeUndefined();
+
+    expect(vi.getTimerCount()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    expect(qc.getQueryData(["of-user", "a1", 0])).toEqual({ i: 0 });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(qc.getQueryData(["of-user", "a1", 0])).toBeUndefined();
+    expect(qc.getQueryData(["of-user", "a1", "active"])).toEqual({ active: true });
+    expect(qc.getQueryData(["messages-local-seed", "a1", 0])).toEqual({ i: 0 });
+    expect(qc.getQueryData(["messages", "a1", 1])).toEqual([{ id: 1 }]);
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    unsubActive();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(qc.getQueryData(["of-user", "a1", "active"])).toEqual({ active: true });
+    expect(qc.getQueryData(["messages-local-seed", "a1", 0])).toBeUndefined();
+    expect(qc.getQueryData(["fan-chat-media", "a1", 0])).toEqual({ i: 0 });
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(qc.getQueryData(["of-user", "a1", "active"])).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(48 * 60 * 60_000);
+    expect(qc.getQueryData(["chats", "all", "a1"])).toBeUndefined();
+    expect(qc.getQueryData(["fan-chat-media", "a1", 0])).toBeUndefined();
+    expect(qc.getQueryData(["creator-freshness", "u1"])).toEqual({ v: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+
+    qc.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps restored entries older than 15 min alive for their full gcTime after reload", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-29T10:00:00Z"));
+    const saved = createAppQueryClient();
+    saved.setQueryData(["templates", "a1"], [{ id: 1 }]);
+    saved.setQueryData(["employees", "u1"], [{ id: "e1" }]);
+    saved.setQueryData(["chats", "all", "a1", null, null, null, 25], { pages: [{ rows: [] }], pageParams: [0] });
+    const snap = JSON.parse(JSON.stringify(dehydrate(saved, snapshotOptions((q) => q.state.dataUpdatedAt))));
+    saved.clear();
+
+    vi.advanceTimersByTime(20 * 60_000);
+    const qc = createAppQueryClient();
+    hydrate(qc, snap);
+
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(qc.getQueryData(["templates", "a1"])).toEqual([{ id: 1 }]);
+    expect(qc.getQueryData(["employees", "u1"])).toEqual([{ id: "e1" }]);
+    expect(qc.getQueryData(["chats", "all", "a1", null, null, null, 25])).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(13 * 60_000);
+    expect(qc.getQueryData(["templates", "a1"])).toEqual([{ id: 1 }]);
+    expect(qc.getQueryData(["employees", "u1"])).toEqual([{ id: "e1" }]);
+
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(qc.getQueryData(["templates", "a1"])).toBeUndefined();
+    expect(qc.getQueryData(["employees", "u1"])).toBeUndefined();
+    expect(qc.getQueryData(["chats", "all", "a1", null, null, null, 25])).toBeDefined();
+    qc.clear();
+  });
+
+  it("never arms or pins a sweep timer when only gcTime:Infinity entries exist", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey: ["creator-freshness", "u1"], gcTime: Infinity }));
+    qc.setQueryData(["creator-freshness", "u1"], { v: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+
+    qc.setQueryData(["of-user", "a1", 1], { id: 1 });
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect(qc.getQueryData(["of-user", "a1", 1])).toBeUndefined();
+    expect(qc.getQueryData(["creator-freshness", "u1"])).toEqual({ v: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+    qc.clear();
   });
 
   it("chats and messages keep their retry rules beside the longer gcTime", () => {

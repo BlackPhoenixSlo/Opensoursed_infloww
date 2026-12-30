@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AtSign, Plus } from "lucide-react";
 
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
@@ -25,7 +25,7 @@ export interface TagCreatorsPickerProps {
   addLabel?: string;
 }
 
-export function TagCreatorsPicker({
+export const TagCreatorsPicker = memo(function TagCreatorsPicker({
   accountId, selected, onChange, disabled: busy, messagesPro, offReason, addLabel,
 }: TagCreatorsPickerProps) {
   const disabled = busy || !!offReason;
@@ -92,9 +92,9 @@ export function TagCreatorsPicker({
       )}
     </div>
   );
-}
+});
 
-export function TaggedCreatorChips({
+export const TaggedCreatorChips = memo(function TaggedCreatorChips({
   selected, onChange,
 }: { selected: TaggedCreatorChoice[]; onChange: (next: TaggedCreatorChoice[]) => void }) {
   if (selected.length === 0) return null;
@@ -121,4 +121,4 @@ export function TaggedCreatorChips({
       ))}
     </div>
   );
-}
+});

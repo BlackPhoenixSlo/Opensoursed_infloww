@@ -151,6 +151,38 @@ CF_COOKIES = frozenset({"__cf_bm", "_cfuvid", "cf_clearance"})
 _SESSION_WRITE_LOCK = threading.Lock()
 
 
+class _SignedSlotPool:
+    def __init__(self, cap: int, express: int = 2) -> None:
+        self._cap, self._exp_cap, self._shared, self._exp, self._prio_wait = cap, express, 0, 0, 0
+        self._retired, self._cv = False, threading.Condition()
+    def acquire_slot(self, deadline: float, *, priority: bool = False, express: bool = False) -> str:
+        with self._cv:
+            self._prio_wait += int(priority)
+            try:
+                while not self._retired:
+                    if self._shared < self._cap and (priority or not self._prio_wait):
+                        self._shared += 1
+                        return "shared"
+                    if express and self._exp < self._exp_cap:
+                        self._exp += 1
+                        return "express"
+                    if (left := deadline - time.monotonic()) <= 0:
+                        raise OFSignedPoolBusy()
+                    self._cv.wait(left)
+                raise OFSessionRetired()
+            finally:
+                self._prio_wait -= int(priority)
+                if priority and not self._prio_wait:
+                    self._cv.notify_all()
+    def release_slot(self, kind: str) -> None:
+        with self._cv:
+            if kind == "express": self._exp -= 1
+            else: self._shared -= 1
+            self._cv.notify_all()
+    def retire(self) -> None:
+        with self._cv: self._retired = True; self._cv.notify_all()
+
+
 # Re-read at write time under the lock; mkstemp 0600 + os.replace (session holds auth cookies, never write through an existing file).
 def update_session_file(path: Path, mutate: Callable[[dict], bool | None]) -> None:
     with _SESSION_WRITE_LOCK:
@@ -413,8 +445,9 @@ class _Transport:
     proxy_url: str | None = None
     proxy_label: str | None = None
     SIGNED_SLOTS = 8
+    SIGNED_EXPRESS_SLOTS = 2
     SIGNED_WAIT_S = DEFAULT_TIMEOUT_S * FULL_RETRY.tries
-    _signed_slots: threading.BoundedSemaphore | None = None
+    _signed_slots: _SignedSlotPool | None = None
     _signed_retired: bool = False
 
     def __init__(self, session_dict: dict, *, proxies: dict | None = None,
@@ -440,7 +473,7 @@ class _Transport:
         self.account_id = str(h["user_id"])
 
         self.http = ManagedSession(impersonate=IMPERSONATE)
-        self._signed_slots = threading.BoundedSemaphore(self.SIGNED_SLOTS)
+        self._signed_slots = _SignedSlotPool(self.SIGNED_SLOTS, self.SIGNED_EXPRESS_SLOTS)
         if proxies:
             self.http.proxies.update(proxies)
 
@@ -456,19 +489,14 @@ class _Transport:
         self._x_hash_flight: Future | None = None
 
     @contextmanager
-    def _signed_slot(self):
-        slots = self._signed_slots
-        t0 = time.monotonic()
-        deadline = t0 + self.SIGNED_WAIT_S
-        while True:
-            if self._signed_retired:
-                raise OFSessionRetired()
-            left = deadline - time.monotonic()
-            if slots is None or slots.acquire(timeout=max(0.0, min(left, 0.25))):
-                break
-            if left <= 0.25:
+    def _signed_slot(self, *, priority: bool = False, express: bool = False):
+        slots, t0, kind = self._signed_slots, time.monotonic(), None
+        if slots is not None:
+            try:
+                kind = slots.acquire_slot(t0 + self.SIGNED_WAIT_S, priority=priority, express=express)
+            except OFSignedPoolBusy:
                 timing_add("signed_wait_s", time.monotonic() - t0)
-                raise OFSignedPoolBusy()
+                raise
         timing_add("signed_wait_s", time.monotonic() - t0)
         timing_add("of_calls", 1)
         try:
@@ -477,10 +505,12 @@ class _Transport:
             yield
         finally:
             if slots is not None:
-                slots.release()
+                slots.release_slot(kind)
 
     def close_signed_sessions(self) -> None:
         self._signed_retired = True
+        if self._signed_slots is not None:
+            self._signed_slots.retire()
         self.http.drop_connections(OFSessionRetired)
 
 
@@ -683,7 +713,10 @@ class _Transport:
                     lambda: self.http.request(method, url, json=json_body, headers=headers, timeout=self.timeout_s),
                     delivery=True, before_tunnel=before_tunnel,
                 )
-            with self._signed_slot():
+            is_write = method != "GET"
+            ow = sys.modules.get("of_write")
+            human_write = is_write and OUTBOUND_TEXT_GUARD.get() is None and not (ow is not None and ow.in_run())
+            with self._signed_slot(priority=is_write or INTERACTIVE_READ.get(), express=human_write):
                 # The x-hash warmup runs its own _proxy_retry here, never nested in the one below.
                 self._ensure_x_hash(policy=policy, write=method != "GET")
                 asked_at = int(time.time() * 1000)

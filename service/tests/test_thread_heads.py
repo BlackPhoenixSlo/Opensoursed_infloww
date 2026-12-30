@@ -43,11 +43,13 @@ def _row(fan, unread=1, minute=0, **wu):
 class _Statements:
     def __enter__(self):
         self.n = 0
+        self.sqls: list[str] = []
         event.listen(engine.sync_engine, "before_cursor_execute", self._count)
         return self
 
-    def _count(self, *_a):
+    def _count(self, _conn, _cursor, statement, *_a):
         self.n += 1
+        self.sqls.append(statement)
 
     def __exit__(self, *_a):
         event.remove(engine.sync_engine, "before_cursor_execute", self._count)
@@ -163,6 +165,19 @@ async def case_heads_hide_what_the_seed_route_hides_and_match_its_rows():
     assert {m["message_id"] for m in heads} == {m["message_id"] for m in seed} == {100, TIP_BASE + 1}
     by_id = {m["message_id"]: m for m in seed}
     assert all(h == {k: by_id[h["message_id"]][k] for k in h} for h in heads), (heads, seed)
+
+
+async def case_load_selects_only_head_columns_and_isolates_cache_copies():
+    await _reset(_msg(11, 501, 0, body="hello"))
+    with _Statements() as st:
+        first = await thread_heads.load([(AID, 11)])
+    assert st.n == 1, st.n
+    sql = st.sqls[0]
+    for unused in ("media_ids", "unsent_reason", "purchased_at", "sent_by_employee_id"):
+        assert unused not in sql, f"thread_heads selected unused column {unused}: {sql[:200]}"
+    first[(AID, 11)][0]["body"] = "mutated"
+    second = await thread_heads.load([(AID, 11)])
+    assert second[(AID, 11)][0]["body"] == "hello", second
 
 
 _harness.run()

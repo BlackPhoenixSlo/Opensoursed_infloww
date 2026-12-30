@@ -18,7 +18,7 @@ import view_lease  # noqa: E402
 
 
 def _bare(out: dict) -> dict:
-    return {k: v for k, v in out.items() if k not in ("as_of", "groups")}
+    return {k: v for k, v in out.items() if k not in ("as_of", "groups", "tabs")}
 
 
 _HOLDER = ("user", "test", "tab")

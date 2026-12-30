@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { memo, useCallback, type ComponentProps } from "react";
 
 import { LG } from "@/hooks/useIsDesktop";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
@@ -23,7 +23,7 @@ export function preloadFanList(): void {
   preloadQuietly(fanListMod);
 }
 
-export function LazyFanList({
+export const LazyFanList = memo(function LazyFanList({
   onOpenFan,
   onOpenOnlineFan,
   ...props
@@ -32,6 +32,18 @@ export function LazyFanList({
   onOpenOnlineFan: ComponentProps<typeof FanListButtons>["onOpenOnlineFan"];
 }) {
   const { mod, failed, retry } = useLazyModuleState(fanListMod);
+  const renderActions = useCallback(
+    (rowAccountIds: readonly string[]) => (
+      mod ? (
+        <mod.FanListButtons
+          rowAccountIds={rowAccountIds}
+          onOpenFan={onOpenFan}
+          onOpenOnlineFan={onOpenOnlineFan}
+        />
+      ) : null
+    ),
+    [mod, onOpenFan, onOpenOnlineFan],
+  );
   if (!mod) {
     return (
       <div role="status" aria-label={failed ? "Chats didn't load" : "Loading chats"} className="flex flex-col h-full min-h-0">
@@ -43,17 +55,6 @@ export function LazyFanList({
       </div>
     );
   }
-  const { FanList: List, FanListButtons: Buttons } = mod;
-  return (
-    <List
-      {...props}
-      actions={(rowAccountIds) => (
-        <Buttons
-          rowAccountIds={rowAccountIds}
-          onOpenFan={onOpenFan}
-          onOpenOnlineFan={onOpenOnlineFan}
-        />
-      )}
-    />
-  );
-}
+  const { FanList: List } = mod;
+  return <List {...props} actions={renderActions} />;
+});

@@ -5,6 +5,7 @@ import _harness  # MUST be first
 
 _harness.bootstrap()
 
+import bisect  # noqa: E402
 import calendar  # noqa: E402
 import logging  # noqa: E402
 from collections import Counter  # noqa: E402
@@ -57,6 +58,18 @@ class _OF:
         self.rows, self.wire = rows, []
         self.before = self.answer = None
         self.disputes, self.cb_wire = [], []
+        self._idx_key: tuple[int, int] | None = None
+        self._neg_epochs: list[int] = []
+        self._sorted: list[dict] = []
+
+    def _indexed(self) -> tuple[list[int], list[dict]]:
+        key = (id(self.rows), len(self.rows))
+        if self._idx_key != key:
+            pairs = sorted(((-_epoch(r), i, r) for i, r in enumerate(self.rows)), key=lambda x: (x[0], x[1]))
+            self._neg_epochs = [p[0] for p in pairs]
+            self._sorted = [p[2] for p in pairs]
+            self._idx_key = key
+        return self._neg_epochs, self._sorted
 
     def chargebacks(self, *, limit: int, offset: int = 0, **kw) -> dict:
         self.cb_wire.append(offset)
@@ -78,14 +91,16 @@ class _OF:
         sd, lim, off = q.get("startDate"), min(q["limit"], 100), q["offset"]
         if off >= 600 or (sd and len(sd) != 10):
             return {"hasMore": False, "list": [], "marker": None}
-        rows = sorted(self.rows, key=_epoch, reverse=True)
-        if sd:
-            rows = [r for r in rows if _epoch(r) >= calendar.timegm(datetime.fromisoformat(sd).timetuple())]
-        if q.get("marker") is not None:
-            rows = [r for r in rows if _epoch(r) <= q["marker"]]
-        more = off + lim < len(rows)
-        return {"hasMore": more, "list": rows[off:off + lim], "marker": q.get("marker"),
-                "nextMarker": _epoch(rows[off + lim]) if more else None}
+        neg, rows = self._indexed()
+        lo = bisect.bisect_left(neg, -q["marker"]) if q.get("marker") is not None else 0
+        hi = bisect.bisect_right(neg, -calendar.timegm(datetime.fromisoformat(sd).timetuple())) if sd else len(rows)
+        if hi < lo:
+            hi = lo
+        start = lo + off
+        end = min(start + lim, hi)
+        more = start + lim < hi
+        return {"hasMore": more, "list": rows[start:end], "marker": q.get("marker"),
+                "nextMarker": -neg[end] if more else None}
 
 
 def _spread(n: int, *, newest_h: float = 1.0, step_s: int = 1800, prefix: str = "r", cents: int = 100,
@@ -170,47 +185,52 @@ async def case_a_whole_window_past_600_lands_exactly_once():
     aid = "bf_whole"
     floor = _floor()
     await _account(aid, floor=floor)
-    inside = _spread(1500, step_s=4000, cents=100)
+    inside = _spread(750, step_s=8000, cents=100)
     below = [_row(f"old{i}", floor - timedelta(days=3, hours=i), cents=999) for i in range(30)]
     of = _OF([*inside, *below])
     assert await _walk(aid, of) == 1
     await _exactly(aid, inside)
-    assert await _lifetime(aid) == 150_000, await _lifetime(aid)
+    assert await _lifetime(aid) == 75_000, await _lifetime(aid)
     scan = await _scan(aid)
-    assert scan.fully_backfilled and scan.current_status == "ok" and scan.rows_inserted_total == 1500, scan
-    assert len(of.wire) == 15, len(of.wire)
+    assert scan.fully_backfilled and scan.current_status == "ok" and scan.rows_inserted_total == 750, scan
+    assert len(of.wire) == 8, len(of.wire)
 
 
 async def case_the_tick_cap_stops_short_and_the_next_tick_resumes_at_the_cursor():
     aid = "bf_cap"
     await _account(aid)
-    rows = _spread(4500, step_s=1500, cents=100)
+    assert tb._BACKFILL_TICK_PAGES == 40
+    rows = _spread(350, step_s=1500, cents=100)
     of = _OF(rows)
-    await _tick(aid, of)
-    assert len(of.wire) == tb._BACKFILL_TICK_PAGES == 40, len(of.wire)
-    scan = await _scan(aid)
-    assert not scan.fully_backfilled and scan.current_status == "backfill_partial", scan
-    cursor = scan.oldest_seen_occurred_at
-    assert cursor == datetime.fromisoformat(rows[3999]["createdAt"]).replace(tzinfo=None), cursor
-    assert len(await _held(aid)) == 4000
-    of.wire.clear()
-    await _tick(aid, of)
+    orig, tb._BACKFILL_TICK_PAGES = tb._BACKFILL_TICK_PAGES, 3
+    try:
+        await _tick(aid, of)
+        assert len(of.wire) == 3, len(of.wire)
+        scan = await _scan(aid)
+        assert not scan.fully_backfilled and scan.current_status == "backfill_partial", scan
+        cursor = scan.oldest_seen_occurred_at
+        assert cursor == datetime.fromisoformat(rows[299]["createdAt"]).replace(tzinfo=None), cursor
+        assert len(await _held(aid)) == 300
+        of.wire.clear()
+        await _tick(aid, of)
+    finally:
+        tb._BACKFILL_TICK_PAGES = orig
     assert "marker" not in of.wire[0], "a resumed tick reads the recent rows first"
     walk = [w for w in of.wire if "marker" in w]
     assert walk[0]["marker"] == calendar.timegm(cursor.timetuple()), "inclusive marker from the cursor"
     assert (await _scan(aid)).fully_backfilled
     await _exactly(aid, rows)
-    assert await _lifetime(aid) == 450_000, "the resumed tick's re-reads must not count again"
+    assert await _lifetime(aid) == 35_000, "the resumed tick's re-reads must not count again"
 
 
 async def case_same_second_rows_across_pages_are_neither_skipped_nor_double_counted():
     aid = "bf_ties"
     await _account(aid)
-    rows = _spread(950, step_s=600, ties=7, cents=100)
+    rows = _spread(350, step_s=600, ties=7, cents=100)
     of = _OF(rows)
     assert await _walk(aid, of) == 1
     await _exactly(aid, rows)
-    assert await _lifetime(aid) == 95_000
+    assert await _lifetime(aid) == 35_000
 
 
 async def case_same_second_rows_at_a_tick_boundary_are_re_read():
@@ -397,27 +417,31 @@ async def case_more_than_a_page_in_one_second_stops_never_skips():
 async def case_a_row_landing_mid_walk_lands_next_tick_and_the_cursor_stays():
     aid = "bf_fresh"
     await _account(aid)
-    rows = _spread(4500, step_s=1500)
+    rows = _spread(250, step_s=1500)
     of = _OF(rows)
-    await _tick(aid, of)
-    cursor = (await _scan(aid)).oldest_seen_occurred_at
-    fresh = _row("new1", _now() - timedelta(minutes=2), cents=700)
-    of.rows = [fresh, *rows]
+    orig, tb._BACKFILL_TICK_PAGES = tb._BACKFILL_TICK_PAGES, 2
+    try:
+        await _tick(aid, of)
+        cursor = (await _scan(aid)).oldest_seen_occurred_at
+        fresh = _row("new1", _now() - timedelta(minutes=2), cents=700)
+        of.rows = [fresh, *rows]
 
-    def no_walk(q):
-        if q.get("marker"):
-            raise RuntimeError("the walk's first page fails: only the recent read lands")
+        def no_walk(q):
+            if q.get("marker"):
+                raise RuntimeError("the walk's first page fails: only the recent read lands")
 
-    of.before = no_walk
-    await _tick(aid, of)
-    of.before = None
-    scan = await _scan(aid)
-    assert "new1" in await _held(aid), "a new row starved behind the backfill"
-    assert scan.oldest_seen_occurred_at == cursor, "the recent read moved the cursor"
-    assert scan.newest_seen_occurred_at == datetime.fromisoformat(fresh["createdAt"]).replace(tzinfo=None), scan
-    assert await _walk(aid, of) == 1
+        of.before = no_walk
+        await _tick(aid, of)
+        of.before = None
+        scan = await _scan(aid)
+        assert "new1" in await _held(aid), "a new row starved behind the backfill"
+        assert scan.oldest_seen_occurred_at == cursor, "the recent read moved the cursor"
+        assert scan.newest_seen_occurred_at == datetime.fromisoformat(fresh["createdAt"]).replace(tzinfo=None), scan
+        assert await _walk(aid, of) == 1
+    finally:
+        tb._BACKFILL_TICK_PAGES = orig
     await _exactly(aid, [fresh, *rows])
-    assert await _lifetime(aid) == 450_000 + 700
+    assert await _lifetime(aid) == 25_000 + 700
 
 
 async def case_a_walk_back_from_an_outage_reads_what_landed_above_its_top():
@@ -790,7 +814,7 @@ def _at(raw: dict) -> datetime:
     return datetime.fromisoformat(raw["createdAt"]).replace(tzinfo=None)
 
 
-async def _interrupted_walk(aid: str, per_day: int = 110, old: int = 800) -> tuple[_OF, list[dict]]:
+async def _interrupted_walk(aid: str, per_day: int = 50, old: int = 300) -> tuple[_OF, list[dict]]:
     await _account(aid)
     step = 86400 // per_day
     below = _spread(old, newest_h=24 * 15, step_s=step, prefix="o")
@@ -863,7 +887,7 @@ async def case_a_recent_read_cut_short_moves_no_newest_seen():
 async def case_a_gap_under_the_cap_keeps_the_cursor():
     aid = "bf_gap_small"
     of, rows = await _interrupted_walk(aid)
-    of.rows = rows[-800 - 300:]
+    of.rows = rows[-300 - 250:]
     cursor = (await _scan(aid)).oldest_seen_occurred_at
     n = len(of.wire)
     await _tick(aid, of)

@@ -124,6 +124,8 @@ async def resale_verdict(
     if not target or not fan_id:
         return ResaleVerdict("", [], [], 0)
     owned_all = await owned_or_seen_media(account_id, int(fan_id))
+    if not (target & owned_all):
+        return ResaleVerdict("", [], [], 0)
 
     import read_cache
     sorted_ids = tuple(sorted(target))
@@ -140,7 +142,7 @@ async def resale_verdict(
         kinds = {int(m): (k or "") for m, k in rows}
         read_cache.store(("vault_items",), vkey, kinds, st)
     unknown = sorted(target - set(kinds))
-    if unknown and live_kinds and target & owned_all:
+    if unknown and live_kinds:
         st = read_cache.stamp(("vault_items",))
         live = await live_kinds(unknown)
         if live.keys() >= set(unknown):

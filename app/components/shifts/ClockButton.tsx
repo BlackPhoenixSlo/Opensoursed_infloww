@@ -1,29 +1,22 @@
 "use client";
 
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import LazyClockDialog from "@/components/shifts/LazyClockDialog";
 import { serverSkew, useClockSession } from "@/components/shifts/ClockHeartbeat";
 import { ClockCheckLine, ClockOutLine } from "@/components/shell/inflowwIcons";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
+import * as ageClock from "@/lib/ageClock";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { clockConfirmMod, clockDialogMod } from "@/components/shell/shellChunks";
 import { convertSeconds } from "@/lib/shifts";
 
-const TICK_MS = 30_000;
-
 function Elapsed({ since, skew }: { since: string; skew: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => window.clearInterval(id);
-  }, []);
-  return (
-    <span className="opacity-[.62] tabular-nums">
-      {convertSeconds((now + skew - new Date(since).getTime()) / 1000)}
-    </span>
-  );
+  const sinceMs = Date.parse(since);
+  const read = () => convertSeconds((Date.now() + skew - sinceMs) / 1000);
+  const label = useSyncExternalStore(ageClock.subscribe, read, read);
+  return <span className="opacity-[.62] tabular-nums">{label}</span>;
 }
 
 export default function ClockButton() {

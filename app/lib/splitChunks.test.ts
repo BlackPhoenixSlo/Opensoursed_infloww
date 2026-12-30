@@ -52,9 +52,10 @@ afterAll(() => {
   else process.env.NEXT_PUBLIC_BUILD_ID = buildId;
 });
 
-it("ships a layout module and a small widely shared module once, in the shell chunk", () => {
+it("ships a layout module once in the shell chunk and keeps non-layout small modules out of shell", () => {
   expect(chunksOf.layoutDep).toEqual(["shell"]);
-  expect(chunksOf.small).toEqual(["shell"]);
+  expect(chunksOf.small.length).toBeGreaterThan(0);
+  expect(chunksOf.small).not.toContain("shell");
 });
 
 it("keeps a big module off the pages that never use it", () => {

@@ -110,9 +110,28 @@ def patch_restriction(aid: str, fan: int, change: Callable[[dict], dict]) -> Non
                 _sets[aid] = replace(state, entries={**state.entries, fan: (change(row), stamp)})
 
 
+def _mutes_in(aid: str, s: decide.UnreadSet) -> dict[int, tuple[bool, int]]:
+    return {f: mute for f in s.entries if (mute := _muted.get((aid, f))) is not None}
+
+
 def _score_restricted(aid: str, s: decide.UnreadSet, ids: frozenset[int]) -> utd.Restricted:
-    mutes = {f: mute for f in s.entries if (mute := _muted.get((aid, f))) is not None}
-    return decide.restricted_unread(s, ids, mutes)
+    return decide.restricted_unread(s, ids, _mutes_in(aid, s))
+
+
+def counted_unread(account_id: str) -> dict[int, dict | None] | None:
+    aid = str(account_id)
+    with _lock:
+        s = _sets.get(aid)
+        return None if s is None else decide.counted_unread(s, _ids.get(aid, frozenset()), _mutes_in(aid, s))
+
+
+def listed_unread(account_id: str) -> tuple[frozenset[int], bool] | None:
+    with _lock:
+        s = _sets.get(str(account_id))
+        if s is None:
+            return None
+        listed_then = len(s.entries) + len(s.gone)
+        return s.fans, listed_then >= 2 * PAGE
 
 
 def _publish_restricted(aid: str, s: decide.UnreadSet, ids: frozenset[int]) -> int:

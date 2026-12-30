@@ -44,7 +44,8 @@ interface ChatMessagePayload {
   createdAt?: string;
   mediaCount?: number;
   media?: OFMessage["media"];
-  price?: number;
+  price?: number | string;
+  giphyId?: string | null;
   replyToMessageId?: OFMessage["replyToMessageId"];
   replyToMessage?: OFMessage["replyToMessage"];
   isFree?: boolean;
@@ -321,14 +322,17 @@ export function useInboxRealtime() {
         void qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
       }
 
+      const media = msg.media ?? [];
+      const price = Number(msg.price ?? 0) || 0;
       const candidate: OFMessage = {
         id: msg.id,
         text: msg.text ?? "",
         fromUser: { id: fromId, name: fromUser.name ?? fromUser.username ?? "" },
         createdAt: eventAt,
-        media: msg.media ?? [],
-        mediaCount: msg.mediaCount ?? 0,
-        price: msg.price ?? 0,
+        media,
+        mediaCount: Math.max(msg.mediaCount ?? 0, media.length),
+        price,
+        ...(msg.giphyId && { giphyId: msg.giphyId }),
         ...(msg.isTip && { isTip: true, tipAmount: msg.tipAmount }),
         ...(msg.isOpened && { isOpened: true }),
         ...(msg.replyToMessageId != null && { replyToMessageId: msg.replyToMessageId }),
@@ -336,7 +340,7 @@ export function useInboxRealtime() {
       };
 
       // A tip arrives as a normal inbound DM (isTip, price>0); the ledger ingest reconciles the amount later.
-      if (!isOutbound && msg.isTip && (msg.price ?? 0) > 0) {
+      if (!isOutbound && msg.isTip && price > 0) {
         invalidateFanRevenue(accountId, fanId);
       }
 

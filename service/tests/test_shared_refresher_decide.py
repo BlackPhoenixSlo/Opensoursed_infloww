@@ -284,6 +284,10 @@ def case_changed():
     assert d.changed(None, base), "first track"
     assert not d.changed(w(at=1000), w(at=2000)), "`at` alone"
     assert not d.changed(base, slot({"n": 3, "at": 2000})), "a slot's `at` alone"
+    assert not d.changed(slot({"n": 3, "amber": 1, "amber_at": 1000}), slot({"n": 3, "amber": 1, "amber_at": 2000})), \
+        "NIZ2 guard: an amber re-count that found the same number wakes no tab"
+    assert d.changed(slot({"n": 3, "amber": None, "amber_at": None}), slot({"n": 3, "amber": 0, "amber_at": 2000})), \
+        "amber known for the first time"
     assert d.changed(base, slot({"n": 2, "at": 1000})), "a slot's value"
     assert d.changed(base, slot({"n": 2, "at": 2000})), "a slot's value with its `at`"
     assert d.changed(base, slot(None)), "a slot's value to null"

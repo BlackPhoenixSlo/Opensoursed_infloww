@@ -125,6 +125,15 @@ export function findOFUserByUsername(qc: QueryClient, accountId: string, usernam
   })?.state.data ?? undefined;
 }
 
+const enrichedAtSidecar = new WeakMap<object, { data: unknown; at: number }>();
+
+export function ofUserEnrichedAt(qc: QueryClient, accountId: string, fanId: FanId): number | undefined {
+  const q = qc.getQueryCache().find<OFUserName>({ queryKey: ofUserNameKey(accountId, fanId), exact: true });
+  if (!q) return undefined;
+  const side = enrichedAtSidecar.get(q);
+  return side && side.data === q.state.data ? side.at : q.state.data?.enrichedAt;
+}
+
 export function mergeOFUserName(
   qc: QueryClient,
   accountId: string,
@@ -134,16 +143,26 @@ export function mergeOFUserName(
   const key = ofUserNameKey(accountId, fanId);
   const prev = qc.getQueryData<OFUserName | null>(key);
   const patch = typeof fields === "function" ? fields(prev) : fields;
+  const q = qc.getQueryCache().find<OFUserName>({ queryKey: key, exact: true });
   if (prev && prev.id === fanId) {
     let same = true;
     for (const k of Object.keys(patch) as (keyof OFUserName)[]) {
+      if (k === "enrichedAt") continue;
       if (!Object.is(prev[k], patch[k])) { same = false; break; }
     }
-    if (same) return;
+    if (same) {
+      if (patch.enrichedAt !== undefined && q) {
+        enrichedAtSidecar.set(q, { data: prev, at: patch.enrichedAt });
+      }
+      return;
+    }
   }
+  const side = q ? enrichedAtSidecar.get(q) : undefined;
+  const sideAt = side && side.data === prev ? side.at : undefined;
   qc.setQueryData<OFUserName | null>(key, {
     id: fanId,
     ...prev,
+    ...(sideAt !== undefined && patch.enrichedAt === undefined ? { enrichedAt: sideAt } : null),
     ...patch,
   });
 }

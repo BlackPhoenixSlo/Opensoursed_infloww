@@ -10,7 +10,7 @@ import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot"
 import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { fmtPrice } from "@/lib/format";
 import { priceText, signedText } from "@/lib/platformCurrency";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import type { NotifTypeKey } from "@/lib/notifSettings";
 import { fmtMoneyAge, moneyArrivalOf, renderText } from "@/lib/notifText";
@@ -51,7 +51,7 @@ export const Row = memo(function Row({
 }) {
   const { n, accountId, typeKey } = m;
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, thumbWidth(32), "cover");
   const text = renderText(n.text || n.description || "", n.replacePairs);
   const platform = usePricePlatform(accountId);
   const amount = n.cents != null ? priceText(platform, n.cents, n) : signedText(platform, amountFrom(text) ?? "");

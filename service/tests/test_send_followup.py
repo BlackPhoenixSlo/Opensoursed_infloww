@@ -13,8 +13,7 @@ from sqlalchemy import select  # noqa: E402
 
 import automation_executor as ax  # noqa: E402
 import llm_client  # noqa: E402
-from automations import send_followup  # noqa: E402  (preview_compose unit test)
-from automations import rhythm  # noqa: E402
+from automations import rhythm, send_followup  # noqa: E402
 from automation_executor import acquire_fan_lease, run_once  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
@@ -444,33 +443,6 @@ async def case_step_hours_override_honored():
     assert len(fake_lo.sent) == 1 and fake_lo.sent[0][0] == 8101, fake_lo.sent
 
 
-
-async def case_preview_compose_returns_text_no_send():
-    aid = "acc_f9"
-    await _seed_account(aid)
-    await _seed_fan(aid, 9001, name="Diana")
-    fake = _use_fake()
-    captured: list = []
-    _patch_llm("hey there, hope your day is going great", captured=captured)
-
-    res = await send_followup.preview_compose(aid, fan_id=9001)
-    assert res["text"] == "hey there, hope your day is going great", res
-    assert res["name"] == "Diana", res
-    assert res["step"] == 1, res
-    assert "image" in res and "slot" in res, res
-    blob = "\n".join(m["content"] for m in captured[0]["messages"])
-    assert "Diana" in blob, blob
-
-    assert fake.sent == [], fake.sent
-    async with get_session() as s:
-        st = await s.get(FollowupState, (aid, 9001))
-        assert st is None, st
-        msgs = (await s.execute(
-            select(Message).where(Message.account_id == aid, Message.direction == "out")
-        )).scalars().all()
-        assert msgs == [], msgs
-
-
 async def case_undeliverable_lapsed_sub_quarantined():
     aid = "acc_flapsed"
     await _seed_account(aid)
@@ -723,7 +695,6 @@ _harness.run(
     case_contact_guard_holds_due_step,
     case_restart_cooldown_expires_resets_cycle,
     case_step_hours_override_honored,
-    case_preview_compose_returns_text_no_send,
     case_rejected_media_still_delivers_the_text,
     case_first_error_names_a_send_failure,
     case_empty_draft_is_counted_and_named,

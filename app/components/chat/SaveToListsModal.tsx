@@ -10,7 +10,7 @@ import { fanListsQuery } from "@/components/audience/fanLists";
 import { useAllChatFolders } from "@/hooks/useChatFolders";
 import { useOFUser } from "@/hooks/useOFUser";
 import { relay } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { chatToolWrites } from "@/lib/ofFanLists";
 import { message } from "@/lib/ofWriteErrors";
 import type { FanId } from "@/lib/fanId";
@@ -136,7 +136,7 @@ export function SaveToListsModal({ accountId, fanId, onClose }: { accountId: str
                 {users.length > 0 && (
                   <span aria-hidden className="flex shrink-0 -space-x-2">
                     {users.map((u) => {
-                      const src = proxyImage(u.avatarThumbs?.c50 || u.avatarThumbs?.c144 || u.avatar, accountId);
+                      const src = proxyImage(u.avatarThumbs?.c50 || u.avatarThumbs?.c144 || u.avatar, accountId, null, thumbWidth(32), "cover");
                       return (
                         <span key={u.id} className="grid h-8 w-8 place-items-center overflow-hidden rounded-full border border-border bg-bg text-accent">
                           {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : (u.name ?? u.username ?? "").slice(0, 2)}

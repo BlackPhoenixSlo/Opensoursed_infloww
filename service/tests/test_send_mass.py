@@ -736,7 +736,6 @@ def case_init_db_heals_the_four_columns_and_the_index():
     con.close()
 
     import importlib  # noqa: E402
-# `import db.engine as X` yields the AsyncEngine: the package binds `engine` over the submodule
     db_engine = importlib.import_module("db.engine")
     prev_url = db_engine.DATABASE_URL
     try:

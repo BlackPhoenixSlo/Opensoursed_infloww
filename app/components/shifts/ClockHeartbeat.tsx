@@ -7,12 +7,14 @@ import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
 import { onUserInput } from "@/lib/idle";
 import { pushNotice } from "@/lib/notices";
-import { RelayError } from "@/lib/relay";
+import { RelayError, isGatewayDown } from "@/lib/relay";
 import {
   CLOCK_STATUS_KEY, CLOCK_TEXT, clockHeartbeat, useClock, type ClockEvent, type ClockStatus,
 } from "@/lib/shiftsClock";
 
 const ACTIVITY = ["pointermove", "pointerdown", "keydown", "wheel"] as const;
+
+const RETRY_MS = 5_000;
 
 const networkFailed = (e: unknown) =>
   !(e instanceof RelayError) || (typeof navigator !== "undefined" && navigator.onLine === false);
@@ -24,20 +26,38 @@ export function useClockHeartbeat(open: ClockEvent | null, minutes: number, onLo
   useEffect(() => { lost.current = onLost; });
   useEffect(() => {
     if (openId === null) return;
-    let active = -1;
-    let beat = Date.now();
-    const mark = () => { active = Date.now(); };
-    const offInput = onUserInput(mark, ACTIVITY);
-    const id = window.setInterval(() => {
-      if (active < beat) return;
-      beat = Date.now();
+    const period = minutes <= 3 ? 30_000 : 60_000;
+    let last = Date.now();
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer === null) return;
+      window.clearTimeout(timer);
+      timer = null;
+    };
+    const fire = () => {
+      stop();
+      last = Date.now();
       clockHeartbeat().then(
         (status) => queryClient.setQueryData<ClockStatus>(CLOCK_STATUS_KEY, status),
-        (e) => { if (networkFailed(e)) lost.current(openId); },
+        (e) => {
+          if (networkFailed(e)) lost.current(openId);
+          else if (!isGatewayDown(e)) return;
+          last = Date.now() - period + RETRY_MS;
+          if (timer === null) return;
+          stop();
+          mark();
+        },
       );
-    }, minutes <= 3 ? 30_000 : 60_000);
+    };
+    const mark = () => {
+      if (timer !== null) return;
+      const wait = Math.min(last + period - Date.now(), period);
+      if (wait <= 0) fire();
+      else timer = window.setTimeout(fire, wait);
+    };
+    const offInput = onUserInput(mark, ACTIVITY);
     return () => {
-      window.clearInterval(id);
+      stop();
       offInput();
     };
   }, [minutes, openId, queryClient]);

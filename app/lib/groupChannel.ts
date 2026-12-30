@@ -1,41 +1,29 @@
 "use client";
 
-import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
+import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
+import {
+  GROUP_HEARTBEAT_TTL_MS, GROUP_TAB_KEY_PREFIX, LOCKED_HEARTBEAT,
+  cleanGroupTab, cleanSlots, isGroupSlot, listOf, liveGroupTabs, readAllLiveGroupTabs, removeGroupTabRegistry,
+  type GroupSlot, type GroupTabRegistry,
+} from "./groupTabsRead";
+export {
+  GROUP_HEARTBEAT_TTL_MS, GROUP_TAB_KEY_PREFIX, LOCKED_HEARTBEAT,
+  cleanGroupTab, cleanSlots, isGroupSlot, listOf, liveGroupTabs, readAllLiveGroupTabs, removeGroupTabRegistry,
+  type GroupSlot, type GroupTabRegistry,
+};
 
 
 export const GROUP_CHANNEL_NAME = "chatterly-group";
 export const GROUP_WINDOW_NAME = "chatterly-group-tab";
 export const GROUP_HEARTBEAT_MS = 2000;
-export const GROUP_HEARTBEAT_TTL_MS = 6000;
-export const GROUP_TAB_KEY_PREFIX = "chatterly:group-tab:";
 export const GROUP_SLOT_CAP = 8;
 // Absorbs a near-simultaneous cold-start spawn from another source tab.
 const SPAWN_DEFER_MS = 60;
 const ADD_ACK_TIMEOUT_MS = 400;
-
-export interface GroupSlot { accountId: string; fanId: FanId }
+const LOCK_HANDOVER_MS = 500;
 
 export function sameSlot(a: GroupSlot, b: GroupSlot): boolean {
   return a.accountId === b.accountId && sameUserId(a.fanId, b.fanId);
-}
-
-export function isGroupSlot(x: unknown): x is GroupSlot {
-  if (!x || typeof x !== "object") return false;
-  const { accountId, fanId } = x as { accountId?: unknown; fanId?: unknown };
-  return typeof accountId === "string" && accountId !== "" && isValidFanId(fanId);
-}
-
-export const listOf = (x: unknown): readonly unknown[] => (Array.isArray(x) ? x : []);
-
-export function cleanSlots(x: unknown): GroupSlot[] {
-  return listOf(x).filter(isGroupSlot).map((s) => ({ accountId: s.accountId, fanId: s.fanId }));
-}
-
-export interface GroupTabRegistry {
-  tabId: string;
-  createdAt: number;
-  heartbeat: number;
-  slots: GroupSlot[];
 }
 
 export type GroupChannelMessage =
@@ -73,58 +61,46 @@ export function cleanGroupMessage(x: unknown): ReceivedGroupMessage | null {
   }
 }
 
-export function cleanGroupTab(x: unknown, now: number): GroupTabRegistry | null {
-  if (!x || typeof x !== "object") return null;
-  const r = x as Record<string, unknown>;
-  const { tabId, heartbeat, createdAt } = r;
-  if (!str(tabId) || typeof heartbeat !== "number" || !Array.isArray(r.slots)) return null;
-  if (now - heartbeat > GROUP_HEARTBEAT_TTL_MS) return null;
-  return {
-    tabId, heartbeat, slots: cleanSlots(r.slots),
-    createdAt: typeof createdAt === "number" && createdAt > 0 ? createdAt : heartbeat,
-  };
-}
-
 export const GROUP_REPLACE_EVENT = "chatterly:group-replace";
 
-export function readAllLiveGroupTabs(): GroupTabRegistry[] {
-  if (typeof window === "undefined") return [];
-  const out: GroupTabRegistry[] = [];
-  const stale: string[] = [];
-  try {
-    const now = Date.now();
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(GROUP_TAB_KEY_PREFIX)) continue;
-      const raw = window.localStorage.getItem(key);
-      if (!raw) {
-        stale.push(key);
-        continue;
-      }
-      try {
-        const tab = cleanGroupTab(JSON.parse(raw) as unknown, now);
-        if (tab) out.push(tab);
-        else stale.push(key);
-      } catch {
-        stale.push(key);
-      }
+export function holdGroupTabLock(tabId: string, newTabId: () => string, onSettled: (held: boolean) => void): () => void {
+  if (typeof navigator === "undefined" || !navigator.locks) {
+    onSettled(false);
+    return () => {};
+  }
+  const stop = new AbortController();
+  const hold = (id: string, options: LockOptions) => navigator.locks.request(GROUP_TAB_KEY_PREFIX + id, options, (lock) => {
+    if (!lock || stop.signal.aborted) return;
+    onSettled(true);
+    return new Promise<void>((release) => stop.signal.addEventListener("abort", () => release()));
+  });
+  const claim = async () => {
+    await hold(tabId, { ifAvailable: true });
+    if (stop.signal.aborted) return;
+    // Taken: by this tab's old page for a moment after a reload, or for good by the tab this one was duplicated from (sessionStorage is copied).
+    try {
+      await hold(tabId, { signal: AbortSignal.timeout(LOCK_HANDOVER_MS) });
+    } catch (e) {
+      if ((e as DOMException).name !== "TimeoutError") throw e;
     }
-    for (const key of stale) window.localStorage.removeItem(key);
-  } catch { }
-  return out;
+    if (!stop.signal.aborted) await hold(newTabId(), {});
+  };
+  claim().catch(() => { if (!stop.signal.aborted) onSettled(false); });
+  return () => stop.abort();
 }
 
-export function writeGroupTabRegistry(tabId: string, createdAt: number, slots: GroupSlot[]): void {
+export function writeGroupTabRegistry(tabId: string, createdAt: number, slots: GroupSlot[], heartbeat = Date.now()): void {
   if (typeof window === "undefined") return;
   try {
-    const r: GroupTabRegistry = { tabId, createdAt, heartbeat: Date.now(), slots };
-    window.localStorage.setItem(GROUP_TAB_KEY_PREFIX + tabId, JSON.stringify(r));
+    const r: GroupTabRegistry = { tabId, createdAt, heartbeat, slots };
+    const row = JSON.stringify(r);
+    if (window.localStorage.getItem(GROUP_TAB_KEY_PREFIX + tabId) === row) return;
+    window.localStorage.setItem(GROUP_TAB_KEY_PREFIX + tabId, row);
   } catch { }
 }
 
-export function removeGroupTabRegistry(tabId: string): void {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.removeItem(GROUP_TAB_KEY_PREFIX + tabId); } catch {}
+export function hasGroupTabRegistry(tabId: string): boolean {
+  try { return window.localStorage.getItem(GROUP_TAB_KEY_PREFIX + tabId) !== null; } catch { return true; }
 }
 
 let groupRef: { tabId: string | null; spawnToken: string | null; win: Window } | null = null;
@@ -181,13 +157,22 @@ function tryFocusGroupTab(tabId: string): void {
   broadcast({ type: "focus", tabId });
 }
 
-function waitForAddAck(reqId: string): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
+type GroupAsk = { type: "add"; accountId: string; fanId: FanId } | { type: "replace"; slots: GroupSlot[] };
+
+function askGroupTab(tabId: string, ask: GroupAsk): Promise<boolean> {
+  const reqId = genReqId();
+  const ack = new Promise<boolean>((resolve) => {
     pendingAcks.set(reqId, resolve);
     window.setTimeout(() => {
-      if (pendingAcks.delete(reqId)) resolve(false);
+      if (!pendingAcks.delete(reqId)) return;
+      // A frozen tab keeps its lock. Without its row it counts as dead, and on waking it yields its fans to whoever took them.
+      removeGroupTabRegistry(tabId);
+      resolve(false);
     }, ADD_ACK_TIMEOUT_MS);
   });
+  broadcast({ ...ask, tabId, reqId });
+  tryFocusGroupTab(tabId);
+  return ack;
 }
 
 function genReqId(): string {
@@ -238,15 +223,9 @@ export async function openGroupTabWithSlots(slots: GroupSlot[]): Promise<OpenGro
     return { kind: "self" };
   }
 
-  const live = readAllLiveGroupTabs().sort((a, b) => b.heartbeat - a.heartbeat);
+  const live = (await liveGroupTabs()).sort((a, b) => b.heartbeat - a.heartbeat);
   const target = live[0];
-  if (target) {
-    const reqId = genReqId();
-    const ackPromise = waitForAddAck(reqId);
-    broadcast({ type: "replace", tabId: target.tabId, reqId, slots: wanted });
-    tryFocusGroupTab(target.tabId);
-    if (await ackPromise) return { kind: "broadcast" };
-  }
+  if (target && await askGroupTab(target.tabId, { type: "replace", slots: wanted })) return { kind: "broadcast" };
 
   const spawnToken = genReqId();
   ensureSourceChannel();
@@ -264,12 +243,13 @@ export async function openGroupTab(accountId: string, fanId: FanId): Promise<Ope
     return { kind: "self" };
   }
 
-  const live = readAllLiveGroupTabs();
+  const live = await liveGroupTabs();
 
   const owner = live.find((t) => t.slots.some((s) => sameSlot(s, { accountId, fanId })));
   if (owner) {
-    tryFocusGroupTab(owner.tabId);
-    return { kind: "focused" };
+    if (await askGroupTab(owner.tabId, { type: "add", accountId, fanId })) return { kind: "focused" };
+    spawnGroupTab(accountId, fanId, true);
+    return { kind: "opened" };
   }
 
   const withRoom = live
@@ -277,19 +257,14 @@ export async function openGroupTab(accountId: string, fanId: FanId): Promise<Ope
     .sort((a, b) => b.heartbeat - a.heartbeat);
   const target = withRoom[0];
   if (target) {
-    const reqId = genReqId();
-    const ackPromise = waitForAddAck(reqId);
-    broadcast({ type: "add", tabId: target.tabId, reqId, accountId, fanId });
-    tryFocusGroupTab(target.tabId);
-    const accepted = await ackPromise;
-    if (accepted) return { kind: "broadcast" };
+    if (await askGroupTab(target.tabId, { type: "add", accountId, fanId })) return { kind: "broadcast" };
     spawnGroupTab(accountId, fanId, true);
     return { kind: "opened" };
   }
 
   if (live.length === 0) {
     await new Promise<void>((r) => window.setTimeout(r, SPAWN_DEFER_MS));
-    const recheck = readAllLiveGroupTabs();
+    const recheck = await liveGroupTabs();
     if (recheck.length > 0) {
       return openGroupTab(accountId, fanId);
     }

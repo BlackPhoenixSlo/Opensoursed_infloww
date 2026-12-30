@@ -52,7 +52,7 @@ async def insert_events(rows: list[dict[str, Any]]) -> None:
 
 async def claim_events(rows: list[dict[str, Any]]) -> set[str] | None:
     from db import of_writer
-    return await of_writer.write(_claim_events_on, _values(rows))
+    return await of_writer.write(_claim_events_on, _values(rows), key="claim_events")
 
 
 def _insert_inbox():
@@ -102,14 +102,37 @@ async def _insert_events_on(s, items: list) -> list:
     return [None] * len(items)
 
 
+_CLAIM_CHUNK = 100
+
+
 async def _claim_events_on(s, items: list) -> list:
-    out = []
-    for values in items:
-        if await _writable(s, {row["account_id"] for row in values if row["account_id"] is not None}):
-            out.append(None)
+    blocked = await _writable(s, {row["account_id"] for values in items for row in values if row["account_id"] is not None})
+    out: list[set[str] | None] = [None] * len(items)
+    writable_idx: list[int] = []
+    rows: list[dict[str, Any]] = []
+    for idx, values in enumerate(items):
+        if any(row["account_id"] in blocked for row in values):
             continue
-        res = await s.execute(_insert_inbox().values(values).returning(EventInbox.provider_event_id))
-        out.append(set(res.scalars()))
+        out[idx] = set()
+        if values:
+            writable_idx.append(idx)
+            rows.extend(values)
+    if not rows:
+        return out
+    claimed: set[tuple[str, str]] = set()
+    for i in range(0, len(rows), _CLAIM_CHUNK):
+        res = await s.execute(
+            _insert_inbox().values(rows[i:i + _CLAIM_CHUNK]).returning(EventInbox.source, EventInbox.provider_event_id)
+        )
+        claimed.update((src, pid) for src, pid in res.all() if pid is not None)
+    for idx in writable_idx:
+        mine = out[idx]
+        assert mine is not None
+        for row in items[idx]:
+            pid = row["provider_event_id"]
+            if pid is not None and (row["source"], pid) in claimed:
+                claimed.discard((row["source"], pid))
+                mine.add(pid)
     return out
 
 

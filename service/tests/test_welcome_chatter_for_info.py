@@ -1010,13 +1010,13 @@ async def case_style_splits_line_into_three():
     bubble at most once; overflow past the cap merges into the last (never dropped)."""
     import random as _r
     from automations._bubbles import (
-        split_for_bubbles, _split_sentences, _cap_one_question,
+        split_for_bubbles, _split_units, _cap_one_question,
     )
     # Seeds chosen so the per-reply strategy randomiser lands on a known strategy.
     LENGTH, CLAUSE = _r.Random(1), _r.Random(5)
     line = "oof, restaurant life is brutal. how old are ya, anyway"
-    # _split_sentences exposes the RAW unit split: every comma + sentence boundary.
-    assert _split_sentences(line, 6) == \
+    # _split_units exposes the RAW unit split: every comma + sentence boundary.
+    assert _split_units(line) == \
         ["oof", "restaurant life is brutal", "how old are ya", "anyway"]
     # the LENGTH strategy groups those units to a length-appropriate count — 10 words
     # → 3 bubbles (the short tail 'anyway' rejoins, never a lone fragment)…
@@ -1026,20 +1026,20 @@ async def case_style_splits_line_into_three():
     assert split_for_bubbles(line, 6, rng=_r.Random(5)) == \
         ["oof", "restaurant life is brutal", "how old are ya", "anyway"]
     # EVERY comma is a candidate break (raw units): no leading reaction here.
-    assert _split_sentences("no, i dont think so", 6) == ["no", "i dont think so"]
+    assert _split_units("no, i dont think so") == ["no", "i dont think so"]
     # 2 units → 2 bubbles regardless of strategy
     assert split_for_bubbles("no, i dont think so", 6, rng=_r.Random(1)) == ["no", "i dont think so"]
     # the dash family is a bubble break too, dash removed (em / -- / spaced hyphen).
-    assert _split_sentences("got it jack — how old r u", 6) == ["got it jack", "how old r u"]
-    assert _split_sentences("got it jack -- how old r u", 6) == ["got it jack", "how old r u"]
-    assert _split_sentences("got it jack - how old r u", 6) == ["got it jack", "how old r u"]
+    assert _split_units("got it jack — how old r u") == ["got it jack", "how old r u"]
+    assert _split_units("got it jack -- how old r u") == ["got it jack", "how old r u"]
+    assert _split_units("got it jack - how old r u") == ["got it jack", "how old r u"]
     # overflow past the cap MERGES into the last bubble — content is never dropped
-    over = _split_sentences("a, b, c, d, e, f, g, h", 3)
-    assert len(over) == 3 and over[:2] == ["a", "b"] and "h" in over[2], over
+    over = split_for_bubbles("a, b, c, d, e, f, g, h", 3, rng=CLAUSE)
+    assert len(over) == 3 and all(ch in " ".join(over) for ch in "abcdefgh"), over
     # a short single-clause reply stays ONE bubble (don't over-split)
     assert split_for_bubbles("what do u do for work", 6, rng=_r.Random(1)) == ["what do u do for work"]
     # newline lines DO get the comma split as raw units…
-    assert _split_sentences("austin texas, nice", 6) == ["austin texas", "nice"]
+    assert _split_units("austin texas, nice") == ["austin texas", "nice"]
     # …LENGTH groups a short (6-word) reply to 2 bubbles; CLAUSE keeps all 3
     assert split_for_bubbles("austin texas, nice\nwhat's your dish?", 6, rng=_r.Random(1)) == \
         ["austin texas", "nice, what's your dish?"]
@@ -1142,11 +1142,11 @@ async def case_two_questions_never_drops_content():
     are ya again?' used to collapse to just ['oh', 'yeah?']; now ALL content survives
     and only the LAST question keeps its '?'."""
     from automations._bubbles import (
-        split_for_bubbles, _split_sentences, _cap_one_question,
+        split_for_bubbles, _split_units, _cap_one_question,
     )
     import random as _r
     raw = "oh yeah? bet u could, but words are cheap jack 😏 how old are ya again?"
-    capped = _cap_one_question(_split_sentences(raw, 6))
+    capped = _cap_one_question(_split_units(raw))
     joined = " ".join(capped).lower()
     for w in ("yeah", "bet", "could", "words", "cheap", "jack", "old", "again"):
         assert w in joined, (w, capped)              # nothing dropped

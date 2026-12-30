@@ -108,43 +108,10 @@ def _own_handle(account_id: str) -> str:
     return media_cotag.fold_handle(me.get("username"))
 
 
-async def _audience_status(account_id: str, cfg: dict[str, Any]) -> dict[str, Any]:
-    list_id = cfg.get("audience_list_id")
-    out: dict[str, Any] = {
-        "mode": cfg.get("audience_mode") or "off",
-        "auto_add": bool(cfg.get("audience_auto_add")),
-        "list_id": list_id,
-        "of_list_id": None,
-        "list_name": None,
-        "member_count": 0,
-        "synced_at": None,
-        "snapshot_age_s": None,
-        "truncated": False,
-        "paused": False,
-        "baseline_ready": False,
-        "pending_first_sync": False,
-        "healthy": True,
-        "effective_mode": cfg.get("audience_mode") or "off",
-    }
-    if out["mode"] == "off":
-        return out
-    pol = await audience_include.automation_audience(account_id)
-    out.update(effective_mode=pol.mode, healthy=pol.healthy, paused=pol.paused,
-               pending_first_sync=(pol.reason == "pending_first_sync"),
-               reason=pol.reason, member_count=len(pol.member_ids),
-               of_list_id=pol.of_list_id)
-    async with get_session() as s:
-        row = await s.get(ListModel, int(list_id)) if list_id is not None else None
-        if row is not None and row.account_id == str(account_id):
-            meta = audience_include._parse_sync_meta(row.sync_meta_json)
-            out.update(list_name=row.name,
-                       synced_at=row.synced_at.isoformat() if row.synced_at else None,
-                       truncated=bool(meta.get("truncated")),
-                       baseline_ready=bool(meta.get("baseline_ready")))
-            if row.synced_at is not None:
-                out["snapshot_age_s"] = max(
-                    0, int((datetime.utcnow() - row.synced_at).total_seconds()))
-    return out
+async def _audience_of_list_id(account_id: str, cfg: dict[str, Any]) -> Any:
+    if (cfg.get("audience_mode") or "off") == "off":
+        return None
+    return (await audience_include.automation_audience(account_id)).of_list_id
 
 
 @router.get("/admin/account-config")
@@ -153,8 +120,7 @@ async def get_account_config(account_id: str = Query(...)) -> dict[str, Any]:
     async with get_session() as s:
         row = await s.get(AccountAiConfig, account_id)
     cfg = _serialize(row, account_id)
-    audience = await _audience_status(account_id, cfg)
-    cfg["audience_of_list_id"] = audience.get("of_list_id")
+    cfg["audience_of_list_id"] = await _audience_of_list_id(account_id, cfg)
     brains = {v: brain_defaults(v) for v in (VOICE_HER, VOICE_HIM)}
     canon = {v: _persona_fact_meta(v) for v in (VOICE_HER, VOICE_HIM)}
     return {
@@ -198,7 +164,6 @@ async def get_account_config(account_id: str = Query(...)) -> dict[str, Any]:
         "fan_address": fan_address(cfg),
         "fan_address_default": blocks(cfg["voice"]).fan_address,
         "model_notes_template": MODEL_NOTES_TEMPLATE,
-        "audience": audience,
         # Outside `config`, so a Save never echoes it.
         "ai_spend_today": await llm_client.spend_today(account_id),
     }
@@ -320,7 +285,5 @@ async def put_account_config(body: _ConfigBody = Body(...)) -> dict[str, Any]:
              len(json.loads(vals["time_activities_json"] or "{}")),
              len(json.loads(vals["time_images_json"] or "{}")))
     out_cfg = _serialize(row, body.account_id)
-    audience = await _audience_status(body.account_id, out_cfg)
-    out_cfg["audience_of_list_id"] = audience.get("of_list_id")
-    return {"account_id": body.account_id, "config": out_cfg,
-            "audience": audience}
+    out_cfg["audience_of_list_id"] = await _audience_of_list_id(body.account_id, out_cfg)
+    return {"account_id": body.account_id, "config": out_cfg}

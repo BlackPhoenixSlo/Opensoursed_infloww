@@ -55,7 +55,9 @@ class _FakeOF:
 
 
 async def _reset(mirror_items=()) -> None:
-    vault_drift.reset_state(AID)
+    for state in (vault_drift._last_check_at, vault_drift._last_synced_sig, vault_drift._pending_plan,
+                  vault_drift._all_resume_offset):
+        state.clear()
     async with get_session() as s:
         if await s.get(Account, AID) is None:
             s.add(Account(id=AID))

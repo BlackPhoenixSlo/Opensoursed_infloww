@@ -13,7 +13,9 @@ import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { ofUserFullKey, type OFUser } from "@/hooks/useOFUser";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
-import { ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CHATTER_ACCOUNTS_PATH } from "@/lib/bootPaths";
+import {
+  ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CHATTER_ACCOUNTS_PATH, EMPLOYEES_ALL_PATH, ROSTER_COUNTS_PATH,
+} from "@/lib/bootPaths";
 import { dropInline, dropInlinePrefix } from "@/lib/inlineBoot";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { resyncInvalidate } from "@/lib/resyncMark";
@@ -35,7 +37,7 @@ type Body = Record<string, unknown>;
 
 const byAccount = (key: string, aid: string | undefined): QueryKey => (aid ? [key, aid] : [key]);
 
-const KEYS: Record<string, (aid: string | undefined, body: Body) => QueryKey[]> = {
+export const KEYS: Record<string, (aid: string | undefined, body: Body) => QueryKey[]> = {
   // The chatter's own roster too (lib/chatterAccounts): a chatter's tabs show the Disconnected mark from it.
   session_dead: () => [["accounts"], ["chatter", "self", "accounts"], ["app-errors", "recent"]],
   agency_notifications: () => [["agency-notifications"]],  // the owner's centre (AgencyNotifications.tsx)
@@ -178,6 +180,30 @@ const SSE_POLLED: QueryKey[] = [
   ["app-errors", "recent"], ["roster-counts"], ["full-ai-today"],
 ];
 
+function inlineOf(root: unknown): { path: string; inScreens: boolean } | null {
+  switch (root) {
+    case "accounts": return { path: ACCOUNTS_PATH, inScreens: true };
+    case "chatter": return { path: CHATTER_ACCOUNTS_PATH, inScreens: true };
+    case APPLIED_SETTINGS_KEY[0]: return { path: APPLIED_SETTINGS_PATH, inScreens: true };
+    case "employees": return { path: EMPLOYEES_ALL_PATH, inScreens: false };
+    case "roster-counts": return { path: ROSTER_COUNTS_PATH, inScreens: false };
+    default: return null;
+  }
+}
+
+function dropBootFor(keys: readonly QueryKey[]): void {
+  const boots = keys.flatMap((k) => inlineOf(k[0]) ?? []);
+  for (const { path } of boots) dropInline(path);
+  if (!boots.some((b) => b.inScreens)) return;
+  dropInlinePrefix("/admin/screens/");
+  forgetScreenBundles();
+}
+
+function invalidateKeys(qc: QueryClient, keys: readonly QueryKey[]): void {
+  dropBootFor(keys);
+  for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
+}
+
 export function useAccountStateEvents(): void {
   const qc = useQueryClient();
   const principalId = usePrincipalId();
@@ -185,7 +211,7 @@ export function useAccountStateEvents(): void {
   useEffect(() => {
     ensureMassQueueListening();
     dispatchRosterBumps(qc, { type: "reset" });
-    const routeCounts = throttle(() => void qc.invalidateQueries({ queryKey: ["roster-counts"] }), COALESCE_MS);
+    const routeCounts = throttle(() => invalidateKeys(qc, [["roster-counts"]]), COALESCE_MS);
     const offs = [
       eventBus.on("creator_refreshed", (e: EventEnvelope) => {
         const now = Date.now();
@@ -220,22 +246,7 @@ export function useAccountStateEvents(): void {
     return () => offs.forEach((off) => off());
   }, [qc, principalId]);
   useEffect(() => {
-    const dropBootFor = (keys: QueryKey[]) => {
-      let dropScreens = false;
-      for (const k of keys) {
-        if (k[0] === "accounts") { dropInline(ACCOUNTS_PATH); dropScreens = true; }
-        else if (k[0] === "chatter") { dropInline(CHATTER_ACCOUNTS_PATH); dropScreens = true; }
-        else if (k[0] === APPLIED_SETTINGS_KEY[0]) { dropInline(APPLIED_SETTINGS_PATH); dropScreens = true; }
-      }
-      if (dropScreens) {
-        dropInlinePrefix("/admin/screens/");
-        forgetScreenBundles();
-      }
-    };
-    const invalidate = (keys: QueryKey[]) => {
-      dropBootFor(keys);
-      for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
-    };
+    const invalidate = (keys: QueryKey[]) => invalidateKeys(qc, keys);
 
     const pending = new Map<string, QueryKey>();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -258,12 +269,9 @@ export function useAccountStateEvents(): void {
     );
 
     offs.push(eventBus.on("assignment_changed", () => {
-      dropInline(ACCOUNTS_PATH);
-      dropInline(CHATTER_ACCOUNTS_PATH);
-      dropInline(APPLIED_SETTINGS_PATH);
-      dropInlinePrefix("/admin/screens/");
-      forgetScreenBundles();
-      const assigned = () => invalidate([["accounts"], ["chatter"], ["employees"]]);
+      const keys: QueryKey[] = [["accounts"], ["chatter"], ["employees"]];
+      dropBootFor([...keys, APPLIED_SETTINGS_KEY]);
+      const assigned = () => invalidate(keys);
       if (cellMode()) void refreshCellMap().then(assigned, assigned);
       else assigned();
     }));
@@ -386,7 +394,7 @@ export function useAccountStateEvents(): void {
       if (!e.__account_id) dispatchRosterBumps(qc, { type: "reset", accountIds: named?.length ? named : null });
       // A badges stream carries no chat frames: its gap can only have missed badge moves and money frames.
       if (typeof e.cell === "string" && eventBus.badgesOnly(e.cell)) {
-        void qc.invalidateQueries({ queryKey: ["roster-counts"] });
+        invalidate([["roster-counts"]]);
         resyncMoney(e.cell, named ?? []);
         return;
       }

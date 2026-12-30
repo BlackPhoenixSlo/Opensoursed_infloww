@@ -6,12 +6,13 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import and_, case, delete as sa_delete, func, literal_column, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from attribution_backfill import PPV_KINDS, REVENUE_KINDS, TIP_KINDS, TRACKED_STATUSES
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from db.engine import get_session
 from db.models import (
@@ -533,8 +534,9 @@ class _CreateBody(BaseModel):
 
 
 @router.post("/admin/smart-lists")
-async def create_smart_list(body: _CreateBody = Body(...)) -> dict[str, Any]:
+async def create_smart_list(request: Request, body: _CreateBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(422, "name is required")
@@ -561,9 +563,10 @@ class _UpdateBody(BaseModel):
 
 
 @router.patch("/admin/smart-lists/{list_id}")
-async def update_smart_list(list_id: int, body: _UpdateBody = Body(...)) -> dict[str, Any]:
+async def update_smart_list(list_id: int, request: Request, body: _UpdateBody = Body(...)) -> dict[str, Any]:
     async with get_session() as s:
         row = await _owned_row(s, list_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         values: dict[str, Any] = {"updated_at": datetime.utcnow()}
         if body.name is not None:
             nm = body.name.strip()
@@ -594,13 +597,14 @@ async def update_smart_list(list_id: int, body: _UpdateBody = Body(...)) -> dict
 
 
 @router.delete("/admin/smart-lists/{list_id}")
-async def delete_smart_list(list_id: int, delete_of_list: bool = Query(False)) -> dict[str, Any]:
+async def delete_smart_list(list_id: int, request: Request, delete_of_list: bool = Query(False)) -> dict[str, Any]:
     """Delete the segment. `delete_of_list` also deletes the OnlyFans list it
     created: the row becomes a hidden tombstone (state `deleting`, renamed so
     its name is free again) that the worker removes once that OF list is gone."""
     async with get_session() as s:
         row = await _owned_row(s, list_id)
         account_id, of_list_id = row.account_id, row.of_list_id
+        setattr(request.state, AUDIT_ACCOUNT, account_id)
         queued = bool(delete_of_list and of_list_id)
         if queued:
             raise_if_refused(delete_list_ungranted(account_id, of_list_id), "delete list",
@@ -623,10 +627,11 @@ async def delete_smart_list(list_id: int, delete_of_list: bool = Query(False)) -
 
 
 @router.post("/admin/smart-lists/{list_id}/activate")
-async def activate_smart_list(list_id: int) -> dict[str, Any]:
+async def activate_smart_list(list_id: int, request: Request) -> dict[str, Any]:
     from automation_rules_api import ensure_kind_rule
     async with get_session() as s:
         row = await _owned_row(s, list_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         _refuse_sync(row.account_id, _rules_of(row))
         if not row.is_active:
             cap = _max_active()
@@ -655,10 +660,11 @@ async def activate_smart_list(list_id: int) -> dict[str, Any]:
 
 
 @router.post("/admin/smart-lists/{list_id}/deactivate")
-async def deactivate_smart_list(list_id: int) -> dict[str, Any]:
+async def deactivate_smart_list(list_id: int, request: Request) -> dict[str, Any]:
     """Stop syncing. The OnlyFans list stays as it is (delete removes it)."""
     async with get_session() as s:
         row = await _owned_row(s, list_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         res = await s.execute(
             update(SmartList).where(SmartList.id == list_id, _NOT_SYNCING)
             .values(is_active=False))
@@ -676,11 +682,12 @@ class _PreviewBody(BaseModel):
 
 
 @router.post("/admin/smart-lists/preview")
-async def preview_smart_list(body: _PreviewBody = Body(...)) -> dict[str, Any]:
+async def preview_smart_list(request: Request, body: _PreviewBody = Body(...)) -> dict[str, Any]:
     """Resolve a (possibly unsaved) rules object against the account's fans and
     return the match COUNT plus a small SAMPLE — the segment-builder's live
     counter."""
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     rules = _validate_rules(body.rules)
     _refuse_rules(body.account_id, rules)
     need_snap = uses_subscription_facts(rules)

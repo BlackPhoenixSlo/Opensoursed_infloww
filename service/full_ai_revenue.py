@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Iterable, get_args
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import BigInteger, and_, func, literal_column, select
 
 import tx_rollup
 from automations.full_ai_decide import Route, arm_of
@@ -64,10 +64,12 @@ async def load(account_id: str) -> tuple[datetime | None, list, list, list]:
             AiDecision.account_id == account_id, AiDecision.mode == LIVE))).scalar()
         if live_at is None:
             return None, [], [], []
-        enrol = (select(Message.fan_id, func.min(Message.created_at).label("at"))
+        fan_id = literal_column("+messages.fan_id", BigInteger)
+        enrol = (select(fan_id.label("fan_id"), func.min(Message.created_at).label("at"))
+                 .select_from(Message)
                  .where(Message.account_id == account_id, Message.direction == "in",
                         Message.created_at >= live_at)
-                 .group_by(Message.fan_id).subquery())
+                 .group_by(fan_id).subquery())
         rows = (await s.execute(
             select(enrol.c.fan_id, enrol.c.at, Transaction.occurred_at, Transaction.amount_cents)
             .join(Transaction, and_(

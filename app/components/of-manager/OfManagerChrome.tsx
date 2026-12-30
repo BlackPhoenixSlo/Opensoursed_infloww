@@ -53,11 +53,20 @@ function showInsights(on: boolean) {
 
 function useChatItem(accountId: string | null, fanId: FanId | null, fan: string | null): OFChatItem | null {
   const qc = useQueryClient();
+  const active = !!accountId && fanId != null;
   const read = useQuery(mirrorQuery<OFChatItem>(accountId, fan != null && fanId != null ? chatPath(fan) : null, true)).data;
-  const subscribe = useCallback((cb: () => void) => qc.getQueryCache().subscribe(cb), [qc]);
+  const subscribe = useCallback(
+    (cb: () => void) =>
+      active
+        ? qc.getQueryCache().subscribe((e) => {
+            if (e.query.queryKey[0] === "chats") cb();
+          })
+        : () => {},
+    [qc, active],
+  );
   const row = useSyncExternalStore(
     subscribe,
-    () => (accountId && fanId != null ? findFanChatRow(qc, accountId, fanId) : null),
+    () => (active ? findFanChatRow(qc, accountId, fanId) : null),
     () => null,
   );
   const bare = useMemo(() => (fanId == null ? null : { withUser: { id: fanId } }), [fanId]);

@@ -11,7 +11,7 @@ import {
   type DupeCluster,
   type DupeMember,
 } from "@/hooks/useVaultCache";
-import { mirrorThumbSrc } from "@/lib/mediaUrl";
+import { mirrorThumbSrc, thumbWidth } from "@/lib/mediaUrl";
 import { IfButton, IfHelp, IfLabel, IfModal, IfNativeSelect } from "@/components/ui/infloww";
 import { Notice } from "@/components/vault/Notice";
 import { errText } from "@/lib/errText";
@@ -76,9 +76,10 @@ function Tile({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={mirrorThumbSrc(accountId, m.media_id)}
+          src={mirrorThumbSrc(accountId, m.media_id, false, thumbWidth(126), "cover")}
           alt={`media ${m.media_id}`}
           loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover"
         />
         {!isOriginal && (

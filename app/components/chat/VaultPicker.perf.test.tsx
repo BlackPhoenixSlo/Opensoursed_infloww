@@ -189,6 +189,11 @@ describe("VaultPicker render cost", () => {
     expect(grid).toBe(0);
   });
 
+  it("NIZ2 guard: no tile runs a CSS transition, so a sweep fires no transition events into React's root", async () => {
+    await renderVideos();
+    expect(tiles().filter((t) => /\btransition/.test(t.parentElement!.className))).toHaveLength(0);
+  });
+
   it("selecting a tile re-renders only that tile", async () => {
     await renderVideos();
     fireEvent.click(tiles()[0]);

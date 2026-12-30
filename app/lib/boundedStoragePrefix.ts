@@ -1,4 +1,4 @@
-import { readAllLiveGroupTabs } from "./groupChannel";
+import { readAllLiveGroupTabs } from "./groupTabsRead";
 import { registerIdentityReset } from "./identityReset";
 
 export const STORAGE_LRU_PREFIX = "chatterly:lru:";

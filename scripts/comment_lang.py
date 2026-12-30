@@ -247,19 +247,36 @@ def _name(e: ast.expr) -> str | None:
     return e.id if isinstance(e, ast.Name) else None
 
 
+_BLOCK_STMTS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
+if hasattr(ast, "TryStar"):
+    _BLOCK_STMTS = (*_BLOCK_STMTS, ast.TryStar)
+
+
 def owners(tree: ast.Module):
     yield "<module>", tree
 
-    def walk(node, prefix):
-        for n in ast.iter_child_nodes(node):
-            if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+    def walk(stmts, prefix):
+        for n in stmts:
+            t = type(n)
+            if t is ast.ClassDef or t is ast.FunctionDef or t is ast.AsyncFunctionDef:
                 key = f"{prefix}{n.name}"
                 yield key, n
-                yield from walk(n, key + ".")
-            else:
-                yield from walk(n, prefix)
+                yield from walk(n.body, key + ".")
+            elif isinstance(n, _BLOCK_STMTS):
+                if hasattr(n, "body"):
+                    yield from walk(n.body, prefix)
+                if hasattr(n, "handlers"):
+                    for h in n.handlers:
+                        yield from walk(h.body, prefix)
+                if hasattr(n, "orelse") and n.orelse:
+                    yield from walk(n.orelse, prefix)
+                if hasattr(n, "finalbody") and n.finalbody:
+                    yield from walk(n.finalbody, prefix)
+                if hasattr(n, "cases"):
+                    for c in n.cases:
+                        yield from walk(c.body, prefix)
 
-    yield from walk(tree, "")
+    yield from walk(tree.body, "")
 
 
 def docstring_node(body: list[ast.stmt]) -> ast.Expr | None:
@@ -288,36 +305,6 @@ class PyContext:
 _CLASS_RE = re.compile(r"^\s*class\s+(\w+)\s*\(([^)]*)\)", re.M)
 
 
-def _bindings(tree: ast.Module) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            for a in n.names:
-                out[a.asname or a.name.split(".")[0]] = a.name.split(".")[-1] if a.asname else a.name.split(".")[0]
-        elif isinstance(n, ast.ImportFrom):
-            for a in n.names:
-                out[a.asname or a.name] = a.name
-        elif isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            out.setdefault(n.name, n.name)
-    return out
-
-
-def _method_self_ids(tree: ast.Module) -> set[int]:
-    out: set[int] = set()
-    for c in ast.walk(tree):
-        if not isinstance(c, ast.ClassDef):
-            continue
-        for f in c.body:
-            params = [*f.args.posonlyargs, *f.args.args] if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
-            if params and params[0].arg in ("self", "cls"):
-                out.update(id(n) for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == params[0].arg)
-    return out
-
-
-def _ref_name(n: ast.AST) -> str | None:
-    return n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else None
-
-
 @dataclass
 class TreeFacts:
     doc_names: set[str] = field(default_factory=set)
@@ -340,42 +327,6 @@ def _module_stmts(body: list[ast.stmt]):
             yield from _module_stmts(block)
 
 
-def _readers(tree: ast.Module, base: set[str], modules: set[str]):
-    readers = set(base)
-    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    assigned = {id(n.value): n.targets[0].id for n in ast.walk(tree) if isinstance(n, ast.Assign)
-                and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)}
-    qualified = {"pydoc", "builtins"} & modules
-    aliases = {a.asname or a.name: a.name for n in ast.walk(tree) if isinstance(n, ast.Import)
-               for a in n.names if a.name in qualified}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.ImportFrom) and n.module in modules:
-            readers.update(a.asname or a.name for a in n.names if a.name in base or n.module == "pydoc")
-
-    def is_reader(n: ast.AST) -> bool:
-        if isinstance(n, ast.Name):
-            return n.id in readers or "*" in readers and id(n) in calls
-        if isinstance(n, ast.Attribute):
-            module = aliases.get(_ref_name(n.value)) if isinstance(n.value, ast.Name) else None
-            return module == "pydoc" or (module == "builtins" if n.attr == "help" else n.attr in base)
-        return False
-
-    grew = True
-    while grew:
-        grew = False
-        for n in ast.walk(tree):
-            target = assigned.get(id(n))
-            if target and target not in readers and is_reader(n):
-                readers.add(target)
-                grew = True
-    top = list(_module_stmts(tree.body))
-    exported = {a.asname for n in top if isinstance(n, ast.ImportFrom) for a in n.names if a.asname}
-    exported |= {t.id for n in top if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
-    loose = any(is_reader(n) and not isinstance(getattr(n, "ctx", None), ast.Store)
-                and id(n) not in calls and id(n) not in assigned for n in ast.walk(tree))
-    return is_reader, loose or bool(exported & (readers - base))
-
-
 def _doc_key(n: ast.AST, parents: dict[int, ast.AST]) -> bool:
     if not (isinstance(n, ast.Constant) and n.value == "__doc__"):
         return False
@@ -385,22 +336,176 @@ def _doc_key(n: ast.AST, parents: dict[int, ast.AST]) -> bool:
     return not isinstance(p, ast.Compare)
 
 
-def _doc_refs(tree: ast.Module, f: TreeFacts) -> None:
-    binds = _bindings(tree)
-    is_reader, unresolved = _readers(tree, DOC_READERS, DOC_MODULES)
+def _single_walk_nodes(tree: ast.Module):
+    nodes: list[ast.AST] = [tree]
+    calls: list[ast.Call] = []
+    assigns: list[ast.Assign] = []
+    imports: list[ast.Import] = []
+    import_froms: list[ast.ImportFrom] = []
+    names_attrs: list[ast.AST] = []
+    append = nodes.append
+    _AST = ast.AST
+    _Call = ast.Call
+    _Assign = ast.Assign
+    _Import = ast.Import
+    _ImportFrom = ast.ImportFrom
+    _Name = ast.Name
+    _Attr = ast.Attribute
+    for n in nodes:
+        t = type(n)
+        if t is _Name:
+            names_attrs.append(n)
+            continue
+        if t is _Attr:
+            names_attrs.append(n)
+            if n.value._fields:
+                append(n.value)
+            continue
+        if t is _Import:
+            imports.append(n)
+            continue
+        if t is _ImportFrom:
+            import_froms.append(n)
+            continue
+        if t is _Call:
+            calls.append(n)
+        elif t is _Assign and len(n.targets) == 1 and type(n.targets[0]) is _Name:
+            assigns.append(n)
+        for v in n.__dict__.values():
+            vt = type(v)
+            if vt is list:
+                for x in v:
+                    if isinstance(x, _AST) and x._fields:
+                        append(x)
+            elif isinstance(v, _AST) and v._fields:
+                append(v)
+    return nodes, calls, assigns, imports, import_froms, names_attrs
+
+
+def _bindings_from_nodes(nodes: list[ast.AST]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for n in nodes:
+        t = type(n)
+        if t is ast.Import:
+            for a in n.names:
+                out[a.asname or a.name.split(".")[0]] = a.name.split(".")[-1] if a.asname else a.name.split(".")[0]
+        elif t is ast.ImportFrom:
+            for a in n.names:
+                out[a.asname or a.name] = a.name
+        elif t is ast.ClassDef or t is ast.FunctionDef or t is ast.AsyncFunctionDef:
+            out.setdefault(n.name, n.name)
+    return out
+
+
+def _method_self_ids_from_nodes(nodes: list[ast.AST]) -> set[int]:
+    out: set[int] = set()
+    for c in nodes:
+        if type(c) is not ast.ClassDef:
+            continue
+        for f in c.body:
+            params = [*f.args.posonlyargs, *f.args.args] if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+            if params and params[0].arg in ("self", "cls"):
+                arg0 = params[0].arg
+                out.update(id(n) for n in ast.walk(f) if type(n) is ast.Name and n.id == arg0)
+    return out
+
+
+def _readers_from_walk(tree: ast.Module, base: set[str], modules: set[str],
+                       calls: list[ast.Call], assigns: list[ast.Assign],
+                       imports: list[ast.Import], import_froms: list[ast.ImportFrom],
+                       names_attrs: list[ast.AST]):
+    readers = set(base)
+    call_funcs = {id(n.func) for n in calls}
+    assign_pairs = [(n.value, n.targets[0].id) for n in assigns]
+    assigned_ids = {id(val) for val, _ in assign_pairs}
+    qualified = {"pydoc", "builtins"} & modules
+    aliases = {a.asname or a.name: a.name for n in imports for a in n.names if a.name in qualified}
+    for n in import_froms:
+        if n.module in modules:
+            readers.update(a.asname or a.name for a in n.names if a.name in base or n.module == "pydoc")
+
+    def is_reader(n: ast.AST) -> bool:
+        t = type(n)
+        if t is ast.Name:
+            return n.id in readers or ("*" in readers and id(n) in call_funcs)
+        if t is ast.Attribute:
+            module = aliases.get(n.value.id) if type(n.value) is ast.Name else None
+            return module == "pydoc" or (module == "builtins" if n.attr == "help" else n.attr in base)
+        return False
+
+    grew = True
+    while grew:
+        grew = False
+        for val, target in assign_pairs:
+            if target not in readers and is_reader(val):
+                readers.add(target)
+                grew = True
+    top = list(_module_stmts(tree.body))
+    exported = {a.asname for n in top if isinstance(n, ast.ImportFrom) for a in n.names if a.asname}
+    exported |= {t.id for n in top if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    loose = any(is_reader(n) and not isinstance(getattr(n, "ctx", None), ast.Store)
+                and id(n) not in call_funcs and id(n) not in assigned_ids for n in names_attrs)
+    return is_reader, loose or bool(exported & (readers - base))
+
+
+def _dir_use_chain(n: ast.AST, chain: list[ast.AST]) -> bool:
+    idx = len(chain) - 1
+    while idx >= 0:
+        p = chain[idx]
+        if isinstance(p, ast.Call) and n in p.args and _name(p.func) == "dirname" \
+                or isinstance(p, ast.Attribute) and p.value is n and p.attr in ("parent", "parents"):
+            return True
+        if isinstance(p, ast.Call) and p.args[:1] == [n] and _name(p.func) in SELF_PATH_FNS:
+            n = p
+            idx -= 1
+        elif isinstance(p, ast.Attribute) and p.value is n and p.attr in PATH_METHODS \
+                and idx > 0 and isinstance(chain[idx - 1], ast.Call) and chain[idx - 1].func is p:
+            n = chain[idx - 1]
+            idx -= 2
+        else:
+            return False
+    return False
+
+
+def _has_non_dir_file_use(tree: ast.Module) -> bool:
+    _AST = ast.AST
+    _Name = ast.Name
+    _Skip = (ast.Constant, ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal)
+    chain: list[ast.AST] = []
+
+    def walk(node: ast.AST) -> bool:
+        t = type(node)
+        if t is _Name:
+            return node.id == "__file__" and not _dir_use_chain(node, chain)
+        if t in _Skip:
+            return False
+        chain.append(node)
+        for v in node.__dict__.values():
+            vt = type(v)
+            if vt is list:
+                for x in v:
+                    if isinstance(x, _AST) and x._fields and walk(x):
+                        return True
+            elif isinstance(v, _AST) and v._fields and walk(v):
+                return True
+        chain.pop()
+        return False
+
+    return walk(tree)
+
+
+def _doc_refs_walk(tree: ast.Module, f: TreeFacts, walk_data, has_doc_const: bool) -> None:
+    nodes, calls, assigns, imports, import_froms, names_attrs = walk_data
+    is_reader, unresolved = _readers_from_walk(tree, DOC_READERS, DOC_MODULES,
+                                               calls, assigns, imports, import_froms, names_attrs)
     f.unresolved |= unresolved
-    nodes = list(ast.walk(tree))
-    parents = {id(c): n for n in nodes for c in ast.iter_child_nodes(n)}
-    for n in nodes:
-        if isinstance(n, ast.ImportFrom):
-            f.reads_docs |= (n.module or "").split(".")[0] in DOC_IMPORTS
-        elif isinstance(n, ast.Import):
-            f.reads_docs |= any(a.name.split(".")[0] in DOC_IMPORTS for a in n.names)
-    method_self = _method_self_ids(tree)
+    for n in import_froms:
+        f.reads_docs |= (n.module or "").split(".")[0] in DOC_IMPORTS
+    for n in imports:
+        f.reads_docs |= any(a.name.split(".")[0] in DOC_IMPORTS for a in n.names)
     receivers: list[ast.expr] = []
-    for n in nodes:
-        name = _ref_name(n)
-        if isinstance(n, ast.Call) and is_reader(n.func):
+    for n in calls:
+        if is_reader(n.func):
             f.reads_docs = True
             args = n.args[:1] or [k.value for k in n.keywords if k.arg in ("thing", "request", "path")]
             if not args:
@@ -411,56 +516,47 @@ def _doc_refs(tree: ast.Module, f: TreeFacts) -> None:
                         f.doc_modules.add(arg.value.replace(".", "/"))
                 else:
                     receivers.append(arg)
-        elif name == "__doc__":
+    for n in names_attrs:
+        if (n.id if type(n) is ast.Name else n.attr) == "__doc__":
             f.reads_docs = True
-            if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Store):
+            if type(n) is ast.Attribute and not isinstance(n.ctx, ast.Store):
                 receivers.append(n.value)
-        elif _doc_key(n, parents):
-            f.reads_docs = f.unresolved = True
-    for r in receivers:
-        parts: list[str] = []
-        while isinstance(r, ast.Attribute):
-            parts.append(r.attr)
-            r = r.value
-        if isinstance(r, ast.Call) and _name(r.func) == "type" and len(r.args) == 1:
-            r = r.args[0]
-        if id(r) in method_self:
-            f.self_doc = True
-            f.doc_names.update(parts)
-        elif isinstance(r, ast.Name) and r.id in binds:
-            f.doc_names.update([binds[r.id], r.id, *parts])
-        else:
-            f.unresolved = True
+    if has_doc_const:
+        parents = {id(c): n for n in nodes for c in ast.iter_child_nodes(n)}
+        for n in nodes:
+            if _doc_key(n, parents):
+                f.reads_docs = f.unresolved = True
+                break
+    if receivers:
+        binds = _bindings_from_nodes(nodes)
+        method_self = _method_self_ids_from_nodes(nodes)
+        for r in receivers:
+            parts: list[str] = []
+            while isinstance(r, ast.Attribute):
+                parts.append(r.attr)
+                r = r.value
+            if isinstance(r, ast.Call) and _name(r.func) == "type" and len(r.args) == 1:
+                r = r.args[0]
+            if id(r) in method_self:
+                f.self_doc = True
+                f.doc_names.update(parts)
+            elif isinstance(r, ast.Name) and r.id in binds:
+                f.doc_names.update([binds[r.id], r.id, *parts])
+            else:
+                f.unresolved = True
 
 
-def _dir_use(n: ast.AST, parents: dict[int, ast.AST]) -> bool:
-    while True:
-        p = parents.get(id(n))
-        if isinstance(p, ast.Call) and n in p.args and _name(p.func) == "dirname" \
-                or isinstance(p, ast.Attribute) and p.value is n and p.attr in ("parent", "parents"):
-            return True
-        if isinstance(p, ast.Call) and p.args[:1] == [n] and _name(p.func) in SELF_PATH_FNS:
-            n = p
-        elif isinstance(p, ast.Attribute) and p.value is n and p.attr in PATH_METHODS \
-                and isinstance(parents.get(id(p)), ast.Call) and parents[id(p)].func is p:
-            n = parents[id(p)]
-        else:
-            return False
-
-
-def _src_refs(tree: ast.Module, f: TreeFacts) -> None:
-    binds = _bindings(tree)
-    is_reader, f.src_unresolved = _readers(tree, SRC_READERS, {"inspect"})
-    parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
-    f.self_read = any(isinstance(n, ast.Name) and n.id == "__file__" and not _dir_use(n, parents)
-                      for n in ast.walk(tree))
-    for n in ast.walk(tree):
-        if not isinstance(n, ast.Call):
-            continue
-        name = _name(n.func)
+def _src_refs_walk(tree: ast.Module, f: TreeFacts, walk_data, has_file_name: bool, has_file_attr: bool) -> None:
+    nodes, calls, assigns, imports, import_froms, names_attrs = walk_data
+    is_reader, f.src_unresolved = _readers_from_walk(tree, SRC_READERS, {"inspect"},
+                                                     calls, assigns, imports, import_froms, names_attrs)
+    if has_file_name:
+        f.self_read = _has_non_dir_file_use(tree)
+    binds: dict[str, str] | None = None
+    for n in calls:
         if is_reader(n.func) and n.args:
             r = n.args[0]
-        elif name in FILE_READS:
+        elif has_file_attr and _name(n.func) in FILE_READS:
             v = n.func.value if isinstance(n.func, ast.Attribute) else None
             t = v.args[0] if isinstance(v, ast.Call) and _name(v.func) in ("Path", "PurePath") and v.args \
                 else n.args[0] if n.args else None
@@ -472,40 +568,134 @@ def _src_refs(tree: ast.Module, f: TreeFacts) -> None:
         first = None
         while isinstance(r, ast.Attribute):
             r, first = r.value, r.attr
+        if binds is None:
+            binds = _bindings_from_nodes(nodes)
         if isinstance(r, ast.Name) and r.id in binds:
             f.src_names.update(filter(None, [binds[r.id], first]))
 
 
-def tree_facts(tree: ast.Module) -> TreeFacts:
+def _analyze_tree(tree: ast.Module, *, need_facts: bool = True) -> tuple[TreeFacts, dict | None]:
     f = TreeFacts()
-    _doc_refs(tree, f)
-    _src_refs(tree, f)
-    return f
-
-
-def _facts_from_tree(tree: ast.Module, tf: TreeFacts) -> dict:
     classes: list[tuple[str, list[str]]] = []
     aliases: list[tuple[str, str]] = []
     endpoints: set[str] = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.ClassDef):
-            classes.append((n.name, [b for b in map(_name, n.bases) if b]
-                            + [d for d in map(_name, n.decorator_list) if d == "dataclass"]))
-        elif isinstance(n, (ast.ImportFrom, ast.Import)):
-            aliases += [(a.name.split(".")[-1], a.asname) for a in n.names if a.asname]
-        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
-                and isinstance(n.value, (ast.Name, ast.Attribute)):
-            src = _name(n.value)
-            if src:
-                aliases.append((src, n.targets[0].id))
-        elif isinstance(n, ast.Call) and _name(n.func) in ENDPOINT_CALLS:
-            for a in [*n.args[1:], *(k.value for k in n.keywords)]:
-                for sub in ast.walk(a):
-                    if isinstance(sub, (ast.Name, ast.Attribute)):
-                        endpoints.add(_name(sub))
-    return {"doc": tf.doc_names, "self_doc": tf.self_doc, "unresolved": tf.unresolved, "classes": classes,
-            "aliases": aliases, "endpoints": endpoints, "src": tf.src_names, "src_unresolved": tf.src_unresolved,
-            "doc_modules": tf.doc_modules}
+    doc_trigger = False
+    has_doc_const = False
+    src_reader_trigger = False
+    has_file_name = False
+    has_file_attr = False
+    stack: list[ast.AST] = [tree]
+    pop = stack.pop
+    append = stack.append
+    _AST = ast.AST
+    _Name = ast.Name
+    _Attr = ast.Attribute
+    _Const = ast.Constant
+    _Call = ast.Call
+    _Class = ast.ClassDef
+    _Import = ast.Import
+    _ImportFrom = ast.ImportFrom
+    _Assign = ast.Assign
+    _DOC_READERS = DOC_READERS
+    _DOC_MODULES = DOC_MODULES
+    _DOC_IMPORTS = DOC_IMPORTS
+    _SRC_READERS = SRC_READERS
+    _ENDPOINT_CALLS = ENDPOINT_CALLS
+    while stack:
+        n = pop()
+        t = type(n)
+        if t is _Name:
+            nid = n.id
+            if nid == "__doc__":
+                doc_trigger = True
+            elif nid == "__file__":
+                has_file_name = True
+            else:
+                if nid in _DOC_READERS:
+                    doc_trigger = True
+                if nid in _SRC_READERS:
+                    src_reader_trigger = True
+            continue
+        if t is _Const:
+            if n.value == "__doc__":
+                has_doc_const = True
+                doc_trigger = True
+            continue
+        if t is _Attr:
+            attr = n.attr
+            if attr == "__doc__":
+                doc_trigger = True
+            elif attr == "__file__":
+                has_file_attr = True
+            else:
+                if attr in _DOC_READERS:
+                    doc_trigger = True
+                if attr in _SRC_READERS:
+                    src_reader_trigger = True
+            v = n.value
+            if v._fields:
+                append(v)
+            continue
+        if t is _Call:
+            if need_facts and _name(n.func) in _ENDPOINT_CALLS:
+                for a in [*n.args[1:], *(k.value for k in n.keywords)]:
+                    for sub in ast.walk(a):
+                        if isinstance(sub, (_Name, _Attr)):
+                            endpoints.add(_name(sub))
+        elif t is _Class:
+            if need_facts:
+                classes.append((n.name, [b for b in map(_name, n.bases) if b]
+                                + [d for d in map(_name, n.decorator_list) if d == "dataclass"]))
+        elif t is _Import:
+            for a in n.names:
+                if need_facts and a.asname:
+                    aliases.append((a.name.split(".")[-1], a.asname))
+                if a.name in _DOC_MODULES or a.name.split(".")[0] in _DOC_IMPORTS:
+                    doc_trigger = True
+                if a.name == "inspect":
+                    src_reader_trigger = True
+            continue
+        elif t is _ImportFrom:
+            mod = n.module
+            if need_facts:
+                for a in n.names:
+                    if a.asname:
+                        aliases.append((a.name.split(".")[-1], a.asname))
+            if mod in _DOC_MODULES or (mod or "").split(".")[0] in _DOC_IMPORTS:
+                doc_trigger = True
+            if mod == "inspect":
+                src_reader_trigger = True
+            continue
+        elif t is _Assign:
+            if need_facts and len(n.targets) == 1 and type(n.targets[0]) is _Name \
+                    and isinstance(n.value, (_Name, _Attr)):
+                src = _name(n.value)
+                if src:
+                    aliases.append((src, n.targets[0].id))
+        for v in n.__dict__.values():
+            vt = type(v)
+            if vt is list:
+                for x in v:
+                    if isinstance(x, _AST) and x._fields:
+                        append(x)
+            elif isinstance(v, _AST) and v._fields:
+                append(v)
+    walk_data = _single_walk_nodes(tree) if (doc_trigger or src_reader_trigger or has_file_attr) else None
+    if doc_trigger:
+        _doc_refs_walk(tree, f, walk_data, has_doc_const)
+    if src_reader_trigger or has_file_attr:
+        _src_refs_walk(tree, f, walk_data, has_file_name, has_file_attr)
+    elif has_file_name:
+        f.self_read = _has_non_dir_file_use(tree)
+    if not need_facts:
+        return f, None
+    return f, {"doc": f.doc_names, "self_doc": f.self_doc, "unresolved": f.unresolved, "classes": classes,
+               "aliases": aliases, "endpoints": endpoints, "src": f.src_names,
+               "src_unresolved": f.src_unresolved, "doc_modules": f.doc_modules}
+
+
+def tree_facts(tree: ast.Module) -> TreeFacts:
+    return _analyze_tree(tree, need_facts=False)[0]
 
 
 def _facts(text: str) -> dict:
@@ -521,7 +711,7 @@ def _facts(text: str) -> dict:
         return {"doc": set(), "self_doc": False, "unresolved": bool(DOC_FALLBACK.search(text)),
                 "classes": classes, "aliases": [], "endpoints": endpoints, "src": set(),
                 "src_unresolved": False, "doc_modules": set()}
-    return _facts_from_tree(tree, tree_facts(tree))
+    return _analyze_tree(tree, need_facts=True)[1]
 
 
 _PY_FACTS: dict[str, dict] = {}

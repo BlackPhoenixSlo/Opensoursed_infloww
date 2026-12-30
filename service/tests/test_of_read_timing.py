@@ -43,7 +43,7 @@ class _FakeOF:
     def __init__(self, account_id: str) -> None:
         self.client = of_client.OFClient.__new__(of_client.OFClient)
         self.client.account_id = account_id
-        self.client._signed_slots = threading.BoundedSemaphore(8)
+        self.client._signed_slots = of_client._SignedSlotPool(8, 0)
         self.client._http_call = self._http_call
         self.calls: list[tuple[str, str]] = []
         self.delay_s = 0.0
@@ -289,9 +289,8 @@ def case_a_background_read_queued_at_admission_shows_it_in_lane_wait_and_total()
 
 def case_a_held_signed_slot_is_signed_wait_not_of_time():
     fake = _fresh()
-    fake.client._signed_slots = threading.BoundedSemaphore(1)
-    fake.client._signed_slots.acquire()
-    threading.Timer(0.5, fake.client._signed_slots.release).start()
+    slots = fake.client._signed_slots = of_client._SignedSlotPool(1, 0)
+    threading.Timer(0.5, slots.release_slot, (slots.acquire_slot(0),)).start()
     _get("/api/of/v2/chats/79/messages")
     kv = _parse(LINES.lines[-1])
     assert int(kv["signed_wait_ms"]) >= 200, kv

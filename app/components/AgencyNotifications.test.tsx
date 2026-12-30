@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 let session: { user: object | null; chatter: object | null } = { user: { username: "owner" }, chatter: null };
@@ -9,12 +9,14 @@ vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: sess
 vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => [], useAccounts: () => ({ isSuccess: true }) }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
 
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { relay } from "@/lib/relay";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { HeaderBell } from "@/components/shell/TopBar";
 import { ConsentBanner } from "@/components/shell/ConsentBanner";
+import { OfConsentCard } from "@/components/settings/OfConsentCard";
 import { consentFixHref } from "@/components/AgencyNotifications";
-import { useAgencyList } from "@/components/agencyNotificationsQuery";
+import { AGENCY_NOTIFICATIONS_KEY, useAgencyList } from "@/components/agencyNotificationsQuery";
 
 const get = relay.get as unknown as Mock;
 const post = relay.post as unknown as Mock;
@@ -52,11 +54,21 @@ const CONSENT = { id: 11, kind: "consent_required", account_id: "15891843", empl
 const CONSENT2 = { ...CONSENT, id: 12, account_id: "222", text: "Bea: OnlyFans needs a signed consent form (AL law).",
   data: { name: "Bea", state: "AL" } };
 
+const consentView = (accountId: string, autoAccept: boolean) => ({
+  account_id: accountId, auto_accept: autoAccept, required: true, changed: null,
+});
+
 describe("a pinned consent row and its banner", () => {
   it("pins the rows on top with nothing to dismiss, each opening its fix, and Mark all read leaves them", async () => {
-    get.mockImplementation((path: string) => path.startsWith("/admin/agency-notifications")
-      ? Promise.resolve({ unread: 2, notifications: LIST.notifications.slice(1), pinned: [CONSENT, CONSENT2] })
-      : route(path));
+    get.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/agency-notifications")) {
+        return Promise.resolve({ unread: 2, notifications: LIST.notifications.slice(1), pinned: [CONSENT, CONSENT2] });
+      }
+      if (path.startsWith("/admin/of-consent/")) {
+        return Promise.resolve(consentView(path.slice("/admin/of-consent/".length), false));
+      }
+      return route(path);
+    });
     renderWithProviders(<><ConsentBanner /><HeaderBell /></>);
     const banner = await screen.findByRole("alert");
     expect(banner).toHaveTextContent("Ava, Bea");
@@ -72,6 +84,137 @@ describe("a pinned consent row and its banner", () => {
     expect(screen.getByRole("button", { name: "Mark all read" })).toBeDisabled();
     fireEvent.click(screen.getByText(CONSENT.text));
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("hides the top banner when all flagged creators have auto-accept enabled, keeping the bell notices", async () => {
+    get.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/agency-notifications")) {
+        return Promise.resolve({ unread: 2, notifications: LIST.notifications.slice(1), pinned: [CONSENT, CONSENT2] });
+      }
+      if (path.startsWith("/admin/of-consent/")) {
+        return Promise.resolve(consentView(path.slice("/admin/of-consent/".length), true));
+      }
+      return route(path);
+    });
+    renderWithProviders(<><ConsentBanner /><HeaderBell /></>);
+    expect(await screen.findByTestId("bell-count")).toHaveTextContent("2");
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith("/admin/of-consent/15891843");
+      expect(get).toHaveBeenCalledWith("/admin/of-consent/222");
+    });
+    expect(document.querySelector("[data-consent-banner]")).toBeNull();
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(false);
+    await openBell();
+    expect(await screen.findAllByTestId("agency-pinned")).toHaveLength(2);
+  });
+
+  it("shows only creators with auto-accept off, hides again once enabled, and re-shows if turned off", async () => {
+    const autoAccept: Record<string, boolean> = { "15891843": true, "222": false };
+    get.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/agency-notifications")) {
+        return Promise.resolve({ unread: 2, notifications: [], pinned: [CONSENT, CONSENT2] });
+      }
+      if (path.startsWith("/admin/of-consent/")) {
+        const id = path.slice("/admin/of-consent/".length);
+        return Promise.resolve(consentView(id, autoAccept[id] ?? true));
+      }
+      return route(path);
+    });
+    put.mockImplementation((path: string, body: { auto_accept: boolean }) => {
+      const id = path.slice("/admin/of-consent/".length);
+      autoAccept[id] = body.auto_accept;
+      return Promise.resolve(consentView(id, body.auto_accept));
+    });
+    const qc = makeTestQueryClient();
+    qc.setQueryData(ownerAccountsQuery(undefined).queryKey, {
+      accounts: [{ id: "15891843", platform: "onlyfans" }, { id: "222", platform: "onlyfans" }],
+    });
+    renderWithProviders(<><ConsentBanner /><OfConsentCard accountId="222" /></>, qc);
+    await waitFor(() => expect(document.querySelector("[data-consent-banner]")).not.toBeNull());
+    const banner = document.querySelector("[data-consent-banner]")!;
+    expect(banner).toHaveTextContent("Bea");
+    expect(banner).not.toHaveTextContent("Ava");
+    expect(screen.getByRole("link", { name: "View" })).toHaveAttribute("href", consentFixHref("222"));
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(true);
+
+    const box = await screen.findByRole("checkbox", { name: "Auto-accept OnlyFans consent" });
+    fireEvent.click(box);
+    await waitFor(() => expect(document.querySelector("[data-consent-banner]")).toBeNull());
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(false);
+
+    fireEvent.click(box);
+    await waitFor(() => expect(document.querySelector("[data-consent-banner]")).not.toBeNull());
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(true);
+
+    fireEvent.click(box);
+    await waitFor(() => expect(document.querySelector("[data-consent-banner]")).toBeNull());
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(false);
+  });
+
+  it("shows when /admin/of-consent fails, without retrying permanent 501 errors", async () => {
+    const err501 = Object.assign(new Error("relay 501"), { status: 501 });
+    get.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/agency-notifications")) {
+        return Promise.resolve({ unread: 1, notifications: [], pinned: [CONSENT] });
+      }
+      if (path === "/admin/of-consent/15891843") return Promise.reject(err501);
+      return route(path);
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 10 } } });
+    render(<QueryClientProvider client={qc}><ConsentBanner /></QueryClientProvider>);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/admin/of-consent/15891843"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+    expect(get.mock.calls.filter(([p]) => p === "/admin/of-consent/15891843")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("Ava");
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(true);
+
+    get.mockImplementation(() => new Promise(() => {}));
+    await act(async () => { void qc.invalidateQueries({ queryKey: ["of-consent"] }); await new Promise((r) => setTimeout(r, 20)); });
+    expect(qc.isFetching({ queryKey: ["of-consent"] })).toBe(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("Ava");
+  });
+
+  it("stays hidden while the first auto-accept read is in flight, then shows once it says off", async () => {
+    let answer = (_: unknown) => {};
+    get.mockImplementation((path: string) => {
+      if (path.startsWith("/admin/agency-notifications")) {
+        return Promise.resolve({ unread: 1, notifications: [], pinned: [CONSENT] });
+      }
+      if (path === "/admin/of-consent/15891843") return new Promise((resolve) => { answer = resolve; });
+      return route(path);
+    });
+    renderWithProviders(<ConsentBanner />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/admin/of-consent/15891843"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.documentElement.hasAttribute("data-root-consent")).toBe(false);
+    await act(async () => answer(consentView("15891843", false)));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ava");
+  });
+
+  it("shows a row with no account, with nothing to read and View opening the bell", async () => {
+    get.mockImplementation((path: string) => path.startsWith("/admin/agency-notifications")
+      ? Promise.resolve({ unread: 1, notifications: [], pinned: [{ ...CONSENT, account_id: null }] })
+      : route(path));
+    renderWithProviders(<ConsentBanner />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ava");
+    expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View" })).toBeNull();
+    expect(get.mock.calls.filter(([p]) => p.startsWith("/admin/of-consent/"))).toEqual([]);
+  });
+
+  it("shows when the auto-accept read is paused offline", () => {
+    get.mockImplementation(route);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(AGENCY_NOTIFICATIONS_KEY, { unread: 1, notifications: [], pinned: [CONSENT] });
+    onlineManager.setOnline(false);
+    try {
+      renderWithProviders(<ConsentBanner />, qc);
+      expect(screen.getByRole("alert")).toHaveTextContent("Ava");
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      onlineManager.setOnline(true);
+    }
   });
 
   it("shows no banner without pinned rows, nor for a chatter", async () => {

@@ -393,8 +393,6 @@ def case_backup_csv_escapes_formula_cells():
         _, rows = _parse_csv(r.text)
         assert rows and rows[0]["description"] == f"'{formula_desc}", rows
 
-    escaped_csv = sales_archive.to_csv([["name"], [formula_name]])
-    assert escaped_csv.splitlines()[1] == f"'{formula_name}", escaped_csv
 
 
 def case_master_live_backup_excludes_other_agencies_and_respects_as_of():

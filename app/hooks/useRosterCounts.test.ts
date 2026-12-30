@@ -17,6 +17,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 import * as cellFlag from "@/lib/cellFlag";
 import * as cellMap from "@/lib/cellMap";
 import { eventBus } from "@/lib/events";
+import { inlineKey, resetInline, seedInline } from "@/lib/inlineBoot";
 import { relay, RelayError } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
@@ -575,7 +576,18 @@ describe("NIZ count guard: unchanged polls and routine freshness ticks cause zer
     expect(renders).toBeGreaterThan(settled + 1);
   });
 
-  it("useHeldRosterCounts and useFullAiAccounts register a queryFn so refetch never throws No queryFn was passed", async () => {
+  it("a poll that only turns tabs_short on reaches the reader", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+    const tabs = { priority: 12 };
+    const get = vi.spyOn(relay, "get").mockResolvedValue({ counts: { a: { unread: 57, owe_reply: 1, tabs } } });
+    const h = renderHook(() => useHeldRosterCounts(), { wrapper: wrap(qc) });
+    await waitFor(() => expect(h.result.current.counts.a?.tabs).toEqual(tabs));
+    get.mockResolvedValue({ counts: { a: { unread: 57, owe_reply: 1, tabs, tabs_short: true } } });
+    await act(async () => { await qc.refetchQueries({ queryKey: ["roster-counts", "u1"] }); });
+    await waitFor(() => expect(h.result.current.counts.a?.tabs_short).toBe(true));
+  });
+
+  it("useFullAiAccounts reads nothing itself but registers a queryFn, and useHeldRosterCounts shares that answer", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
     const get = vi.spyOn(relay, "get").mockResolvedValue({
       counts: { a: { unread: 4, owe_reply: 1 } },
@@ -583,10 +595,7 @@ describe("NIZ count guard: unchanged polls and routine freshness ticks cause zer
     });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const h = renderHook(() => ({
-      counts: useHeldRosterCounts(),
-      fullAi: useFullAiAccounts(),
-    }), { wrapper: wrap(qc) });
+    const fullAi = renderHook(() => useFullAiAccounts(), { wrapper: wrap(qc) });
 
     expect(get).not.toHaveBeenCalled();
 
@@ -597,7 +606,54 @@ describe("NIZ count guard: unchanged polls and routine freshness ticks cause zer
     expect(get).toHaveBeenCalledTimes(1);
     expect(query?.state.error).toBeNull();
     expect(errSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(h.result.current.counts.a?.unread).toBe(4));
-    expect(h.result.current.fullAi.has("a")).toBe(true);
+    await waitFor(() => expect(fullAi.result.current.has("a")).toBe(true));
+
+    const held = renderHook(() => useHeldRosterCounts(), { wrapper: wrap(qc) });
+    expect(held.result.current).toEqual({ counts: { a: { unread: 4, owe_reply: 1 } }, pending: false });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the inlined roster-counts answer of the document", () => {
+  const FULL = "/admin/accounts/roster-counts";
+  const body = (unread: number) => JSON.stringify({ counts: { a: { unread, owe_reply: 0 } } });
+  let fetched: string[];
+  const setup = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    return {
+      list: () => renderHook(() => useHeldRosterCounts(), { wrapper }).result,
+      actions: renderHook(() => useRosterCountActions(), { wrapper }).result,
+    };
+  };
+
+  beforeEach(() => {
+    resetRosterCountsModuleState();
+    principal.chatter = false;
+    resetInline();
+    seedInline({ [inlineKey(FULL)]: Promise.resolve({ status: 200, body: body(3) }) });
+    fetched = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      fetched.push(String(url));
+      return new Response(body(0), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); resetInline(); });
+
+  it("is not shown by a list opened after a refresh with no roster cached", async () => {
+    const { list, actions } = setup();
+    await act(() => actions.current.refreshOne("a"));
+    const shown = list();
+    await waitFor(() => expect(shown.current.pending).toBe(false));
+    expect(shown.current.counts.a.unread).toBe(0);
+    expect(fetched).toContain(FULL);
+  });
+
+  it("still boots a mounted list without a request, a refresh during that read included", async () => {
+    const { list, actions } = setup();
+    const shown = list();
+    await act(() => actions.current.refreshOne("a", { fallbackToAll: false }));
+    await waitFor(() => expect(shown.current.counts.a?.unread).toBe(0));
+    expect(fetched).toEqual([`${FULL}?bust=a`]);
   });
 });

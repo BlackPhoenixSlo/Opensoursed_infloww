@@ -521,10 +521,6 @@ describe("sequenceOrder", () => {
 });
 
 describe("entrySort", () => {
-  it("defaults: Tag by Name ascending, Sequence by Custom ascending", () => {
-    expect(INITIAL.entrySort).toEqual({ tag: { by: "name", order: "asc" }, sequence: { by: "custom", order: "asc" } });
-  });
-
   type Change = Omit<Extract<Action, { type: "entrySort" }>, "type">;
   it.each<[string, Partial<Record<EntryKind, SeqSort>>, Change, Record<EntryKind, SeqSort>]>([
     ["a by change keeps the order", { sequence: { by: "custom", order: "desc" } }, { kind: "sequence", by: "name" },

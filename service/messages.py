@@ -481,16 +481,30 @@ async def list_paid_messages(
     return out
 
 
-def seed_where() -> tuple[Any, ...]:
+SEED_WHERE_SQL = (
+    "(message_id < :mass_base OR message_id >= :tip_base OR created_at >= :floor) "
+    "AND is_unsent = FALSE"
+)
+
+
+def seed_where_params() -> dict[str, Any]:
     from attribution import _MASS_PLACEHOLDER_BASE
     from transaction_ingest import _TIP_MSG_ID_BASE
-    placeholder_floor = datetime.utcnow() - timedelta(hours=1)
+    return {
+        "mass_base": _MASS_PLACEHOLDER_BASE,
+        "tip_base": _TIP_MSG_ID_BASE,
+        "floor": datetime.utcnow() - timedelta(hours=1),
+    }
+
+
+def seed_where() -> tuple[Any, ...]:
+    p = seed_where_params()
     return (
         # Age cutoff only for the mass-placeholder band [5e15, 6e15); tip rows (>=6e15) are permanent synthetic history, never age out.
         or_(
-            Message.message_id < _MASS_PLACEHOLDER_BASE,
-            Message.message_id >= _TIP_MSG_ID_BASE,
-            Message.created_at >= placeholder_floor,
+            Message.message_id < p["mass_base"],
+            Message.message_id >= p["tip_base"],
+            Message.created_at >= p["floor"],
         ),
         # Unsent bubble is gone from OF; the seed has no media, so it would repaint as an empty locked shell.
         Message.is_unsent.is_(False),

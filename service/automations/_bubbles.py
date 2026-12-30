@@ -65,12 +65,6 @@ def _split_units(text: str) -> list[str]:
     return out
 
 
-def _cap_merge(parts: list[str], max_bubbles: int) -> list[str]:
-    if len(parts) > max_bubbles:
-        return parts[:max_bubbles - 1] + [" ".join(parts[max_bubbles - 1:])]
-    return parts
-
-
 _HAS_WORD_RE = re.compile(r"[A-Za-z0-9]")
 
 
@@ -141,10 +135,6 @@ def _strategy_target(parts: list[str], max_bubbles: int, rng) -> int:
     else:
         target = _target_bubbles(sum(len(p.split()) for p in parts))
     return max(1, min(target, max_bubbles, n))
-
-
-def _split_sentences(text: str, max_bubbles: int) -> list[str]:
-    return _cap_merge(_merge_orphans(_split_units(text)), max_bubbles)
 
 
 _QMARK_TAIL_RE = re.compile(r"\s*\?+\s*$")

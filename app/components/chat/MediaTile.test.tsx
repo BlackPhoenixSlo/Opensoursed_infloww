@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 
-import { MEDIA_HASH_CAP, MediaTile, mediaHashCount, rememberMediaHash } from "@/components/chat/MediaTile";
+import { MediaTile } from "@/components/chat/MediaTile";
 import { resetActorRenewal } from "@/lib/actorRenew";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { runIdentityResets } from "@/lib/identityReset";
 import { cachedImg, imgIdentity, resetImgBlobs } from "@/lib/imgBlobs";
 
 class IOStub {
@@ -31,7 +30,6 @@ describe("MediaTile skeleton", () => {
   it("reserved-box: the skeleton reserves a min-height and uses no hard aspect ratio", () => {
     const { container } = render(
       <MediaTile
-        mediaId={1}
         proxiedUrl="https://cdn.test/a.jpg"
         eager={false}
         className="rounded-md border border-black/10"
@@ -61,7 +59,6 @@ describe("MediaTile skeleton", () => {
 
     const { container } = render(
       <MediaTile
-        mediaId={2}
         proxiedUrl="https://cdn.test/b.jpg"
         eager
         alt="photo"
@@ -96,7 +93,7 @@ describe("MediaTile skeleton", () => {
     (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => "blob:renewed";
     (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = () => {};
     try {
-      const { container } = render(<MediaTile mediaId={31} proxiedUrl="/img?u=https%3A%2F%2Fcdn.test%2Fr.jpg" eager />);
+      const { container } = render(<MediaTile proxiedUrl="/img?u=https%3A%2F%2Fcdn.test%2Fr.jpg" eager />);
       await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:renewed"));
       expect(container.textContent).not.toContain("failed");
       expect(fetchSpy.mock.calls.map(([u]) => u)).toEqual(
@@ -122,14 +119,14 @@ describe("MediaTile skeleton", () => {
     (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:tile-${++seq}`;
     (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = revoke;
 
-    const first = render(<MediaTile mediaId={3} proxiedUrl="https://cdn.test/c.jpg" eager />);
+    const first = render(<MediaTile proxiedUrl="https://cdn.test/c.jpg" eager />);
     await waitFor(() => expect(first.container.querySelector("img")?.getAttribute("src")).toBe("blob:tile-1"));
     expect(revoke).not.toHaveBeenCalled();
 
     first.unmount();
     expect(revoke).toHaveBeenCalledWith("blob:tile-1");
 
-    const second = render(<MediaTile mediaId={3} proxiedUrl="https://cdn.test/c.jpg" eager />);
+    const second = render(<MediaTile proxiedUrl="https://cdn.test/c.jpg" eager />);
     await waitFor(() => expect(second.container.querySelector("img")?.getAttribute("src")).toBe("blob:tile-2"));
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -156,18 +153,18 @@ describe("MediaTile skeleton", () => {
     (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = () => {};
 
     const url = "/img?u=https%3A%2F%2Fcdn.test%2Fbusy.jpg%3FPolicy%3D1&account_id=A&w=240&fit=cover";
-    const first = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    const first = render(<MediaTile proxiedUrl={url} eager />);
     await waitFor(() => expect(first.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-1"));
     expect(created[0]).toBe(fallbackBlob);
     first.unmount();
 
-    const second = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    const second = render(<MediaTile proxiedUrl={url} eager />);
     await waitFor(() => expect(second.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-2"));
     expect(created[1]).toBe(webpBlob);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     second.unmount();
 
-    const third = render(<MediaTile mediaId={41} proxiedUrl={url} eager />);
+    const third = render(<MediaTile proxiedUrl={url} eager />);
     await waitFor(() => expect(third.container.querySelector("img")?.getAttribute("src")).toBe("blob:ns-3"));
     expect(created[2]).toBe(webpBlob);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
@@ -186,8 +183,8 @@ describe("MediaTile skeleton", () => {
     const url = "/img?u=https%3A%2F%2Fcdn.test%2Fbusy2.jpg%3FPolicy%3D1&account_id=A&w=320&fit=contain";
     const view = render(
       <>
-        <MediaTile mediaId={51} proxiedUrl={url} eager />
-        <MediaTile mediaId={51} proxiedUrl={url} eager />
+        <MediaTile proxiedUrl={url} eager />
+        <MediaTile proxiedUrl={url} eager />
       </>,
     );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -225,15 +222,15 @@ describe("MediaTile skeleton", () => {
     const chatResigned = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D2&account_id=A&w=320&fit=contain";
     const compact = "/img?u=https%3A%2F%2Fcdn.test%2Fp.jpg%3FPolicy%3D1&account_id=A&w=160&fit=contain";
 
-    const v1 = render(<MediaTile mediaId={null} proxiedUrl={cover} eager />);
+    const v1 = render(<MediaTile proxiedUrl={cover} eager />);
     await waitFor(() => expect(v1.container.querySelector("img")).not.toBeNull());
-    const v2 = render(<MediaTile mediaId={null} proxiedUrl={chat} eager />);
+    const v2 = render(<MediaTile proxiedUrl={chat} eager />);
     await waitFor(() => expect(v2.container.querySelector("img")).not.toBeNull());
-    const v3 = render(<MediaTile mediaId={null} proxiedUrl={compact} eager />);
+    const v3 = render(<MediaTile proxiedUrl={compact} eager />);
     await waitFor(() => expect(v3.container.querySelector("img")).not.toBeNull());
     expect(fetchSpy).toHaveBeenCalledTimes(3);
 
-    const v4 = render(<MediaTile mediaId={null} proxiedUrl={chatResigned} eager />);
+    const v4 = render(<MediaTile proxiedUrl={chatResigned} eager />);
     await waitFor(() => expect(v4.container.querySelector("img")).not.toBeNull());
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(seen.get(v4.container.querySelector("img")!.getAttribute("src")!)).toBe(
@@ -255,13 +252,13 @@ describe("MediaTile skeleton", () => {
     (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:rec-${++seq}`;
     (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = (u) => { revoked.push(u); };
 
-    const { container, rerender, unmount } = render(<MediaTile mediaId={1} proxiedUrl={urlA} eager />);
+    const { container, rerender, unmount } = render(<MediaTile proxiedUrl={urlA} eager />);
     await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:rec-1"));
 
-    rerender(<MediaTile mediaId={2} proxiedUrl={urlB} eager />);
+    rerender(<MediaTile proxiedUrl={urlB} eager />);
     await waitFor(() => expect(container.querySelector("img")).toBeNull());
 
-    rerender(<MediaTile mediaId={1} proxiedUrl={urlA} eager />);
+    rerender(<MediaTile proxiedUrl={urlA} eager />);
     await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:rec-1"));
 
     unmount();
@@ -285,7 +282,7 @@ describe("MediaTile lazy-load observer", () => {
     vi.stubGlobal("fetch", fetchSpy);
     const { unmount } = render(
       <>{Array.from({ length: 20 }, (_, i) => (
-        <MediaTile key={i} mediaId={1000 + i} proxiedUrl={`https://cdn.test/io-${i}.jpg`} eager={false} />
+        <MediaTile key={i} proxiedUrl={`https://cdn.test/io-${i}.jpg`} eager={false} />
       ))}</>,
     );
     expect(made).toHaveLength(1);
@@ -300,12 +297,36 @@ describe("MediaTile lazy-load observer", () => {
   });
 });
 
-describe("MediaTile media-id hash map", () => {
-  it(`keeps at most ${MEDIA_HASH_CAP} entries and empties on identity reset`, () => {
-    runIdentityResets();
-    for (let i = 0; i < MEDIA_HASH_CAP + 100; i++) rememberMediaHash(`m${i}`, `h${i}`);
-    expect(mediaHashCount()).toBe(MEDIA_HASH_CAP);
-    runIdentityResets();
-    expect(mediaHashCount()).toBe(0);
+describe("MediaTile reload recovery without mediaIdToHash mirror", () => {
+  it("NDC3 guard: never rewrites /img?u= to /img/by-hash across reload or distinct variants of the same mediaId", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => {
+      urls.push(String(u));
+      return {
+        ok: true, status: 200,
+        headers: { get: (k: string) => (k.toLowerCase() === "x-img-hash" ? "deadbeef01" : null) },
+        blob: async () => new Blob([String(u)], { type: "image/webp" }),
+      };
+    }));
+    let seq = 0;
+    (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:ndc-${++seq}`;
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
+
+    const thumb1 = "/img?u=https%3A%2F%2Fcdn.test%2Fthumb_77.jpg%3FPolicy%3D1&account_id=A&w=160&fit=contain";
+    const thumb2 = "/img?u=https%3A%2F%2Fcdn.test%2Fthumb_77.jpg%3FPolicy%3D2&account_id=A&w=160&fit=contain";
+    const preview2 = "/img?u=https%3A%2F%2Fcdn.test%2Fpreview_77.jpg%3FPolicy%3D2&account_id=A&w=320&fit=contain";
+
+    const first = render(<MediaTile proxiedUrl={thumb1} eager />);
+    await waitFor(() => expect(first.container.querySelector("img")).not.toBeNull());
+    first.unmount();
+
+    resetImgBlobs();
+
+    const reloaded = render(<MediaTile proxiedUrl={thumb2} eager />);
+    await waitFor(() => expect(reloaded.container.querySelector("img")?.getAttribute("src")).toBe("blob:ndc-2"));
+    const variant = render(<MediaTile proxiedUrl={preview2} eager />);
+    await waitFor(() => expect(variant.container.querySelector("img")?.getAttribute("src")).toBe("blob:ndc-3"));
+
+    expect(urls).toEqual([thumb1, thumb2, preview2]);
   });
 });

@@ -19,7 +19,7 @@ import sqlalchemy as sa  # noqa: E402
 import vault_cache  # noqa: E402
 import vault_mirror  # noqa: E402
 
-db_engine = importlib.import_module("db.engine")  # `db.engine` the attr is the AsyncEngine
+db_engine = importlib.import_module("db.engine")
 
 
 # OF sends every list the creator has on every media item (measured 786, 780 hasMedia false)

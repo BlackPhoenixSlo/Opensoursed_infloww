@@ -1,12 +1,11 @@
 const FRAMEWORK_OR_CSS = /\.css$|[\\/]node_modules[\\/](next|react|react-dom|scheduler)[\\/]/;
-const SMALL_BYTES = 2500;
-const SMALL_SHARED_BY = 8;
 
 function inShell(module, { chunkGraph }) {
   if (FRAMEWORK_OR_CSS.test(module.nameForCondition?.() || "")) return false;
-  const chunks = [...chunkGraph.getModuleChunksIterable(module)];
-  return chunks.some((c) => c.name === "app/layout")
-    || (chunks.length >= SMALL_SHARED_BY && module.size() < SMALL_BYTES);
+  for (const c of chunkGraph.getModuleChunksIterable(module)) {
+    if (c.name === "app/layout") return true;
+  }
+  return false;
 }
 
 function shareChunks(splitChunks) {

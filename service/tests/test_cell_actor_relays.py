@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
@@ -55,17 +56,20 @@ def _placement(root: Path) -> Path:
 def _env(work: Path, sid: str, role: str, placement: Path, extra: dict) -> dict:
     db = work / "relay.db"
     # One SESSION_SECRET for both on purpose: a data Cell must still ignore control's session cookie.
-    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-            "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
-            "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-            "SESSION_SECRET": "cell-actor-session", "CHATTER_SESSION_SECRET": "cell-actor-chatter",
-            "ADMIN_PASSWORD": "cell-actor-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-            "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": role, "OI_EPOCH": "1", **extra}
+    return _relay_boot.inherit_env({
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+        "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+        "SESSION_SECRET": "cell-actor-session", "CHATTER_SESSION_SECRET": "cell-actor-chatter",
+        "ADMIN_PASSWORD": "cell-actor-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+        "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": role, "OI_EPOCH": "1", **extra,
+    })
 
 
 def _boot(root: Path, sid: str, role: str, placement: Path, extra: dict, port: int):
     work = root / sid
     (work / "home").mkdir(parents=True, exist_ok=True)
+    _relay_boot.seed_db(work / "relay.db")
     log = open(work / "relay.log", "ab")
     return subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",
                              "--port", str(port), "--timeout-graceful-shutdown", "1"], cwd=SERVICE, env=_env(work, sid, role, placement, extra),

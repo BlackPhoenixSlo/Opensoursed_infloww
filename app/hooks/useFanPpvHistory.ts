@@ -1,8 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -51,7 +50,7 @@ export function useFanPpvHistory(
   fanId: FanId | null,
   limit = 12,
 ) {
-  const [lastSuccess, setLastSuccess] = useState<{ accountId: string | null; fanId: FanId | null; limit: number; data: PpvHistoryResp } | null>(null);
+  const qc = useQueryClient();
   const query = useQuery<PpvHistoryResp>({
     queryKey: ["fan-ppv-history", accountId, fanId, limit] as const,
     enabled: !!accountId && fanId != null,
@@ -64,13 +63,11 @@ export function useFanPpvHistory(
     staleTime: 60 * 1000,
     refetchOnWindowFocus: true,
   });
-  const { data, isPlaceholderData } = query;
-  const previous = lastSuccess?.accountId === accountId && lastSuccess.fanId === fanId ? lastSuccess : null;
-  if (data && !isPlaceholderData && (data !== previous?.data || limit !== previous.limit)) {
-    setLastSuccess({ accountId, fanId, limit, data });
-  }
-  if (query.isError && !data && previous && previous.limit < limit) {
-    return { ...query, data: previous.data };
+  if (query.isError && !query.data && accountId && fanId != null) {
+    const best = qc.getQueriesData<PpvHistoryResp>({ queryKey: ["fan-ppv-history", accountId, fanId] })
+      .reduce<[number, PpvHistoryResp] | null>((acc, [k, d]) =>
+        d && typeof k[3] === "number" && k[3] < limit && (!acc || k[3] > acc[0]) ? [k[3], d] : acc, null);
+    if (best) return { ...query, data: best[1] };
   }
   return query;
 }

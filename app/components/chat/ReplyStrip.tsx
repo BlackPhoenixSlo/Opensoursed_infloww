@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Undo2 } from "lucide-react";
 
 import type { OFMessage } from "@/lib/relay";
@@ -20,7 +21,7 @@ export function quoteFromMessage(msg: OFMessage): QuotedReply {
   };
 }
 
-export function ReplyStrip({ quoted, onCancel }: { quoted: QuotedReply; onCancel: () => void }) {
+export const ReplyStrip = memo(function ReplyStrip({ quoted, onCancel }: { quoted: QuotedReply; onCancel: () => void }) {
   return (
     <div className={cn(MP.composer.replyStrip, "flex items-center bg-bg-elev-1 border-accent text-fg")}>
       <Undo2 aria-hidden className={cn(MP.composer.replyStripIcon, "flex-none text-[var(--inf-accent-text,var(--color-accent))]")} />
@@ -36,4 +37,4 @@ export function ReplyStrip({ quoted, onCancel }: { quoted: QuotedReply; onCancel
       </button>
     </div>
   );
-}
+});

@@ -5,11 +5,30 @@ import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 const marks = new WeakMap<Query, Promise<unknown>>();
 let claiming: ReadonlySet<Query> | null = null;
 
+const RESYNC_SKIP_ROOTS: ReadonlySet<unknown> = new Set([
+  "messages-local-seed",
+  "of-online-subscribers",
+  "sensitive-words",
+  "split-inbox",
+  "account-config",
+  "creator-freshness",
+  "roster-bumps",
+]);
+
+export function resyncSkips(key: readonly unknown[]): boolean {
+  const root = key[0];
+  if (RESYNC_SKIP_ROOTS.has(root)) return true;
+  if (root === "saved-replies") return key[2] !== "fan-sent";
+  return root === "of-user" && key.length === 3;
+}
+
 export function resyncInvalidate(qc: QueryClient, filters: QueryFilters = {}): void {
-  const active = qc.getQueryCache().findAll({ ...filters, type: "active" });
+  const skipStatic = !filters.queryKey?.length;
+  const keep = (q: Query) => (!skipStatic || q.state.status === "error" || !resyncSkips(q.queryKey)) && (filters.predicate?.(q) ?? true);
+  const active = qc.getQueryCache().findAll({ ...filters, type: "active", predicate: keep });
   const busy = new Set(active.filter((q) => q.state.fetchStatus === "fetching" && !resyncPending(q)));
   const idle = active.filter((q) => !busy.has(q));
-  const only = (inBusy: boolean) => ({ ...filters, predicate: (q: Query) => busy.has(q) === inBusy && (filters.predicate?.(q) ?? true) });
+  const only = (inBusy: boolean) => ({ ...filters, predicate: (q: Query) => busy.has(q) === inBusy && keep(q) });
   const before = idle.map((q) => q.promise);
   claiming = new Set(idle);
   try {

@@ -184,6 +184,7 @@ async def _effective_cfg(account_id: str, partial: dict) -> dict:
     async with get_session() as s:
         row = await s.get(AccountAiConfig, account_id)
     merged["utc_offset"] = (row.utc_offset or 0) if row is not None else 0
+    merged["timezone"] = row.timezone if row is not None else None
     ti: dict = {}
     if row is not None and row.time_images_json:
         try:

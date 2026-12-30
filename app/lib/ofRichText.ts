@@ -22,6 +22,7 @@ function decodeNamed(m: string, name: string): string {
 }
 
 export function decodeEntities(s: string): string {
+  if (!s.includes("&")) return s;
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -73,6 +74,7 @@ function failsClosed(s: string): boolean {
 }
 
 function kindOf(s: string): "of" | "escape" | "bare" | null {
+  if (!s.includes("<")) return null;
   if (isOfHtml(s)) return "of";
   if (failsClosed(s)) return "escape";
   for (const m of s.matchAll(RUN)) if (isTag(m[2], m[3], m[4])) return "bare";
@@ -208,8 +210,7 @@ export function hasOfFormatting(s: string): boolean {
   return !!kind && kind !== "escape" && docHasFormatting(parseOfHtml(markupOf(s, kind)));
 }
 
-export function ofPlain(s: string): string {
-  const kind = s ? kindOf(s) : null;
+export function ofPlain(s: string, kind = s ? kindOf(s) : null): string {
   if (!kind) return s || "";
   return parseOfHtml(markupOf(s, kind)).map((p) => p.map((r) => ("br" in r ? "\n" : r.text)).join("")).join("\n")
     .replace(/\u00a0/g, " ");
@@ -217,7 +218,8 @@ export function ofPlain(s: string): string {
 
 export function ofPlainText(s: string): string {
   if (!s) return "";
-  return (hasHtml(s) ? ofPlain(s) : decodeEntities(s)).trim();
+  const kind = kindOf(s);
+  return (kind ? ofPlain(s, kind) : decodeEntities(s)).trim();
 }
 
 export const ofPreviewText = (s: string): string => ofPlainText(s).replace(/\s+/g, " ");

@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import dm_rate
+from dispatch_plan import quiet_band
 from fan_reply_control import reply_stop, stopped_anchors
 import run_slot
 import llm_client
@@ -56,7 +57,7 @@ from ._wordfilter import (
 from ._clock import clock_block, clock_line, load_clock_tz
 from automations._outbound import finalize_draft
 from automations._model_wait import freed_chat
-from automations.rhythm import INLINE_MAX_S
+from automations.rhythm import INLINE_MAX_S, tz_offset_for
 from ._bubbles import _history_text, _strip_html
 from . import _reply_shape
 from .welcome_chatter_for_info import _is_info_complete
@@ -237,18 +238,13 @@ async def _load_config(account_id: str) -> dict | None:
     if not cfg.get("enabled"):
         return None
     cfg["_utc_offset"] = int(getattr(row, "utc_offset", 0) or 0) if row else 0
+    cfg["_timezone"] = getattr(row, "timezone", None) if row else None
     return cfg
 
 
 def _in_quiet_hours(cfg: dict, now: datetime) -> bool:
-    qh = cfg.get("quiet_hours_json")
-    if not qh or not isinstance(qh, (list, tuple)) or len(qh) != 2:
-        return False
-    start, end = int(qh[0]), int(qh[1])
-    if start == end:
-        return False
-    hour = int((now + timedelta(hours=cfg.get("_utc_offset", 0))).hour)
-    return start <= hour < end if start < end else (hour >= start or hour < end)
+    off_min = tz_offset_for(cfg.get("_timezone"), cfg.get("_utc_offset"), now) or 0
+    return quiet_band(cfg.get("quiet_hours_json"), off_min, now)
 
 
 _STYLE_VARIANTS = (
@@ -522,12 +518,13 @@ def _transcript(rows: list[list]) -> list[tuple[str, str]]:
     return out
 
 
-async def _fan_still_waiting(account_id: str, fan_id: int, inbound_at) -> bool:
+async def _fan_still_waiting(account_id: str, fan_id: int, inbound_at, own_ids=()) -> bool:
     async with get_session() as s:
         row = (await s.execute(
             select(Message.message_id).where(
                 Message.account_id == str(account_id), Message.fan_id == int(fan_id),
                 Message.direction == "out", Message.is_unsent.is_(False),
+                Message.message_id.not_in(own_ids),
                 Message.created_at > inbound_at).limit(1)
         )).first()
     return row is None
@@ -715,9 +712,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     photos_described = 0
     key_error = None
     burst_refused = None
+    quiet_hours = False
 
     for f, inbound_at in cands:
-        if sent >= max_sends:
+        if sent >= max_sends or quiet_hours:
             break
         fid = int(f.fan_id)
         if str(fid) in held:
@@ -884,6 +882,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 continue
 
             # Re-check after generation: the LLM call can outlast a sibling's 10-15 s cooldown, so someone may have answered him meanwhile.
+            if await ax.fan_on_cooldown(account_id, fid):
+                skipped_cooldown += 1
+                continue
             if not await _fan_still_waiting(account_id, fid, inbound_at):
                 skipped_raced += 1
                 continue
@@ -896,6 +897,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
             anchor = f"in:{anchor_id}:n{nudges}"
             lost = None
+            own_ids: set[int] = set()
             for idx, part in enumerate(parts):
                 try:
                     await hold_with_typing(account_id, fid,
@@ -907,8 +909,22 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                         raise
                     lost = e
                     break
+                if idx == 0 and _in_quiet_hours(cfg, datetime.utcnow()):
+                    dm_rate.release(account_id)
+                    quiet_hours = True
+                    break
                 if await reply_stop(account_id, fid, inbound_at):
                     dm_rate.release(account_id)
+                    break
+                if await ax.fan_on_cooldown(account_id, fid):
+                    dm_rate.release(account_id)
+                    if not sent_ok:
+                        skipped_cooldown += 1
+                    break
+                if not await _fan_still_waiting(account_id, fid, inbound_at, own_ids):
+                    dm_rate.release(account_id)
+                    if not sent_ok:
+                        skipped_raced += 1
                     break
                 if not await _inbound_live(account_id, fid, anchor_id):
                     dm_rate.release(account_id)
@@ -933,6 +949,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     break
                 mid = result.get("id") if isinstance(result, dict) else None
                 if mid:
+                    own_ids.add(int(mid))
                     await write_outbound_attribution(
                         account_id=account_id, fan_id=fid, message_id=int(mid),
                         sent_by_employee_id=None, automation_kind=_PURPOSE,
@@ -950,9 +967,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 raise lost
         finally:
             if not sent_ok:
-                await ax.release_fan_lease(account_id, fid)
+                await ax.release_fan_lease(account_id, fid, holder=_PURPOSE)
 
     return {"enabled": True, "candidates": len(cands), "sent": sent,
+            **({"quiet_hours": True} if quiet_hours else {}),
             **folder_stats, **audience_stats, **claimed_stats,
             **burst_run_reason(burst_refused, sent),
             **({"reason": f"partial:{refused}"} if refused else {}),

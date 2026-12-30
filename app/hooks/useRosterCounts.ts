@@ -7,8 +7,10 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
 import { keepCounts, keepFullAi, mergeRosterCounts, type CountsByCell, type FullAiByCell } from "@/lib/rosterMerge";
+import { ROSTER_COUNTS_PATH } from "@/lib/bootPaths";
 import { cellMode } from "@/lib/cellFlag";
 import { perCreatorCell } from "@/lib/cellMap";
+import { dropInline } from "@/lib/inlineBoot";
 import { missingCells, type Merged } from "@/lib/cellRelays";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -19,16 +21,22 @@ import { watchMark } from "@/components/chat/watchMark";
 import { dispatchRosterBumps, ROSTER_BUMPS_KEY, useRosterBumps } from "@/hooks/useRosterBumps";
 import { pendingCount, type RosterBumps } from "@/hooks/rosterBumps";
 
+export const TAB_KEYS = ["priority", "who_tipped", "pinned", "unread_tips"] as const;
+export type TabKey = (typeof TAB_KEYS)[number];
+export type TabCounts = Partial<Record<TabKey, number>>;
+
 export interface InboxCount {
   unread: number;
   owe_reply: number;
+  tabs?: TabCounts;
 }
 
 export interface RosterCount extends InboxCount {
+  tabs_short?: boolean;
   groups?: Record<string, GroupCount>;
 }
 
-export type GroupCount = { unread: number | null; owe_reply: number | null };
+export type GroupCount = { unread: number | null; owe_reply: number | null; tabs?: TabCounts };
 
 export interface CreatorWatch {
   state: "open" | "badges" | "none";
@@ -64,14 +72,19 @@ function sameCounts(a: Record<string, RosterCount>, b: Record<string, RosterCoun
   return ka.every((k) => {
     const x = a[k];
     const y = b[k];
-    return !!y && x.unread === y.unread && x.owe_reply === y.owe_reply && sameGroups(x.groups, y.groups);
+    return !!y && x.unread === y.unread && x.owe_reply === y.owe_reply && sameTabs(x.tabs, y.tabs)
+      && !!x.tabs_short === !!y.tabs_short && sameGroups(x.groups, y.groups);
   });
+}
+
+function sameTabs(a: TabCounts | undefined, b: TabCounts | undefined): boolean {
+  return a === b || TAB_KEYS.every((k) => a?.[k] === b?.[k]);
 }
 
 function sameGroups(a: RosterCount["groups"], b: RosterCount["groups"]): boolean {
   if (a === b) return true;
   if (!a || !b || Object.keys(a).length !== Object.keys(b).length) return false;
-  return Object.entries(a).every(([g, x]) => b[g]?.unread === x.unread && b[g]?.owe_reply === x.owe_reply);
+  return Object.entries(a).every(([g, x]) => b[g]?.unread === x.unread && b[g]?.owe_reply === x.owe_reply && sameTabs(x.tabs, b[g]?.tabs));
 }
 
 function sameWatch(
@@ -108,7 +121,20 @@ export function rosterCountsKey(principalId: string): readonly [string, string] 
   return ["roster-counts", principalId] as const;
 }
 
+export function dropUntakenInlineCounts(qc: QueryClient): void {
+  const taken = qc.getQueryCache().findAll({ queryKey: ["roster-counts"] })
+    .some((q) => q.state.data !== undefined || q.state.fetchStatus === "fetching");
+  if (!taken) dropInline(ROSTER_COUNTS_PATH);
+}
+
 export const ROSTER_POLL_MS = 30_000;
+
+const POLLED = {
+  // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
+  refetchInterval: ROSTER_POLL_MS,
+  staleTime: 30_000,
+  refetchOnWindowFocus: false,
+} as const;
 
 export function useRosterCounts(): Record<string, RosterCount> {
   const { counts, bumpSince } = useRosterCountsRead();
@@ -186,10 +212,18 @@ function rosterCountsQueryOptions(qc: QueryClient, principalId: string) {
   };
 }
 
-export function useHeldRosterCounts(): Record<string, RosterCount> {
+function usePolledRosterCounts() {
   const qc = useQueryClient();
-  const q = useQuery<RosterCountsCache>({ ...rosterCountsQueryOptions(qc, usePrincipalId()), enabled: false });
-  return q.data?.value.counts ?? EMPTY;
+  const user = useOptionalUser()?.user;
+  const chatter = useOptionalChatter()?.chatter;
+  const enabled = !!user || !!chatter;
+  const q = useQuery<RosterCountsCache>({ ...rosterCountsQueryOptions(qc, usePrincipalId()), ...POLLED, enabled });
+  return { qc, enabled, q };
+}
+
+export function useHeldRosterCounts(): { counts: Record<string, RosterCount>; pending: boolean } {
+  const { enabled, q } = usePolledRosterCounts();
+  return { counts: q.data?.value.counts ?? EMPTY, pending: enabled && q.isPending };
 }
 
 export function useFullAiAccounts(): ReadonlySet<string> {
@@ -200,19 +234,7 @@ export function useFullAiAccounts(): ReadonlySet<string> {
 }
 
 export function useRosterCountsRead() {
-  const user = useOptionalUser()?.user;
-  const chatter = useOptionalChatter()?.chatter;
-  const principalId = usePrincipalId();
-  const qc = useQueryClient();
-
-  const q = useQuery<RosterCountsCache>({
-    ...rosterCountsQueryOptions(qc, principalId),
-    enabled: !!user || !!chatter,
-    // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
-    refetchInterval: ROSTER_POLL_MS,
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
-  });
+  const { qc, enabled, q } = usePolledRosterCounts();
 
   const missing = q.data?.missing ?? EMPTY_MISSING;
   const counts = q.data?.value.counts ?? EMPTY;
@@ -233,7 +255,7 @@ export function useRosterCountsRead() {
   const cells = cellMode();
   const settled = cells
     ? !!q.data && !q.isError && missing.length === 0
-    : !q.isPending || !(user || chatter);
+    : !q.isPending || !enabled;
   const known = useCallback((id: string) => settled || (cells && !q.isError && counts[id] != null),
     [settled, cells, q.isError, counts]);
   return { counts, watch, now, settled, missing, known, bumpSince };
@@ -295,6 +317,7 @@ export function useRosterCountActions(): RosterCountActions {
       });
       const run = (async () => {
         const started = ++fetchSeq;
+        dropUntakenInlineCounts(qc);
         // A full read in flight may have been served before the bust: cancel so it cannot land after it.
         if (!queue && qc.getQueryData(queryKey)) await qc.cancelQueries({ queryKey });
         try {

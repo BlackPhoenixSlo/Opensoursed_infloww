@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MessageCircle } from "lucide-react";
 
 import { useHoverIntent } from "@/hooks/useHoverIntent";
@@ -8,15 +8,29 @@ import { usePopupDismiss } from "@/hooks/usePopupDismiss";
 import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
+import type { SlashController } from "./ComposerInput";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { templatePickerMod } from "./chatChunks";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import type { TemplatePickerProps } from "./TemplatePicker";
 
-export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & { onWarm?: () => void }) {
+const noopSubscribe = () => () => {};
+const getNull = () => null;
+
+export const LazyTemplatePicker = memo(function LazyTemplatePicker({
+  onWarm,
+  slashController,
+  ...props
+}: Omit<TemplatePickerProps, "slashQuery" | "onSlashClose"> & { onWarm?: () => void; slashController?: SlashController }) {
+  const slashQuery = useSyncExternalStore(
+    slashController?.subscribe ?? noopSubscribe,
+    slashController?.get ?? getNull,
+    getNull,
+  );
+  const onSlashClose = slashController?.dismiss;
   const hover = useHoverIntent(onWarm);
   const [pillClicks, setPillClicks] = useState(0);
-  const [engaged, setEngaged] = useState(() => props.slashQuery != null);
+  const [engaged, setEngaged] = useState(() => slashQuery != null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
@@ -55,16 +69,15 @@ export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & {
     [props.messagesPro],
   );
   useEffect(() => {
-    if (props.slashQuery != null) {
+    if (slashQuery != null) {
       preloadQuietly(templatePickerMod);
       if (props.messagesPro) preloadQuietly(scriptsPopoverMod);
       if (!engaged) setEngaged(true);
     }
-  }, [props.slashQuery, props.messagesPro, engaged]);
+  }, [slashQuery, props.messagesPro, engaged]);
   const active = pillClicks > 0 || engaged;
   const mod = useLazyModule(templatePickerMod, active);
-  const slashPending = props.slashQuery != null;
-  const onSlashClose = props.onSlashClose;
+  const slashPending = slashQuery != null;
   const closePending = useCallback(() => {
     if (slashPending) onSlashClose?.();
     else setPillClicks(0);
@@ -106,9 +119,11 @@ export function LazyTemplatePicker({ onWarm, ...props }: TemplatePickerProps & {
       {active && mod && (
         <mod.TemplatePicker
           {...props}
+          slashQuery={slashQuery}
+          onSlashClose={onSlashClose}
           externalAnchor={{ rootRef, buttonRef, pillClicks, rectRef, toggleRef }}
         />
       )}
     </div>
   );
-}
+});

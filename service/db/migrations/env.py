@@ -9,12 +9,14 @@ from pathlib import Path
 sys.setrecursionlimit(50000)
 
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
 HERE = Path(__file__).resolve().parent
 SERVICE_ROOT = HERE.parent.parent
 sys.path.insert(0, str(SERVICE_ROOT))
 sys.path.insert(0, str(SERVICE_ROOT.parent))
+load_dotenv(SERVICE_ROOT / ".env", override=False)
 
 from service.db.models import Base  # noqa: E402  — must come after sys.path patch
 

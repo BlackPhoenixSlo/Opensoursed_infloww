@@ -45,7 +45,7 @@ import { useChatSortMode } from "@/hooks/useChatSortMode";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useHeldFor } from "@/hooks/useHeldFor";
 import { useFanActivity } from "@/hooks/useLastPurchases";
-import { pinnable, useAllChatFolders, useChatFolders } from "@/hooks/useChatFolders";
+import { useChatFolders } from "@/hooks/useChatFolders";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
@@ -63,12 +63,14 @@ import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListC
 import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { isUnreadChat, owesReply } from "@/lib/chatUnread";
+import { platformHonours } from "@/lib/chatFilters";
 import { mergeOwed } from "./fanListOwe";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import { AiRepliesList } from "./AiRepliesList";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { preloadChatSurface } from "./LazyChatSurface";
 import { useIdleChunkPreload } from "./idleChunkPreload";
+import { useChipPrefs } from "./chipPrefs";
 import { fanListChips } from "./fanListChipSet";
 import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
@@ -85,7 +87,7 @@ import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
-import { inboxPicks, oweTotal } from "./inboxBadges";
+import { inboxPicks, oweTotal, tabTotals } from "./inboxBadges";
 import { badgeReady, badgeUnread, otherInboxesUnread, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
 import { BRAND_NAME } from "@/lib/brand";
 
@@ -177,6 +179,7 @@ export function FanList({
   const [compactMedia, setCompactMedia] = useCompactMedia();
   const [storedSortMode, setSortMode] = useChatSortMode();
   const fullAiAccounts = useFullAiAccounts();
+  const [chipPrefs] = useChipPrefs();
   // Folder list + activity deferred so they don't compete with /chats + enrichWithUsers on cold load.
   const foldersReady = useDeferredMount(2500);
   // Pinned chat-folders (per single account). Unified mode hides them
@@ -184,6 +187,7 @@ export function FanList({
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
   const [mode, dispatchMode] = useReducer(fanListModeReducer, singleAcctId ?? "all", initialFanListMode);
   if (mode.scope !== (singleAcctId ?? "all")) dispatchMode({ type: "scopeChanged", scope: singleAcctId ?? "all" });
+  if (mode.aiRequested && chipPrefs.hidden.includes("ai")) dispatchMode({ type: "aiChipHidden" });
   const { chip: picked, picks } = mode;
   const aiScopeIds = useMemo(() => singleAcctId ? [singleAcctId] : accounts.map((a) => a.id), [singleAcctId, accounts]);
   const hasFullAi = useMemo(() => aiScopeIds.some((id) => fullAiAccounts.has(id)), [aiScopeIds, fullAiAccounts]);
@@ -195,8 +199,9 @@ export function FanList({
   const scopeRows = useCallback((rows: OFChatItem[]) =>
     inbox.inGroup ? rows.filter(inbox.inGroup) : rows, [inbox.inGroup]);
   const pinnedFolders = useChatFolders(foldersReady ? singleAcctId : null).data ?? [];
-  // The pencil ("Pin lists as chips") shows once the Creator has any pinnable list (mj:3067); same fetch.
-  const hasLists = !!useAllChatFolders(foldersReady ? singleAcctId : null).data?.some(pinnable);
+  const listCreators = useMemo(
+    () => (singleAcctId ? [] : accounts.filter((a) => can(accountPlatform(a), "filter_folders"))), [singleAcctId, accounts]);
+  const pickerAcctId = singleAcctId ?? listCreators[0]?.id ?? null;
   // "Unread with tips" is OF's per-Creator filter, offered only while the
   // Creator has tips on (as OF's own chats list gates it, ofMirrorChats.ts).
   const tipsEnabled = useQuery({
@@ -211,7 +216,7 @@ export function FanList({
   }, [scopedPlatform, singleAcctId, accounts, fallback]);
   // The filter the list runs: a chip the scope hides reads as All in this render, so no request carries it.
   const { chips, active } = fanListChips({
-    platforms: scopePlatforms, tipsEnabled, pinnedFolderIds: pinnedFolders.map((f) => String(f.id)), active: picked,
+    platforms: scopePlatforms, tipsEnabled, pinnedFolderIds: pinnedFolders.map((f) => String(f.id)), active: picked, hidden: chipPrefs.hidden,
   });
   useEffect(() => {
     if (active !== picked) dispatchMode({ type: "chipShown", chip: active });
@@ -525,12 +530,25 @@ export function FanList({
   }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
     q.rereading]);
   const unreadCount = unreadBadge.n;
-  const rosterCounts = useHeldRosterCounts();
-  const oweTotalNow = useMemo(
-    () => (query ? null : oweTotal(shownCreators, inboxPicks(inbox.models), (aid) => freshness[aid]?.values.unread_total, rosterCounts)),
-    [query, shownCreators, inbox.models, freshness, rosterCounts],
-  );
-  const oweChipCount = oweTotalNow ?? (oweReplyActive ? oweReplyMatches : oweReplyCount);
+  const inboxPick = useMemo(() => inboxPicks(inbox.models), [inbox.models]);
+  const roster = useHeldRosterCounts();
+  const oweUnsettled = roster.pending || inbox.pending.size > 0;
+  const oweChipCount = useMemo(() => {
+    if (query) return oweReplyActive ? oweReplyMatches : oweReplyCount;
+    if (oweUnsettled) return null;
+    const loaded = oweReplyActive ? displayRows : groupChipBase;
+    return oweTotal(shownCreators, inboxPick, (aid) => freshness[aid]?.values.unread_total, roster.counts,
+      (creators) => loaded.filter((c) => creators.has(chatAccountOf(c, singleAcctId) ?? "") && isUnresponded(c)).length);
+  }, [query, oweReplyActive, oweReplyMatches, oweReplyCount, oweUnsettled, displayRows, groupChipBase, shownCreators, inboxPick,
+    freshness, roster.counts, singleAcctId, isUnresponded]);
+  const tabWhole = q.fetchedLive && !q.hasMore;
+  const tabCounts = useMemo(() => {
+    if (query || oweUnsettled) return undefined;
+    return tabTotals(shownCreators, inboxPick, roster.counts, active.kind === "builtin" ? active.key : null, tabWhole,
+      (creators) => attentionCount(
+        creators ? rows.filter((c) => creators.has(chatAccountOf(c, singleAcctId) ?? "")) : rows, isUnresponded),
+      (aid, tab) => platformHonours(accountPlatform(accountById.get(aid) ?? {}), tab, null));
+  }, [query, oweUnsettled, active, shownCreators, inboxPick, roster.counts, tabWhole, rows, singleAcctId, isUnresponded, accountById]);
   const elsewhereUnread = useMemo(() => {
     if (!inbox.inGroup) return 0;
     const whole = badgeUnread(freshness, shownCreators, () => 0, { ready: badgeIsReady, search: false, rereading: q.rereading });
@@ -620,7 +638,7 @@ export function FanList({
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   useIdleChunkPreload(renderedRows.length > 0);
-  const folderPicker = useLazyModule(folderPickerMod, pickerOpen && !!singleAcctId);
+  const folderPicker = useLazyModule(folderPickerMod, pickerOpen);
   const hiddenRows = sortedDisplayRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
   hiddenRowsRef.current = hiddenRows;
@@ -899,10 +917,10 @@ export function FanList({
           unreadAgeSources={unreadBadge.fromTotal}
           deadCreators={deadCreators}
           activeCount={activeCount}
-          oweReplyCount={oweChipCount}
+          tabCounts={tabCounts}
+          oweReplyCount={oweChipCount ?? 0}
           elsewhereUnread={elsewhereUnread}
           pinnedFolders={pinnedFolders}
-          hasLists={hasLists}
           chips={chips}
           showAiReplies={hasFullAi}
           aiRepliesActive={aiReplies}
@@ -926,9 +944,13 @@ export function FanList({
           accountIds={splitTargets} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
         />
       )}
-      {pickerOpen && singleAcctId && folderPicker && (
+      {pickerOpen && folderPicker && (
         <folderPicker.FolderPicker
-          accountId={singleAcctId}
+          key={singleAcctId ?? "all"}
+          accountId={pickerAcctId}
+          creators={listCreators}
+          chips={chips}
+          ai={hasFullAi}
           onClose={() => setPickerOpen(false)}
         />
       )}

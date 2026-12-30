@@ -489,6 +489,38 @@ def case_uploads():
 
 
 
+def case_every_write_is_logged_under_the_pages_creator():
+    ca = IDS["creator_a"]
+    bad, total = {}, 0
+    for want, headers, name in ((ca, {}, "logged"), (None, {"X-Account-Id": ca}, "unlogged")):
+        def write(method: str, path: str, **kw):
+            nonlocal total
+            since = sql("SELECT COALESCE(MAX(id), 0) FROM actions")[0][0]
+            r = owner.request(method, f"{BASE}{path}", headers=headers, **kw)
+            assert r.status_code < 300, (method, path, r.status_code, r.text)
+            got = [a for a, in sql("SELECT account_id FROM actions WHERE id > ?", since)]
+            total += 1
+            if got != [want]:
+                bad[f"{method} {path} for {name}"] = got
+            return r
+
+        pid = write("POST", "", json={"username": name, "display_name": name, "account_id": want}).json()["profile"]["id"]
+        at = f"/{pid}"
+        write("PATCH", at, json={"bio": "hi"})
+        write("PUT", f"{at}/domain", json={"domain": f"{name}.test"})
+        write("DELETE", f"{at}/domain")
+        lid = write("POST", f"{at}/links", json={"title": "L", "destination": DEST}).json()["link"]["id"]
+        ids = [lk["id"] for lk in owner.get(BASE + at).json()["links"]]
+        write("PUT", f"{at}/links/order", json={"ids": ids[::-1]})
+        write("PATCH", f"{at}/links/{lid}", json={"title": "M"})
+        for spot in (f"{at}/avatar", f"{at}/background", f"{at}/links/{lid}/background"):
+            write("POST", spot, files={"file": ("a.png", img("PNG"), "image/png")})
+            write("DELETE", spot)
+        write("DELETE", f"{at}/links/{lid}")
+        write("DELETE", at)
+    assert total == 30 and not bad, f"{len(bad)} of {total} writes logged under the wrong Creator: {bad}"
+
+
 def case_deletes():
     page = create(owner, "doomed")
     pid = page["profile"]["id"]

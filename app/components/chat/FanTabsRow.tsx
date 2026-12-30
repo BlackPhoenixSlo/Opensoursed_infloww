@@ -1,6 +1,7 @@
 "use client";
 
 
+import { memo } from "react";
 import Link from "next/link";
 import { LayoutGrid } from "lucide-react";
 
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { FanTabs } from "./FanTabs";
 import { fanTabKey, type FanTab } from "./useFanTabs";
 
-export function FanTabsRow({ openFan, creatorId, onActivate, onClosed, onHome }: {
+export const FanTabsRow = memo(function FanTabsRow({ openFan, creatorId, onActivate, onClosed, onHome }: {
   openFan: { accountId: string; fanId: FanId } | null;
   creatorId: string | null;
   onHome: () => void;
@@ -31,4 +32,4 @@ export function FanTabsRow({ openFan, creatorId, onActivate, onClosed, onHome }:
       />
     </div>
   );
-}
+});

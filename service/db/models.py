@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import re
 
 from sqlalchemy import (
     BigInteger,
@@ -30,6 +31,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm.properties import MappedColumn
 from sqlalchemy.sql.functions import FunctionElement
 
 
@@ -43,9 +45,36 @@ NAMING_CONVENTION = {
 
 metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
+_OPT_RE = re.compile(r"\b(?:None|Optional)\b")
+
 
 class Base(DeclarativeBase):
     metadata = metadata
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        ann = cls.__dict__.get("__annotations__")
+        if ann and "__tablename__" in cls.__dict__:
+            ns = cls.__dict__
+            keep = {}
+            for k, v in ann.items():
+                mc = ns.get(k)
+                if (
+                    isinstance(v, str)
+                    and isinstance(mc, MappedColumn)
+                    and v.startswith("Mapped[")
+                    and "Annotated" not in v
+                    and not mc.column.type._isnull
+                    and (mc._has_nullable or mc.column.nullable == bool(_OPT_RE.search(v)))
+                ):
+                    continue
+                keep[k] = v
+            cls.__annotations__ = keep
+            try:
+                super().__init_subclass__(**kwargs)
+            finally:
+                cls.__annotations__ = ann
+            return
+        super().__init_subclass__(**kwargs)
 
 
 
@@ -862,6 +891,7 @@ class Chat(Base):
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_priority: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    has_tipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
     hidden_locally: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     list_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     preview_updated_at: Mapped[datetime | None] = mapped_column(DateTime)

@@ -8,6 +8,7 @@ import { avatarOf, mirrorImg as makeMirrorImg } from "@/lib/ofMirrorAvatar";
 import { applyThread } from "@/lib/ofMirrorDataChats";
 import { applyVaultMedia } from "@/lib/ofMirrorDataVault";
 import { setAvatar } from "@/lib/ofMirrorDom";
+import { applyPosts } from "@/lib/ofMirrorFeedsPosts";
 import { applyPastStreams } from "@/lib/ofMirrorFeedsStatements";
 import { viewerItems } from "@/lib/ofMirrorPostCard";
 import { highlightItems } from "@/lib/ofMirrorStory";
@@ -104,5 +105,20 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     const q = imgParams(doc.querySelector(".b-s-dashboard__thumb-holder_preview img")!.getAttribute("src"));
     expect(q.get("w")).toBe(String(thumbWidth(220)));
     expect(q.get("fit")).toBe("cover");
+  });
+
+  it("applyPosts keeps main post media at thumbWidth(480) while shrinking blurred media-bg to thumbWidth(48) cover", () => {
+    const doc = loadPage("profile/index");
+    applyPosts(
+      doc,
+      [{ id: 77, text: "hi", postedAt: "2026-10-01T10:00:00Z", media: [{ id: 88, type: "photo", canView: true, files: { preview: { url: "https://cdn.onlyfans.com/p.jpg" } } }] }],
+      mirrorImg,
+    );
+    const main = doc.querySelector<HTMLImageElement>("[data-oi-post='77'] .post_media img.b-post__media__img");
+    const bg = doc.querySelector<HTMLImageElement>("[data-oi-post='77'] .post_media .b-post__media-bg img");
+    expect(imgParams(main?.getAttribute("src") ?? null).get("w")).toBe(String(thumbWidth(480)));
+    const bgQ = imgParams(bg?.getAttribute("src") ?? null);
+    expect(bgQ.get("w")).toBe(String(thumbWidth(48)));
+    expect(bgQ.get("fit")).toBe("cover");
   });
 });

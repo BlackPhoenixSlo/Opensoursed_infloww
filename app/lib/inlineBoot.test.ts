@@ -10,12 +10,13 @@ import { relay } from "./relay";
 const jar = (entry?: string, scope?: string, actor?: string) => (n: string) =>
   ({ chatterly_entry: entry, chatterly_scope: scope, oi_actor: actor })[n];
 const STALE_ENTRY = JSON.stringify({ tz: "Asia/Tokyo", weekStart: "sunday", grid: true });
-const DASH_ONLY = ["/auth/me", "/chatter/me", "/admin/settings/applied"];
-const CELLS_BOOT = ["/auth/me", "/chatter/me", "/auth/cells", "/admin/settings/applied"];
+const SHELL = ["/admin/settings/applied", "/admin/shifts/clock-status", "/admin/employees?include_disabled=true"];
+const DASH_ONLY = ["/auth/me", "/chatter/me", ...SHELL];
+const CELLS_BOOT = ["/auth/me", "/chatter/me", "/auth/cells", ...SHELL];
 
 const HEAD_KEY = "/api/of/v2/chats/604/messages?limit=30&order=desc&inline_account=193";
 
-const INBOX_LOCAL = ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/accounts/roster-counts"];
+const INBOX_LOCAL = ["/auth/me", "/chatter/me", "/admin/accounts", ...SHELL, "/admin/accounts/roster-counts"];
 
 describe("inlinePaths: what the browser would fetch first, per document", () => {
   it.each<[string, string | null, string | undefined, string[]]>([
@@ -23,8 +24,8 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     ["another page: none", "/creators", undefined, []],
     ["Messages Pro: the probes, local seed/roster and the inbox bundle", "/messages-pro", undefined,
       [...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0"]],
-    ["Chat deep link: probes, accounts, settings, local recent seed, the chat bundle and the thread head", "/messages-pro/193/604", undefined,
-      ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/chats/recent?limit=25&account_id=193",
+    ["Chat deep link: probes, accounts, shell, roster, split-inbox, recent seed, chat bundle and thread head", "/messages-pro/193/604", undefined,
+      [...INBOX_LOCAL, "/admin/split-inbox?account_id=193", "/admin/chats/recent?limit=25&account_id=193",
         "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings", HEAD_KEY]],
     ["Chat deep link with share token: probes only", "/messages-pro/193/604?t=tok", undefined,
       ["/auth/me", "/chatter/me"]],
@@ -59,6 +60,15 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     expect(inlinePaths("/messages-pro", jar(undefined, "all"))).toEqual([
       ...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0",
     ]);
+  });
+
+  it("chatter-only sessions inline clock-status and skip owner-only employees", () => {
+    const chatterJar = (n: string) => (n === "chatterly_chatter_session" ? "tok" : undefined);
+    const paths = inlinePaths("/messages-pro/193/604", chatterJar);
+    expect(paths).toContain("/admin/shifts/clock-status");
+    expect(paths).toContain("/admin/accounts/roster-counts");
+    expect(paths).toContain("/admin/split-inbox?account_id=193");
+    expect(paths).not.toContain("/admin/employees?include_disabled=true");
   });
 });
 

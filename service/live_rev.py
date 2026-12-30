@@ -13,8 +13,6 @@ _lock = threading.Lock()
 _cache: dict[str, Any] = {
     "rev": None,
     "fetched_at": 0.0,
-    "source": None,
-    "error": None,
 }
 
 
@@ -29,7 +27,7 @@ def note(rev: str | None, source: str = "unknown") -> None:
             _cache["fetched_at"] = time.time()
             return
         prev = _cache["rev"]
-        _cache.update(rev=rev, source=source, fetched_at=time.time(), error=None)
+        _cache.update(rev=rev, fetched_at=time.time())
     if prev != rev:
         log.info("live x-of-rev updated %r → %r (source=%s)", prev, rev, source)
         try:
@@ -75,16 +73,15 @@ def _seed_from_sessions() -> None:
     note(rev, source=f"session_seed:{aid}")
 
 
-def refresh(force: bool = False) -> dict[str, Any]:
+def refresh() -> dict[str, Any]:
     with _lock:
         have_rev = _cache["rev"]
-    if not have_rev or force:
+    if not have_rev:
         _seed_from_sessions()
     return dict(_cache)
 
 
-def get(stale_ok: bool = True) -> dict[str, Any]:
-    del stale_ok
+def get() -> dict[str, Any]:
     if _cache["rev"] is None:
         return refresh()
     return dict(_cache)

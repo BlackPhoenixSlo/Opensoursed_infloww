@@ -286,3 +286,19 @@ def test_prefork_children_start_with_a_frozen_heap_and_the_schema_key(tmp_path):
     assert res.returncode == 0 and ", prefork," in res.stdout, res.stdout + res.stderr
 
 
+def test_prefork_preloads_models_without_binding_engine(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("prefork is Linux-only")
+    tests = tmp_path / "t"
+    tests.mkdir()
+    (tests / "test_models_warm.py").write_text(
+        "import sys\n"
+        "assert 'db.models' in sys.modules, 'db.models not preloaded'\n"
+        "assert 'db.engine' not in sys.modules, 'db.engine bound before test env'\n"
+        "assert 'httpcore' in sys.modules and 'requests' in sys.modules and 'PIL.Image' in sys.modules\n"
+        "assert not any(p.endswith('service') or p.endswith('service/tests') for p in sys.path), sys.path\n"
+    )
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin", "RUN_TESTS_PREFORK": "1"}
+    res = subprocess.run([sys.executable, str(RUNNER), "t", "-j", "1"], cwd=tmp_path, env=env, capture_output=True,
+                         text=True, timeout=60)
+    assert res.returncode == 0 and ", prefork," in res.stdout, res.stdout + res.stderr

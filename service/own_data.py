@@ -103,7 +103,7 @@ TABLES = {
     "chats": ("account_id",
         "hidden_locally",
         "account_id fan_id last_message_id last_message_at last_message_preview unread_count is_pinned "
-        "is_priority list_ids preview_updated_at rev"),
+        "is_priority has_tipped list_ids preview_updated_at rev"),
     "chatter_account_access": ("",
         "chatter_id user_id account_id created_at",
         ""),

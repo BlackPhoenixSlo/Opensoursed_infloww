@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { SendStatus } from "@/hooks/useSendMessage";
 import { flipCachedReadState, optimisticRead } from "@/hooks/useAccountStateEvents";
 import { useAccountPlatform } from "@/hooks/useCan";
+import { dropUntakenInlineCounts } from "@/hooks/useRosterCounts";
 import { rosterHasRow, useRosterRef, waitAccountRow } from "@/hooks/useAccountRow";
 import { canAccount, platformRow } from "@/lib/platform";
 import { threadHeadInlineKey } from "@/lib/bootPaths";
@@ -31,6 +32,7 @@ type QC = ReturnType<typeof useQueryClient>;
 
 function markLocal(qc: QC, accountId: string, fanId: FanId): Mark {
   const optimistic = optimisticRead(qc, accountId, fanId);
+  dropUntakenInlineCounts(qc);
   relay
     .post(`/admin/messages/${accountId}/${fanId}/mark-read`, undefined)
     .catch((err) => console.warn("[mark-read local] failed", err));

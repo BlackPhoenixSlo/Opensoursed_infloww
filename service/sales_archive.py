@@ -336,11 +336,3 @@ def csv_sales(archives: Iterable[dict]) -> Iterator[list]:
         with gzip.open(io.BytesIO(a["csv_gz"]), "rt", encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f):
                 yield _prefix(a) + [r.get(k, "") for k in header]
-
-
-def to_csv(rows: Iterable[list]) -> str:
-    buf = io.StringIO()
-    out = csv.writer(buf)
-    for row in rows:
-        out.writerow([safe_cell(v) for v in row])
-    return buf.getvalue()

@@ -133,12 +133,68 @@ def digest(body: Any) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
-def _connect() -> sqlite3.Connection:
+def _connect(*, timeout: float = 30, durable: bool = True) -> sqlite3.Connection:
     if _path is None:
         raise sqlite3.OperationalError("send_ops store not installed")
-    db = sqlite3.connect(_path, timeout=30, isolation_level=None)
-    db.execute("PRAGMA synchronous=FULL")
+    db = sqlite3.connect(_path, timeout=timeout, isolation_level=None, check_same_thread=False)
+    db.execute("PRAGMA synchronous=FULL" if durable else "PRAGMA synchronous=NORMAL")
     return db
+
+
+_POOL_MAX = 4
+_pool_lock = threading.Lock()
+_pool_path: str | None = None
+_pool: dict[bool, list[sqlite3.Connection]] = {True: [], False: []}
+
+
+def _clear_pool() -> None:
+    global _pool_path
+    with _pool_lock:
+        stale, _pool_path = _pool[True] + _pool[False], _path
+        _pool[True].clear()
+        _pool[False].clear()
+    for db in stale:
+        with contextlib.suppress(sqlite3.Error):
+            db.close()
+
+
+def _retry_busy(fn: Callable[[], T], *, timeout_s: float = 30.0) -> T:
+    deadline, attempt = time.monotonic() + timeout_s, 0
+    while True:
+        try:
+            return fn()
+        except sqlite3.OperationalError as e:
+            if ("locked" not in str(e).lower() and "busy" not in str(e).lower()) or time.monotonic() >= deadline:
+                raise
+            attempt += 1
+            time.sleep(min(0.002 * attempt, 0.01))
+
+
+@contextlib.contextmanager
+def _ledger(*, durable: bool):
+    path = _path
+    if _pool_path != path:
+        _clear_pool()
+    with _pool_lock:
+        db = _pool[durable].pop() if _pool_path == path and _pool[durable] else None
+    if db is None:
+        db = _connect(timeout=0, durable=durable)
+    ok = False
+    try:
+        yield db
+        ok = True
+    finally:
+        if db.in_transaction:
+            with contextlib.suppress(sqlite3.Error):
+                db.execute("ROLLBACK")
+        if ok and not db.in_transaction and _path == path:
+            with _pool_lock:
+                if _pool_path == path and len(_pool[durable]) < _POOL_MAX:
+                    _pool[durable].append(db)
+                    db = None
+        if db is not None:
+            with contextlib.suppress(sqlite3.Error):
+                db.close()
 
 
 def _boot_dir() -> str:
@@ -213,6 +269,7 @@ def siblings_alive() -> bool:
 def install(sync_url: str) -> None:
     global _path
     _path = sync_url.split("sqlite:///", 1)[1]
+    _clear_pool()
     try:
         with contextlib.closing(_connect()) as db:
             db.execute(DDL)
@@ -446,12 +503,8 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
     is_manual = (kind in MANUAL) if manual is None else manual
     pending_json = None if meta is None else json.dumps(meta, default=str)
     try:
-        db = _connect()
-    except sqlite3.Error as e:
-        raise SendRefused(503, "claim_failed", op_id=op) from e
-    with contextlib.closing(db):
-        try:
-            db.execute("BEGIN IMMEDIATE")
+        with _ledger(durable=True) as db:
+            _retry_busy(lambda: db.execute("BEGIN IMMEDIATE"))
             if hold := cell_hold.blocking(cell_hold.holds(db), platform, account, not is_manual or in_run()):
                 raise send_tripwire.CellHeld(hold)
             row = db.execute("SELECT state, digest, result, created_at <= strftime('%Y-%m-%d %H:%M:%f', 'now', ?)"
@@ -485,10 +538,8 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
                     db.execute("INSERT OR IGNORE INTO mass_send_proofs (account, op_id, recipients) VALUES (?,?,NULL)",
                                (account, op))
             db.execute("COMMIT")
-        except sqlite3.Error as e:
-            with contextlib.suppress(sqlite3.Error):
-                db.execute("ROLLBACK")
-            raise SendRefused(503, "claim_failed", op_id=op) from e
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed", op_id=op) from e
     if row is None or again:
         return None
     state, have, result, _ = row
@@ -501,9 +552,10 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
 
 def completed(account: str, op: str, dig: str) -> Sent | None:
     try:
-        with contextlib.closing(_connect()) as db:
-            row = db.execute("SELECT state, result FROM send_ops WHERE account=? AND op_id=? AND digest=?"
-                             " AND state IN ('sent', 'resolved_sent')", (str(account), op, dig)).fetchone()
+        with _ledger(durable=False) as db:
+            row = _retry_busy(lambda: db.execute(
+                "SELECT state, result FROM send_ops WHERE account=? AND op_id=? AND digest=?"
+                " AND state IN ('sent', 'resolved_sent')", (str(account), op, dig)).fetchone())
     except sqlite3.Error as e:
         raise SendRefused(503, "claim_failed", op_id=op) from e
     if row is None:
@@ -616,11 +668,11 @@ def _finish(account: str, op: str, state: str, budget: send_tripwire.Budget, res
     upstream = head.get("id") if isinstance(head, dict) else None
     try:
         res_sql = "COALESCE(?, result)" if state == "uncertain" and result is None else "?"
-        with contextlib.closing(_connect()) as db:
-            db.execute(f"UPDATE send_ops SET state=?, upstream_id=?, result={res_sql}, attempts=attempts+?, updated_at={_ADVANCE}"
+        with _ledger(durable=False) as db:
+            _retry_busy(lambda: db.execute(f"UPDATE send_ops SET state=?, upstream_id=?, result={res_sql}, attempts=attempts+?, updated_at={_ADVANCE}"
                        " WHERE account=? AND op_id=? AND state='claimed'",
                        (state, None if upstream is None else str(upstream),
-                        None if result is None else json.dumps(result, default=str), budget.sent, account, op))
+                        None if result is None else json.dumps(result, default=str), budget.sent, account, op)))
     except sqlite3.Error:
         log.exception("send_ops: op %s stays claimed (boot turns it uncertain); its %s mark failed", op, state)
 
@@ -667,8 +719,8 @@ def ledger_on() -> bool:
 def anchor(request, kind: str, *, ledger: bool = False, manual: bool | None = None) -> str | None:
     front = legacy_front()
     is_manual = (kind in MANUAL) if manual is None else manual
-    overlapping = bool(_path) and not cells() and siblings_alive()
-    value = request.headers.get("x-op-id") if request is not None and (ledger or ledger_on() or overlapping) else None
+    raw = request.headers.get("x-op-id") if request is not None else None
+    value = raw if raw is not None and (ledger or ledger_on() or (bool(_path) and siblings_alive())) else None
     if front and is_manual and not value:
         raise SendRefused(409, "no_anchor")
     return value
@@ -941,8 +993,9 @@ async def adispatch(platform: str, account: str, op: str, kind: str, target: str
 
 def op_state(account: str, op: str) -> str | None:
     try:
-        with contextlib.closing(_connect()) as db:
-            row = db.execute("SELECT state FROM send_ops WHERE account=? AND op_id=?", (str(account), op)).fetchone()
+        with _ledger(durable=False) as db:
+            row = _retry_busy(lambda: db.execute(
+                "SELECT state FROM send_ops WHERE account=? AND op_id=?", (str(account), op)).fetchone())
     except sqlite3.Error:
         return None
     return row[0] if row else None

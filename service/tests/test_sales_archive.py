@@ -210,8 +210,7 @@ async def case_csv_writers_share_prefix_and_shape():
     live = dict(zip(sales[0], sales[-1]))
     assert live["state"] == "live" and live["left_at"] == "" and live["platform"] == "fansly", live
     assert "raw_json" not in sales[0] and "status" in sales[0]
-    assert "secret" not in sales_archive.to_csv(sales)
-    assert sales_archive.to_csv(creator).splitlines()[0] == ",".join(creator[0])
+    assert not any("secret" in str(cell) for row in sales for cell in row)
 
 
 EID = "archiveEdge"

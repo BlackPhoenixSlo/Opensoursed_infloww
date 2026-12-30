@@ -54,6 +54,7 @@ function owe(state: SlotsState, reqId: string | undefined, ok: boolean): SlotsSt
 export function slotsReducer(state: SlotsState, action: Action): SlotsState {
   switch (action.type) {
     case "hydrate": {
+      if (state.hydrated) return state;
       const slots = clean(action.slots.filter((s) => !heldBy(s, action.heldElsewhere)));
       return { ...state, hydrated: true, slots, active: Math.max(0, slots.length - 1) };
     }

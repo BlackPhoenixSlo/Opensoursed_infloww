@@ -8,7 +8,7 @@
 - ≥2 `useState`s that change together / gate each other / jointly decide validity or payload → pure `(state, action) => state` reducer with typed `Action` union in a `.ts` beside the component, plus pure `canSubmit`/`buildPayload`, vitest tables (template `app/components/chat/fanDrawerForm.ts` + test). Component only dispatches. Single booleans stay `useState`; no global store.
 
 # Test loop
-- Fresh worktree: run `bash scripts/wt-setup.sh` once to link `venv`, `app/node_modules`, `web/node_modules` and seed `app/tsconfig.tsbuildinfo` (avoids cold 60 s `tsc` and missing-module failures); run repo scripts via `venv/bin/python`, not `python3`.
+- Fresh worktree: run `bash scripts/wt-setup.sh` once to link `venv`, `app/node_modules`, `web/node_modules` (main checkout, else a shared per-lock tree in `~/.cache/infloww-wt-deps`; never install a copy per worktree) and seed `app/tsconfig.tsbuildinfo` (avoids cold 60 s `tsc` and missing-module failures); run repo scripts via `venv/bin/python`, not `python3`.
 - `service/tests/test_*.py` are standalone scripts, not pytest: run `venv/bin/python service/tests/<file>.py` (or `venv/bin/python scripts/run_tests_parallel.py <files...> -j 4` for several).
 - pytest suites (`slop/lib`, `scripts/proxy-health`): `venv/bin/python scripts/run_tests_parallel.py --pytest <dir> -j 8` (one file per process), not plain `pytest <dir>`.
 - Full suite: always via `~/.aso-suite/turn.sh <ticket>` from worktree root (queue; 3 slots on founder testing the branch merged with `origin/main`); never a bare `scripts/run-tests.sh`. Blacksmith is banned for good (owner 2026-11-29): no testboxes, no Blacksmith runners.

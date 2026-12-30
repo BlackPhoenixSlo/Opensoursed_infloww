@@ -6,7 +6,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable
 from functools import lru_cache
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
@@ -132,6 +132,7 @@ _SQL_NOISE = re.compile(
 )
 
 
+@lru_cache(maxsize=512)
 def _strip_sql_noise(sql: str) -> str:
     return _SQL_NOISE.sub(lambda m: m.group(0) if m.group(0)[0] in ('"', "`", "[") else " ", sql)
 _WITH_DML = re.compile(r"\b(?:INSERT|UPDATE|DELETE|REPLACE\s+INTO)\b", re.IGNORECASE)
@@ -399,7 +400,8 @@ def _flush_dirty(info: dict, *, rollback: bool = False) -> None:
 _UNKNOWN = object()
 
 
-def _update_set_cols(cleaned: str) -> set[str] | None:
+@lru_cache(maxsize=512)
+def _update_set_cols(cleaned: str) -> frozenset[str] | None:
     m = _SET_KW_RE.search(cleaned)
     if m is None:
         return None
@@ -482,22 +484,23 @@ def _update_set_cols(cleaned: str) -> set[str] | None:
     if lhs is None:
         return None
     cols.add(lhs.group(1).lower())
-    return cols
+    return frozenset(cols)
 
 
-def _parse_insert(
-    s: str, params: Any, many: bool,
-) -> tuple[list[str] | None, list[dict[str, Any]] | None, str]:
+@lru_cache(maxsize=512)
+def _insert_plan(
+    s: str,
+) -> tuple[tuple[str, ...] | None, tuple[tuple[tuple[str, int | None, Any], ...], ...] | None, int, str]:
     m = _INSERT_COLS_RE.match(s)
     if m is None:
-        return None, None, ""
-    cols = [c.strip().strip('"`[]').lower() for c in m.group(1).split(",")]
+        return None, None, 0, ""
+    cols = tuple(c.strip().strip('"`[]').lower() for c in m.group(1).split(","))
     ncols = len(cols)
     rest = s[m.end():]
     pos = 0
     n = len(rest)
     pidx = 0
-    row_specs: list[list[tuple[str, int | None, Any]]] = []
+    row_specs: list[tuple[tuple[str, int | None, Any], ...]] = []
     parseable = True
     while pos < n:
         while pos < n and rest[pos] in " \t\r\n":
@@ -530,7 +533,7 @@ def _parse_insert(
                 spec.append((col, None, _UNKNOWN))
         if not parseable:
             break
-        row_specs.append(spec)
+        row_specs.append(tuple(spec))
         pos = end + 1
         while pos < n and rest[pos] in " \t\r\n":
             pos += 1
@@ -539,12 +542,20 @@ def _parse_insert(
             continue
         break
     if not parseable or not row_specs:
-        return cols, None, rest
+        return cols, None, 0, rest
     tail = rest[pos:].lstrip()
     tail_up = tail.upper()
     if tail_up and not tail_up.startswith((";", "ON ", "ON\n", "ON\t", "RETURNING")):
-        return cols, None, tail
-    if params is None:
+        return cols, None, 0, tail
+    return cols, tuple(row_specs), pidx, tail
+
+
+def _parse_insert(
+    s: str, params: Any, many: bool,
+) -> tuple[list[str] | None, list[dict[str, Any]] | None, str]:
+    cols_t, row_specs, pidx, tail = _insert_plan(s)
+    cols = list(cols_t) if cols_t is not None else None
+    if row_specs is None or params is None:
         return cols, None, tail
     rows: list[dict[str, Any]] = []
     if many:
@@ -726,13 +737,9 @@ def _virtual_tags_for_update_cols(table: str, cols: set[str] | None) -> list[str
 def _virtual_tags_for_sql(
     targets: list[str],
     s: str,
-    cleaned: str,
     upper: str,
     is_del: bool,
     head: str,
-    ins_cols: list[str] | None = None,
-    ins_rows: list[dict[str, Any]] | None = None,
-    ins_tail: str = "",
 ) -> list[str]:
     extra: list[str] = []
     lower_set = {t.lower() for t in targets}
@@ -740,14 +747,7 @@ def _virtual_tags_for_sql(
     for t in ("fans", "messages", "clock_events"):
         if t not in lower_set:
             continue
-        if not is_del and single and head.startswith("INSERT"):
-            tags = set(_virtual_tags_for_insert_rows(t, ins_cols, ins_rows))
-            if "ON CONFLICT" in upper and "DO UPDATE" in upper:
-                do_m = _DO_UPDATE_RE.search(ins_tail or cleaned)
-                upd_cols = _update_set_cols(_strip_sql_noise((ins_tail or cleaned)[do_m.end():])) if do_m else None
-                tags.update(_virtual_tags_for_update_cols(t, upd_cols))
-            extra.extend(tags)
-        elif not is_del and single and head.startswith("UPDATE"):
+        if not is_del and single and head.startswith("UPDATE"):
             upd_cols = _update_set_cols(_strip_sql_noise(s))
             if t == "clock_events" and upd_cols is None:
                 if not _ONLY_LAST_SEEN_UPDATE.search(upper):
@@ -935,28 +935,29 @@ def _on_after_rollback(session: Session) -> None:
     _flush_dirty(dict(session.info) if session.in_nested_transaction() else session.info, rollback=True)
 
 
-def _on_sql(
-    info: dict | None,
-    statement: str,
-    *,
-    conn: Any = None,
-    defer_ignore: bool = False,
-    parsed_target: str | None = None,
-    params: Any = None,
-    many: bool = False,
-) -> None:
+class _SqlWritePlan(NamedTuple):
+    sql: str
+    is_del: bool
+    is_ignore: bool
+    is_mut: bool
+    targets: tuple[str, ...]
+    static_vtags: tuple[str, ...]
+    ins_t: str | None
+    upd_t: str | None
+
+
+@lru_cache(maxsize=512)
+def _sql_write_plan(statement: str, parsed_target: str | None) -> _SqlWritePlan | None:
     s = statement if parsed_target is not None else _LEAD_SQL.sub("", statement, count=1)
     head = s[:12].upper()
     if head.startswith(("SELECT", "PRAGMA", "BEGIN", "SAVEPOINT", "RELEASE", "EXPLAIN", "COMMIT", "ROLLBACK")):
-        return
+        return None
     if not head.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE", "WITH")):
-        return
+        return None
     is_with = head.startswith("WITH")
     cleaned = _strip_sql_noise(s) if is_with else s
     if is_with and _WITH_DML.search(cleaned) is None:
-        return
-    if info is None:
-        info = _cinfo(conn)
+        return None
     upper = cleaned.upper()
     is_del = head.startswith("DELETE") or (is_with and _WITH_DEL.search(cleaned) is not None)
     is_ignore = head.startswith("INSERT") and (
@@ -968,24 +969,52 @@ def _on_sql(
         or (is_with and _WITH_MUT.search(cleaned) is not None)
         or (head.startswith("INSERT") and "ON CONFLICT" in upper and "DO UPDATE" in upper)
     )
-    targets = [parsed_target] if parsed_target is not None else _DML_TARGET.findall(cleaned)
+    targets = (parsed_target,) if parsed_target is not None else tuple(_DML_TARGET.findall(cleaned))
+    if not targets:
+        return _SqlWritePlan(s, is_del, is_ignore, is_mut, (), (), None, None)
+    t0 = targets[0].lower() if len(targets) == 1 else ""
+    ins_t = t0 if t0 and head.startswith("INSERT") and (t0 in _SCOPED_TABLES or t0 in _VIRTUAL_ALL) else None
+    upd_t = t0 if t0 and head.startswith("UPDATE") and t0 in _SCOPED_TABLES else None
+    if ins_t in ("fans", "messages", "clock_events") and not is_del:
+        static_vtags = ()
+        if "ON CONFLICT" in upper and "DO UPDATE" in upper:
+            tail = _insert_plan(s)[3] or cleaned
+            do_m = _DO_UPDATE_RE.search(tail)
+            static_vtags = tuple(_virtual_tags_for_update_cols(
+                ins_t, _update_set_cols(_strip_sql_noise(tail[do_m.end():])) if do_m else None))
+    else:
+        static_vtags = tuple(_virtual_tags_for_sql(list(targets), s, upper, is_del, head))
+    return _SqlWritePlan(s, is_del, is_ignore, is_mut, targets, static_vtags, ins_t, upd_t)
+
+
+def _on_sql(
+    info: dict | None,
+    statement: str,
+    *,
+    conn: Any = None,
+    defer_ignore: bool = False,
+    parsed_target: str | None = None,
+    params: Any = None,
+    many: bool = False,
+) -> None:
+    plan = _sql_write_plan(statement, parsed_target)
+    if plan is None:
+        return
+    s, is_del, is_ignore, is_mut, targets, static_vtags, ins_t, upd_t = plan
+    if info is None:
+        info = _cinfo(conn)
     if targets:
-        scopes = None
-        ins_cols: list[str] | None = None
-        ins_rows: list[dict[str, Any]] | None = None
-        ins_tail = ""
-        if len(targets) == 1 and head.startswith("INSERT"):
-            t0 = targets[0].lower()
-            if t0 in _SCOPED_TABLES or t0 in _VIRTUAL_ALL:
-                ins_cols, ins_rows, ins_tail = _parse_insert(s, params, many)
-                if t0 in _SCOPED_TABLES:
-                    scopes = _scopes_from_rows(ins_rows)
-        elif len(targets) == 1 and head.startswith("UPDATE") and targets[0].lower() in _SCOPED_TABLES:
-            scopes = _scopes_from_update_sql(s, targets[0].lower(), params, many)
-        all_targets = [
-            *targets,
-            *_virtual_tags_for_sql(targets, s, cleaned, upper, is_del, head, ins_cols, ins_rows, ins_tail),
-        ]
+        scopes, extra = None, static_vtags
+        if ins_t is not None:
+            ins_cols, ins_rows, _ = _parse_insert(s, params, many)
+            if ins_t in _SCOPED_TABLES:
+                scopes = _scopes_from_rows(ins_rows)
+            if ins_t in ("fans", "messages", "clock_events") and not is_del:
+                row_tags = _virtual_tags_for_insert_rows(ins_t, ins_cols, ins_rows)
+                extra = tuple(dict.fromkeys((*row_tags, *static_vtags))) if static_vtags else tuple(row_tags)
+        elif upd_t is not None:
+            scopes = _scopes_from_update_sql(s, upd_t, params, many)
+        all_targets = (*targets, *extra) if extra else targets
         if defer_ignore and is_ignore:
             info["read_cache_pending_ignore"] = (all_targets, scopes)
             return

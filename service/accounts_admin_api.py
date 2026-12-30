@@ -639,13 +639,10 @@ def _roster_etag(out: dict[str, Any]) -> str:
     return etag_wire.weak_etag(json.dumps(basis, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
-def _roster_answer(counts: dict[str, Any], grouped: dict[str, dict[str, Any]] | None = None,
-                   watch: dict[str, dict[str, Any]] | None = None,
+def _roster_answer(counts: dict[str, Any], watch: dict[str, dict[str, Any]] | None = None,
                    full_ai: list[str] | None = None,
                    response: Response | None = None) -> dict[str, Any]:
-    grouped = grouped or {}
-    out: dict[str, Any] = {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
-                           "now": int(_time_mod.time() * 1000)}
+    out: dict[str, Any] = {"counts": counts, "now": int(_time_mod.time() * 1000)}
     if watch is not None:
         out["watch"] = watch
     if full_ai is not None:
@@ -786,6 +783,12 @@ async def _group_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+async def _shown_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    import chat_tabs
+    grouped = await _group_counts(counts)
+    return await chat_tabs.with_tabs({aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()})
+
+
 def _red(account_id: str, count: dict[str, Any]) -> dict[str, Any]:
     import unread_total
     slot = unread_total.snapshot(account_id)
@@ -858,7 +861,7 @@ async def admin_accounts_roster_counts(
         if bust in dead:
             held = await _held_roster_count(bust)
             counts = {bust: held} if held is not None else {}
-            return _roster_answer(counts, await _group_counts(counts), response=response)
+            return _roster_answer(await _shown_counts(counts), response=response)
         async def _rewarm() -> dict[str, int]:
             relay_cache.invalidate("roster_count", bust)
             return (await _one(bust, bypass=True))[1]
@@ -866,13 +869,13 @@ async def admin_accounts_roster_counts(
         import badge_reads
         value = await badge_reads.hover(bust, _rewarm, lambda: _held_roster_count(bust))
         counts = {bust: value} if value is not None else {}
-        return _roster_answer(counts, await _group_counts(counts), response=response)
+        return _roster_answer(await _shown_counts(counts), response=response)
 
     from automations._common import warm_of_restricted_ids
     await warm_of_restricted_ids(ids)
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
-    return _roster_answer(counts, await _group_counts(counts),
+    return _roster_answer(await _shown_counts(counts),
                           await _watch(ids, principal, dead),
                           await _full_ai_active_ids(ids), response=response)
 

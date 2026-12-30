@@ -83,6 +83,8 @@ export function useThreadTranslations(
   return nextEntry ? nextEntry.value : prev!.value;
 }
 
+const EMPTY_STRINGS: string[] = [];
+
 export function useDetectedFanLanguage(
   messages: OFMessage[], ownerUserId: number | string | null, accountId: string, fanId: FanId,
 ) {
@@ -92,12 +94,18 @@ export function useDetectedFanLanguage(
   const [hint] = useFanLanguage(accountId, fanId);
   const [target] = useTranslateTarget();
   const detect = !hint && (reading || (sendAllowed && sendTranslated));
-  const inbound = useMemo(() => messages
-    .filter((m) => m.text && resolveSide(m, ownerUserId) === "left")
-    .map((m) => ofPlainText(m.text)).slice(-DETECT_LAST), [messages, ownerUserId]);
+  const inbound = useMemo(() => {
+    if (!detect) return EMPTY_STRINGS;
+    const out: string[] = [];
+    for (let i = messages.length - 1; i >= 0 && out.length < DETECT_LAST; i--) {
+      const m = messages[i];
+      if (m.text && resolveSide(m, ownerUserId) === "left") out.push(ofPlainText(m.text));
+    }
+    return out.reverse();
+  }, [detect, messages, ownerUserId]);
   const translations = useThreadTranslations(messages, ownerUserId, reading, accountId, fanId, hint, target);
   const detection = useTranslations(inbound, detect, accountId, null, fanId, DEFAULT_TRANSLATE_TARGET);
-  const asked = inbound.filter((text) => text.trim());
+  const asked = detect ? inbound.filter((text) => text.trim()) : EMPTY_STRINGS;
   const pending = detect && asked.some((text) => !detection.has(text));
   const scope = JSON.stringify([accountId, String(fanId)]);
   const [timedOutScope, setTimedOutScope] = useState<string | null>(null);
@@ -109,10 +117,12 @@ export function useDetectedFanLanguage(
       setTimedOutScope(null);
     };
   }, [pending, scope]);
-  const results = inbound.map((text) => {
-    const entry = detection.get(text);
-    return { inbound: true, text, lang: entry?.lang ?? null, failed: entry === null };
-  });
+  const results = detect
+    ? inbound.map((text) => {
+        const entry = detection.get(text);
+        return { inbound: true, text, lang: entry?.lang ?? null, failed: entry === null };
+      })
+    : [];
   const [remembered, remember] = useRememberedFanLanguage(accountId, fanId);
   const lost = detect && (pending ? timedOutScope === scope : detectionFailed(results));
   const settled = detect && !pending && !lost;

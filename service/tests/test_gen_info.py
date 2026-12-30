@@ -370,7 +370,7 @@ async def case_prompt_is_fan_only():
         ("out", "that's so hot"),
     ]
 
-    transcript = gen_info._trim_messages(c.messages)
+    transcript = gen_info_plan.trim_messages(c.messages)
     assert "CREATOR" not in transcript, transcript
     assert "tell me more" not in transcript, "outbound body leaked"
     assert "that's so hot" not in transcript, "outbound body leaked"
@@ -378,7 +378,7 @@ async def case_prompt_is_fan_only():
     assert "FAN: i work as a nurse in chicago" in transcript, transcript
     assert transcript.count("FAN:") == 2, transcript
 
-    prompt = gen_info._build_user_prompt(c)
+    prompt = gen_info_plan.build_user_prompt(c)
     assert "CREATOR" not in prompt, prompt
 
 
@@ -387,47 +387,47 @@ def case_w2h_helpers():
     assert gen_info._clean_nickname("Derek/Vancouver/??/??/??") == "Derek/Vancouver"
     assert gen_info._clean_nickname("Bob//Toronto//31//Dev") == "Bob/Toronto/31/Dev"
     c = gen_info._Candidate(800000482)
-    assert gen_info._guard_name("800000482/,/Obsessed Fan", c) == "Obsessed Fan"
-    assert gen_info._guard_name("u1000002/Vancouver", gen_info._Candidate(1000002)) == "Vancouver"
-    assert gen_info._guard_name("R342/Vancouver,Canada/8in BWC", c) == "Vancouver,Canada/8in BWC"
-    assert gen_info._guard_name("FanB10/,/BIG TIME WASTER", c) == "BIG TIME WASTER"
+    assert gen_info_plan.guard_name("800000482/,/Obsessed Fan", c) == "Obsessed Fan"
+    assert gen_info_plan.guard_name("u1000002/Vancouver", gen_info._Candidate(1000002)) == "Vancouver"
+    assert gen_info_plan.guard_name("R342/Vancouver,Canada/8in BWC", c) == "Vancouver,Canada/8in BWC"
+    assert gen_info_plan.guard_name("FanB10/,/BIG TIME WASTER", c) == "BIG TIME WASTER"
     real = gen_info._Candidate(5)
     real.of_username = "bob"
-    assert gen_info._guard_name("Bob/Toronto", real) == "Bob/Toronto"
+    assert gen_info_plan.guard_name("Bob/Toronto", real) == "Bob/Toronto"
     ca = gen_info._Candidate(800000519); ca.known = {"home_country": "Canada"}
-    assert gen_info._guard_name("Canada/Canada/office job", ca) == "Canada/office job"
-    assert gen_info._guard_name("Hawaii/34/Contractor", ca) == "34/Contractor"
+    assert gen_info_plan.guard_name("Canada/Canada/office job", ca) == "Canada/office job"
+    assert gen_info_plan.guard_name("Hawaii/34/Contractor", ca) == "34/Contractor"
     kel = gen_info._Candidate(6); kel.known = {"home_city": "Kelowna"}
-    assert gen_info._guard_name("Kelowna/29/Welder", kel) == "29/Welder"
-    assert gen_info._guard_name("Chad/Toronto,Canada/31", ca) == "Chad/Toronto,Canada/31"
+    assert gen_info_plan.guard_name("Kelowna/29/Welder", kel) == "29/Welder"
+    assert gen_info_plan.guard_name("Chad/Toronto,Canada/31", ca) == "Chad/Toronto,Canada/31"
     hp = gen_info._Candidate(7); hp.of_name = "Canada"; hp.known = {"home_country": "Canada"}
-    assert gen_info._name_hint(hp) == ""
+    assert gen_info_plan.name_hint(hp) == ""
     hk = gen_info._Candidate(8); hk.of_name = "Kelowna"; hk.known = {"home_city": "Kelowna"}
-    assert gen_info._name_hint(hk) == ""
+    assert gen_info_plan.name_hint(hk) == ""
     hu = gen_info._Candidate(9); hu.of_name = "Fan_c"
-    assert gen_info._name_hint(hu) == ""
+    assert gen_info_plan.name_hint(hu) == ""
     h1 = gen_info._Candidate(1); h1.of_name = "Jeff Trafford"
-    assert gen_info._name_hint(h1) == "Jeff"
+    assert gen_info_plan.name_hint(h1) == "Jeff"
     h2 = gen_info._Candidate(2); h2.of_name = "R342"
-    assert gen_info._name_hint(h2) == ""
+    assert gen_info_plan.name_hint(h2) == ""
     h3 = gen_info._Candidate(3); h3.of_name = "."
-    assert gen_info._name_hint(h3) == ""
+    assert gen_info_plan.name_hint(h3) == ""
     h4 = gen_info._Candidate(4); h4.of_name = "Jeff"; h4.known = {"real_name": "Mike"}
-    assert gen_info._name_hint(h4) == "Mike"
+    assert gen_info_plan.name_hint(h4) == "Mike"
     h5 = gen_info._Candidate(800000482)
     h5.of_name = "800000482"; h5.of_username = "malakakyria"
-    assert gen_info._name_hint(h5) == "Malakakyria"
+    assert gen_info_plan.name_hint(h5) == "Malakakyria"
     h6 = gen_info._Candidate(6); h6.of_name = "mani k"; h6.of_username = "malakakyria"
-    assert gen_info._name_hint(h6) == "Mani"
+    assert gen_info_plan.name_hint(h6) == "Mani"
     k = gen_info._Candidate(7)
     k.known = {"real_name": "Alex", "his_age": "31",
                "recent_events": '["new job","trip to NYC"]',
                "generated_nickname": "Alex/NYC/31"}
-    blk = gen_info._known_block(k)
+    blk = gen_info_plan.known_block(k)
     assert "Real name: Alex" in blk, blk
     assert "Recent events: new job; trip to NYC" in blk, blk
     assert "Alex/NYC/31" in blk, blk
-    assert gen_info._known_block(gen_info._Candidate(8)) == ""
+    assert gen_info_plan.known_block(gen_info._Candidate(8)) == ""
     C = gen_info._clean_nickname
     assert C("DaddyWilko/Free") == "DaddyWilko"
     assert C("Garrett/Delta,Canada/30/Spender") == "Garrett/Delta,Canada/30"
@@ -437,7 +437,7 @@ def case_w2h_helpers():
     assert C("Tom/Freetown,Sierra Leone/Freelancer") == "Tom/Freetown,Sierra Leone/Freelancer"
     kt = gen_info._Candidate(9)
     kt.known = {"generated_nickname": "DaddyWilko/Free"}
-    assert "Free" not in gen_info._known_block(kt), gen_info._known_block(kt)
+    assert "Free" not in gen_info_plan.known_block(kt), gen_info_plan.known_block(kt)
     from datetime import datetime as _dt, timedelta as _td
     now = _dt(2026, 6, 5, 12, 0, 0)
     S = gen_info.profile_is_stale
@@ -451,17 +451,17 @@ def case_w2h_helpers():
     assert S(10, now - _td(days=3), 20, now) is True
     assert S(10, now - _td(days=3), 13, now) is False
     assert S(10, now, 20, now) is False
-    assert gen_info._tier_knobs(0, 500, None, now, "USD") == gen_info._CADENCE_PAYING
-    assert gen_info._tier_knobs(50000, 0, None, now, "USD") == gen_info._CADENCE_PAYING
-    assert gen_info._tier_knobs(0, 0, now - _td(days=3), now, "USD") == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(100, 0, None, now, "USD") == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(0, 0, now - _td(days=30), now, "USD") == gen_info._CADENCE_COLD
-    assert gen_info._tier_knobs(0, 0, None, now, "USD") == gen_info._CADENCE_COLD
-    assert gen_info._tier_knobs(60000, 0, None, now, "EUR") == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(60000, 0, None, now, None) == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(60000, 0, None, now, "USD") == gen_info._CADENCE_PAYING
-    assert gen_info._tier_knobs(0, 0, None, now, "EUR") == gen_info._CADENCE_COLD
-    pay_fresh, pay_cap = gen_info._CADENCE_PAYING
+    assert gen_info_plan.tier_knobs(0, 500, None, now, "USD") == gen_info_plan.CADENCE_PAYING
+    assert gen_info_plan.tier_knobs(50000, 0, None, now, "USD") == gen_info_plan.CADENCE_PAYING
+    assert gen_info_plan.tier_knobs(0, 0, now - _td(days=3), now, "USD") == gen_info_plan.CADENCE_MIDDLE
+    assert gen_info_plan.tier_knobs(100, 0, None, now, "USD") == gen_info_plan.CADENCE_MIDDLE
+    assert gen_info_plan.tier_knobs(0, 0, now - _td(days=30), now, "USD") == gen_info_plan.CADENCE_COLD
+    assert gen_info_plan.tier_knobs(0, 0, None, now, "USD") == gen_info_plan.CADENCE_COLD
+    assert gen_info_plan.tier_knobs(60000, 0, None, now, "EUR") == gen_info_plan.CADENCE_MIDDLE
+    assert gen_info_plan.tier_knobs(60000, 0, None, now, None) == gen_info_plan.CADENCE_MIDDLE
+    assert gen_info_plan.tier_knobs(60000, 0, None, now, "USD") == gen_info_plan.CADENCE_PAYING
+    assert gen_info_plan.tier_knobs(0, 0, None, now, "EUR") == gen_info_plan.CADENCE_COLD
+    pay_fresh, pay_cap = gen_info_plan.CADENCE_PAYING
     assert S(10, now, 65, now, fresh_after=pay_fresh, volume_cap=pay_cap) is True
     assert S(10, now, 64, now, fresh_after=pay_fresh, volume_cap=pay_cap) is False
 

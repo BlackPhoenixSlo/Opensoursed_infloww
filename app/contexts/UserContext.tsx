@@ -45,6 +45,7 @@ const IDENTITY_PRESERVE_KEYS = new Set<string>([
   "chatterly:chat-sort-mode",
   "chatterly:fan-drawer-default-open",
   "chatterly:compact-media",
+  "chatterly:fan-list-chips",
 ]);
 
 export interface ImpersonatingDTO {
@@ -80,9 +81,37 @@ interface UserContextValue {
 
 const UserContext = createContext<UserContextValue | null>(null);
 
+const IDENTITY_DRAFT_PREFIXES = [
+  "mp:draft:",
+  "oi:mass:",
+  "oi:chat:",
+  "oi:new-post:",
+  "oi:vault-pick:",
+] as const;
+
+function isIdentityDraftKey(key: string): boolean {
+  for (const prefix of IDENTITY_DRAFT_PREFIXES) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function sweepSessionDrafts(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const victims: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && isIdentityDraftKey(k)) victims.push(k);
+    }
+    for (const k of victims) window.sessionStorage.removeItem(k);
+  } catch { }
+}
+
 export function clearIdentityMemory(): void {
   clearInline();
   forgetScreenBundles();
+  sweepSessionDrafts();
   runIdentityResets();
 }
 
@@ -97,8 +126,9 @@ export function wipeIdentityStorage(): Promise<void> {
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
         if (!k) continue;
-        if (!k.startsWith("chatterly:") && !k.startsWith("chatterly-")) continue;
-        if (IDENTITY_PRESERVE_KEYS.has(k) || isResolvedInboxGroupKey(k) || isResolvedModelGroupKey(k) || keptStorage(k)) continue;
+        const draft = isIdentityDraftKey(k);
+        if (!draft && !k.startsWith("chatterly:") && !k.startsWith("chatterly-")) continue;
+        if (!draft && (IDENTITY_PRESERVE_KEYS.has(k) || isResolvedInboxGroupKey(k) || isResolvedModelGroupKey(k) || keptStorage(k))) continue;
         victims.push(k);
       }
       for (const k of victims) storage.removeItem(k);

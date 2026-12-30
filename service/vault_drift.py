@@ -121,20 +121,6 @@ def detect_drift(
     return plan
 
 
-def reset_state(account_id: str | None = None) -> None:
-    if account_id is None:
-        _last_check_at.clear()
-        _last_synced_sig.clear()
-        _pending_plan.clear()
-        _all_resume_offset.clear()
-    else:
-        _last_check_at.pop(account_id, None)
-        _last_synced_sig.pop(account_id, None)
-        _all_resume_offset.pop(account_id, None)
-        for k in [k for k in _pending_plan if k[0] == account_id]:
-            _pending_plan.pop(k, None)
-
-
 def _record_synced(account_id: str, key: str, sig: Counts4 | None) -> None:
     if sig is None:
         return

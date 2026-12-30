@@ -744,11 +744,6 @@ def redact_line(line: str) -> str:
     return prefix + spec + (" " + parts[1].strip() if len(parts) > 1 else "")
 
 
-def upsert_from_line(line: str, default_scheme: str = "http",
-                     owner: str | None = None) -> dict[str, Any]:
-    return upsert_line(line, default_scheme, owner)[0]
-
-
 _BINDING_KEYS = ("notes", "assigned_session", "assigned_account_id", "assigned_account_ids")
 
 

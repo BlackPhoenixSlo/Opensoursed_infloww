@@ -1,4 +1,4 @@
-import { flushChatDrafts } from "@/lib/chatDrafts";
+import { flushLoadedChatDrafts as flushChatDrafts } from "@/lib/chatDraftFlush";
 import { dispatchDeployNotice, liveBuild, type LiveBuild } from "@/lib/deployNotice";
 import { onUserInput } from "@/lib/idle";
 import { reloadFor } from "@/lib/reloadCause";

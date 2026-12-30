@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 export interface UseReorderResult {
   onDragStart: (e: React.DragEvent, index: number) => void;
@@ -79,8 +79,8 @@ export function useReorder<T>(
     [move],
   );
 
-  return {
+  return useMemo(() => ({
     onDragStart, onDragOver, onDrop, onDragEnd, onKeyboardMove,
     dragOverIndex, draggingIndex,
-  };
+  }), [onDragStart, onDragOver, onDrop, onDragEnd, onKeyboardMove, dragOverIndex, draggingIndex]);
 }

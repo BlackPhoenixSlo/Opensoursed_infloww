@@ -1,12 +1,14 @@
 # Gemini Neon speed prompts
 
-25 prompts. 1–19 and 21 keep the numbers of the public list (`~/neon-builds-claude-checks/prompts.md`, GitHub `BlackPhoenixSlo/neon-builds-claude-checks`); 1–10 here are worded for this app, 11–19 and 21 are the generic text (fill the `<...>` slots), 20 and 22–25 are ours only. Launch with the `neon-run` skill; briefs of past runs: `.scratch/neon-*/`, `.scratch/neon-queue/`.
+30 prompts. 1–19 and 21 keep the numbers of the public list (`~/neon-builds-claude-checks/prompts.md`, GitHub `BlackPhoenixSlo/neon-builds-claude-checks`); 1–10 here are worded for this app, 11–19 and 21 are the generic text (fill the `<...>` slots), 20 and 22–30 are ours. Launch with the `neon-run` skill; briefs of past runs: `.scratch/neon-*/`, `.scratch/neon-queue/`.
+
+Every run also fixes real bugs it encounters: reproduce with a failing test, then fix in its own small PR tagged with the run's tag plus `BUG`.
 
 Doc: https://claude.ai/artifact/2QSLEWaPURVtcgFS2kiexW
 
 ## Setup
 
-Run every prompt below in T3 Code on **Antigravity → Gemini 4 Neon**, thought level **medium** (default), signed in as the Google account on the Ultra plan.
+Run every prompt below in T3 Code on **Antigravity → Gemini 4 Neon**, thought level **xhigh** (default; owner 2026-12-29), signed in as the Google account on the Ultra plan.
 
 | Item | Value |
 | --- | --- |
@@ -125,7 +127,7 @@ Open <main screen> on a seeded stack, let it settle, then record three 60-second
 
 ### 13. Typing & clicks never lag
 ```
-Build a repeatable benchmark on a heavy seeded <main screen> (<N> rows, <M> items, plus one whale-sized item) at 4x CPU slowdown. Replay 200 rapid keystrokes in <main input> plus <next 4 hot actions>. Record per action: input-to-paint p95 and worst single frame (max), components rendered, forced layouts, elements restyled, and storage/network calls. Target: p95 <16 ms (max <50 ms) on typing, p95 <50 ms on hot clicks, 0 forced layouts, 0 storage/network calls per key, only the input re-renders. Kill unmemoized subtrees, hot regex/layout reads, and full-tree CSS recalcs (root :has(), optimizeLegibility). Never debounce visible typing echo. One small PR per fix, tagged "NKP", with before/after ms and counts. Don't stop until you hit the target or prove a hard floor.
+Build a repeatable benchmark on a heavy seeded <main screen> (<N> rows, <M> items, plus one whale-sized item) at 4x CPU slowdown. Replay 200 rapid keystrokes in <main input>, fan-search input (at <N> rows), price input, and schedule input, plus <next 4 hot actions>. Record per action: input-to-paint p95 and worst single frame (max), browser paint regions (separate from React renders), components rendered, forced layouts, elements restyled, and storage/network calls. Target: p95 <16 ms (max <50 ms) on typing, p95 <50 ms on hot clicks, 0 forced layouts, 0 storage/network calls per key, only the input subtree re-renders on composer keystrokes, and only changed rows re-render on fan-search keystrokes. Kill unmemoized subtrees, hot regex/layout reads, and full-tree CSS recalcs (root :has(), optimizeLegibility). Never debounce visible typing echo. One small PR per fix, tagged "NKP", with before/after ms and counts plus a regression guard test. Don't stop until you hit the target or prove a hard floor.
 ```
 
 ### 14. Hour 4 & multiple windows as fast as minute 1
@@ -146,7 +148,7 @@ List every piece of client state and every place it lives (memory cache, Indexed
 
 ### 17. Live-update bursts
 ```
-Build a repeatable benchmark pushing a burst of <20-50> WS/SSE/push events per sec across active and background <entities>, plus a disconnect/reconnect storm, into an open <main screen>. Scoreboard per event type: main-thread ms per event, renders per event, subscriber calls, frame drops, and event-to-paint latency. Target: <=1 batched UI commit per animation frame, <2 ms main-thread cost per event, and 0 renders in the active view from off-screen or inactive <entities>. Coalesce bursts, scope subscriptions to the visible entity, and stop reconnects from refetching unchanged data. Must not drop, reorder, or delay visible updates past 1 frame. One small PR per fix, tagged "NRT", with before/after counts. Don't stop until you hit the target or prove a hard floor.
+Build a repeatable benchmark pushing a burst of <20-50> WS/SSE/push events per sec across active and background <entities>, plus a disconnect/reconnect storm, into an open <main screen> while actively typing in <main input>. Scoreboard per event type: main-thread ms per event, renders per event, subscriber calls, frame drops, event-to-paint latency, typing frame jank, and messages missed during a dropped upstream WS window. Target: <=1 batched UI commit per animation frame, <2 ms main-thread cost per event, 0 renders in the active view or composer from off-screen or inactive <entities>, and reconnect backfill recovers missed fan messages without refetching unchanged data. Coalesce bursts, scope subscriptions to the visible entity, and stop reconnects from refetching unchanged data. Must not drop, reorder, or delay visible updates past 1 frame. One small PR per fix, tagged "NRT", with before/after counts. Don't stop until you hit the target or prove a hard floor.
 ```
 
 ### 18. Decoded images & GPU RAM
@@ -162,7 +164,7 @@ If your app does not collect field telemetry yet, add a lightweight reporter
 first: long frames >100 ms with script name, session age, open-window count,
 RAM, and basic device/network facts.
 ```
-Read an exported, anonymized real-user telemetry dump (long frames with script names, slow inputs, high-RAM or multi-window sessions, slow routes, reconnect bursts — never live prod directly). Build a scoreboard ranked by users hit x worst p95/max delay, split by low-end machines, long sessions, and multi-window users. For each of the top <5-10> culprits, first reproduce it on a seeded local stack with a failing regression guard, then fix it in one small PR tagged "NRU" with measured local before/after and the exact prod metric expected to drop after deploy. Don't stop until the top <N> culprits are fixed or proven to be external/hardware floors.
+Read an exported, anonymized real-user telemetry dump if provided by the launching thread, or rank culprits from a seeded local heavy session (long frames >100 ms with script names, slow inputs, high-RAM or multi-window sessions, slow routes, reconnect bursts — never read live prod directly and never log fan or creator PII). Build a scoreboard ranked by users hit x worst p95/max delay, split by low-end machines, long sessions, and multi-window users. For each of the top <5-10> culprits, first reproduce it on a seeded local stack with a failing regression guard, then fix it in one small PR tagged "NRU" with measured local before/after and the exact prod metric expected to drop after deploy. Don't stop until the top <N> culprits are fixed or proven to be external/hardware floors.
 ```
 
 ## Ours only
@@ -190,7 +192,7 @@ From Theo's "Claude 2x faster" whiteboard (history audits, slop audit, "close as
 The 10% is a first guess; reset it from the first scoreboard.
 
 ```text
-Audit app/ and service/ for junk an LLM left behind. First collect known patterns from the web (try/except that swallows, wrappers that only forward, fallbacks for cases that can't happen, duplicate helpers, unused exports/params/flags, dead branches, re-checking already-typed data, copy-pasted blocks). Use swarms to search the repo per pattern; two skeptics check each hit. First output, no PRs yet: a scoreboard per pattern with hits, files, lines safely deletable, risk, and any win spotted alongside. Then delete in themed PRs tagged "NJC": net lines down, behaviour unchanged, related tests green, full suite on founder green per batch. Skip tests (prompt 3) and comments (already pruned). Target: 10% fewer non-test lines in app/ + service/, or prove the rest is needed.
+Audit app/ and service/ for junk an LLM left behind. First collect known patterns from the web (try/except that swallows, wrappers that only forward, fallbacks for cases that can't happen, duplicate helpers, unused exports/params/flags, dead branches, re-checking already-typed data, copy-pasted blocks). Use swarms to search the repo per pattern; two skeptics check each hit. First output, no PRs yet: a scoreboard per pattern with hits, files, lines safely deletable, risk, and every real bug spotted alongside. Then delete in themed PRs tagged "NJC": net lines down, behaviour unchanged, related tests green, full suite on founder green per batch (real bugs get their own small PRs tagged "NJC BUG"). Skip tests (prompt 3) and comments (already pruned). Target: 10% fewer non-test lines in app/ + service/, or prove the rest is needed.
 ```
 
 ### 23. Agent time-wasters (NAF)
@@ -213,4 +215,36 @@ Take the top recurring agent failures from the NAF list. For each build a replay
 
 ```text
 List everything open and stale: PRs, issues, remote and local branches, worktrees, scheduled tasks. First output, change nothing: a table per kind with count, age, and a verdict per item (merged / superseded / abandoned / still live) with the proof (merge commit, newer PR, last commit date). Stop there until the launching thread OKs the table. Then close only the proven-dead: branches whose commits are in main (squash merges matched by their PR), PRs superseded by a merged one (comment the link), worktrees via wt-safe-remove only (never force). Anything with unmerged work and no newer PR stays, listed for the owner. Target: 0 merged branches left, every open PR under 7 days old or listed with a reason.
+```
+
+## Deep runtime, mirror, send & automation correctness (26–30)
+
+### 26. Render blast radius (NRB)
+
+```text
+Start from #13's merged work and harness; #13 owns input latency, #26 owns render counts and component splits. Don't redo it. Build a React Profiler scoreboard on /messages-pro/{acct}/{fan} (500 fans, open chat, desktop + phone) measuring components rendered and commit ms per interaction: composer keystroke, fan-search keystroke, row hover, incoming SSE message (active vs other chat), quote-reply, and picker open. Target: each interaction renders only its own subtree — split Composer so the textarea is its own leaf, memoize fan-list rows and message bubbles with stable props/callbacks (kill inline closures in ChatSurface that re-render Composer/MessageList/ChatHeader when ChatSurface updates, e.g. on SSE or quote), and add a cheap render-count guard test per interaction that fails on base where base over-renders (otherwise prove it with a mutation). One small PR per fix, tagged "NRB".
+```
+
+### 27. Relay contention & backpressure (NRL)
+
+```text
+Measure relay contention on a seeded stack with fake OnlyFans while background scrapes, tx-ingest, storyboards, a concurrent SQLite write lock, and a slow/wedged proxy run alongside user chat opens and /img bursts. Scoreboard: event-loop lag, to_thread queue wait against the thread pool (and AnyIO's worker pool), lane rejections, duplicate upstream /img fetches per cache key per account, and SSE/WS persist-queue depth / displaced / oldest age (add oldest age if untracked). Target: user p95 within 1.2x of idle; single-flight non-Range /img misses (1 upstream fetch per cache key per account, share the cached file never the StreamingResponse, keep Range out, always release the lane slot); expose persist stats counts on health/admin endpoints safely without weakening auth gates; and 0 displaced frames under burst (or prove poll recovery). Do NOT rewrite of_client.py to async here — treat AsyncOFClient as a gated follow-up (via prompt #5 in Claude) only if this scoreboard proves thread-pool wait dominates. One small PR per fix, tagged "NRL".
+```
+
+### 28. OF Mirror latency (NSI)
+
+```text
+Benchmark the OF Mirror pages (/of-manager/..., app/lib/ofMirror*.ts, app/public/of-mirror/, OfMirrorFrame.tsx) on desktop + phone against a seeded local stack with fake OnlyFans (never prod or real OF): cold open, thread/section switch, typing, idle wake-ups, and live-update bursts (React guards in #13/#26 do not apply to mirror iframe/DOM code). Check seed/hydration integrity first; then cut wholesale DOM rebuilds (full innerHTML repaints), serial boot waits, and unbatched DOM/storage churn. Focus on the hottest mirror pages (messages, home, vault, notifications, stats) unless the scoreboard flags another. One small PR per fix, tagged "NSI", with measured before/after and a cheap count guard test.
+```
+
+### 29. End-to-end send latency (NSL)
+
+```text
+Benchmark the full human send path on /messages-pro/{acct}/{fan} (plain text, vault media, PPV, and quoted reply) both idle and while background automation sweeps run (against fake OnlyFans). Measure each hop: submit click -> optimistic bubble paint -> relay POST ack -> SSE reconciliation, plus retry and failed-send recovery. Target: optimistic paint <16 ms, zero queueing behind background automations on the user lane, p95 relay overhead <25 ms (excluding fake OF RTT), and strict dedup/idempotency (0 double-sends, 0 lost sends, 0 duplicate bubbles on SSE race). Add a guard test for send-under-automation-load and SSE-before-HTTP-ack reconcile. One small PR per fix, tagged "NSL".
+```
+
+### 30. Automation clashes & timers (NAC)
+
+```text
+Run 7 virtual days on a seeded stack (2+ creators sharing fan ids, FakeOF, stubbed LLM), driving real webhook_dispatch -> automation_executor (virtualize UTC, monotonic waits, and write pacing). Replay the same seed in both orders, stall before lease and wire, cross midnight/DST, retry and restart mid-job. Collide welcome/followup, wcfi/mass-reply/full_ai instant replies + sweeps + picture retries, old rhythm_resume against a newer pause, human/funnel takeovers, tip/PPV unlock against post-buy/aftercare, and proactive senders (nudge_online, promo_reactivate, autoreply, priority_mass, mass_premade) against 1:1 chats and unsends. Scoreboard per clash: expected vs actual FakeOF sends in order, owner, due->fire delay, scheduled_jobs, fan_lease, rhythm state, cooldowns. Target: 0 double-sends, lost eligible turns or paid deliveries, live lease steals, stale delayed fires, quiet-hour/pause/brake violations, stuck jobs or cross-account leaks. Preserve intentional multi-bubble sends and picture-before-words; never flatten or change delay distributions, randomness, or layer behavior in rhythm.py or pacing.py — fix only coordination/state guards (lease holders, stale job tokens, ownership checks, MAX cooldowns, exclusion stamps). Keep the smallest failing seed per bug as a deterministic, no-sleep guard. One small PR per fix, tagged "NAC".
 ```

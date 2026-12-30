@@ -561,18 +561,6 @@ async def _close(account_id: str, fan_id: int, st: dict, kind: str) -> bool:
     return True
 
 
-async def release(account_id: str, fan_ids) -> int:
-    ids = list(fan_ids)
-    if not ids:
-        return 0
-    fans = await _active_fans(account_id, ids)
-    n = 0
-    for fid, f in fans.items():
-        if await _close(account_id, fid, state_of(f), "full_ai"):
-            n += 1
-    return n
-
-
 async def sweep(account_id: str, now: datetime, fan_ids=None) -> int:
     fans = await _active_fans(account_id, fan_ids)
     if not fans:

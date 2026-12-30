@@ -34,7 +34,7 @@ def _fresh_dirs() -> None:
     account_registry.SESSIONS_DIR = root
     account_registry.ACCOUNTS_DIR = root / "accounts"
     account_registry.ACCOUNTS_DIR.mkdir(parents=True)
-    live_rev._cache.update(rev=None, fetched_at=0.0, source=None, error=None)
+    live_rev._cache.update(rev=None, fetched_at=0.0)
     client_pool._POOL.clear()
 
 
@@ -68,7 +68,7 @@ def _read(sp: Path) -> dict:
 
 
 def _live(rev: str) -> None:
-    live_rev._cache.update(rev=rev, fetched_at=time.time(), source="test", error=None)
+    live_rev._cache.update(rev=rev, fetched_at=time.time())
 
 
 def case_spreads_live_build_rules_to_older_accounts():

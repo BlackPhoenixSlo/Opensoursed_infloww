@@ -5,19 +5,6 @@ from db.models import Message, Transaction
 from sqlalchemy import and_, or_, select
 
 
-# Phone keyboards emit curly/variant apostrophes; patterns spell a straight one, so unfolded text hid "can’t afford" from the broke-fan brake.
-_SMART_PUNCT = str.maketrans({
-    "’": "'", "‘": "'", "‛": "'", "′": "'", "`": "'",
-    "ʼ": "'", "＇": "'", "՚": "'", "ꞌ": "'", "᾿": "'",
-    "“": '"', "”": '"',
-    "–": "-", "—": "-",
-})
-
-
-def norm_text(text: str | None) -> str:
-    return (text or "").translate(_SMART_PUNCT)
-
-
 # A subscription is not a purchase: never read lifetime_spend_cents (it counts subs/rebills); messages + ledger kinds only.
 async def content_payer_fans(account_id: str, fan_ids) -> set[int]:
     ids = [int(x) for x in fan_ids]

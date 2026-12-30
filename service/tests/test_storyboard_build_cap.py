@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import _harness  # MUST be first: binds temp DB
 
+import asyncio  # noqa: E402
 import os  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
@@ -72,12 +73,14 @@ def case_distinct_videos_are_capped():
     try:
         vids = [f"https://cdn2.onlyfans.com/files/v/vv/clip{n}/source.mp4" for n in range(12)]
 
-        def _one(u: str) -> bool:
-            return storyboard._ensure_storyboard_frame(
-                _FakeRequest(), u, storyboard._video_path_hash(u), 0, hint_duration=10.0)
+        async def _all() -> list[bool]:
+            return await asyncio.gather(*(
+                storyboard._ensure_storyboard_frame_async(
+                    _FakeRequest(), u, storyboard._video_path_hash(u), 0, hint_duration=10.0)
+                for u in vids
+            ))
 
-        with ThreadPoolExecutor(max_workers=len(vids)) as pool:
-            oks = list(pool.map(_one, vids))
+        oks = asyncio.run(_all())
     finally:
         storyboard._storyboard_download = real_dl
         storyboard._storyboard_extract_batch = real_extract

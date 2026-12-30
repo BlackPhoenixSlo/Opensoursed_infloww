@@ -107,18 +107,12 @@ def typo_flag_key(automation: str) -> str:
     return f"typos_{automation}"
 
 
-STYLE_TYPO_KEYS = tuple(typo_flag_key(k) for k in STYLE_AUTOMATIONS)
-
-
 async def load_typo_flags(account_id: str) -> dict[str, bool]:
     return await _load_flag_map(account_id, typo_flag_key)
 
 
 def nonnative_flag_key(automation: str) -> str:
     return f"nonnative_{automation}"
-
-
-STYLE_NONNATIVE_KEYS = tuple(nonnative_flag_key(k) for k in STYLE_AUTOMATIONS)
 
 
 def spacing_flag_key(automation: str) -> str:

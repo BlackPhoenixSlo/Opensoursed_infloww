@@ -33,16 +33,18 @@ export function scriptFromMessage(m: MenuMessage): PickedScript {
 
 export type UnsendAction = (m: MenuMessage, anchor: HTMLElement, live: () => boolean) => { close(): void } | null;
 
-export type BubbleExtrasContext = Pick<MessageMenuContext, "chat" | "message" | "left" | "storage" | "accountId"> & { unsend: UnsendAction };
+export type BubbleExtrasContext = Pick<MessageMenuContext, "chat" | "message" | "left" | "storage" | "accountId" | "subscribe"> & { unsend: UnsendAction };
 
 export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () => void {
   let bound = true;
   let confirming: { close(): void } | null = null;
 
-  const drawExtras = () => {
+  const drawExtras = (): boolean => {
+    let hasCountdown = false;
     for (const host of doc.querySelectorAll<HTMLElement>(".b-chat__message.m-from-me[data-oi-msg]")) {
       const m = ctx.message(host.dataset.oiMsg!);
       const x = m ? bubbleExtras(m, ctx.left(m), true) : { countdown: null, copyDraft: false, unsendPpv: false };
+      if (x.countdown) hasCountdown = true;
       let box = host.querySelector<HTMLElement>(`[${EXTRAS}]`);
       if (!x.countdown && !x.copyDraft && !x.unsendPpv) {
         box?.remove();
@@ -75,9 +77,17 @@ export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () =>
           }
           box.append(el);
         }
-        if (typeof want === "string" && el.textContent !== want) el.textContent = want;
+        if (typeof want === "string") {
+          const first = el.firstChild;
+          if (first && first.nodeType === 3 && el.childNodes.length === 1) {
+            if (first.nodeValue !== want) first.nodeValue = want;
+          } else if (el.textContent !== want) {
+            el.textContent = want;
+          }
+        }
       }
     }
+    return hasCountdown;
   };
   const extra = (btn: HTMLElement) => {
     const host = btn.closest<HTMLElement>("[data-oi-msg]");
@@ -101,33 +111,44 @@ export function bindBubbleExtras(doc: Document, ctx: BubbleExtrasContext): () =>
   };
   const hostDoc = typeof document !== "undefined" && document !== doc ? document : null;
   const isHidden = () => doc.visibilityState === "hidden" || hostDoc?.visibilityState === "hidden";
-  const redraws = doc.defaultView ? new doc.defaultView.MutationObserver(() => { if (!isHidden()) draw(); }) : null;
-  const draw = () => {
-    drawExtras();
-    redraws?.takeRecords();
-  };
   let ticker: ReturnType<Window["setInterval"]> | undefined;
+  let awake = false;
   const stopTicker = () => {
     if (ticker === undefined) return;
     doc.defaultView?.clearInterval(ticker);
     ticker = undefined;
   };
+  const redraws = doc.defaultView ? new doc.defaultView.MutationObserver(() => { if (!isHidden()) draw(); }) : null;
+  const draw = () => {
+    const active = drawExtras();
+    redraws?.takeRecords();
+    if (!active) stopTicker();
+    else if (!isHidden() && ticker === undefined) ticker = doc.defaultView?.setInterval(draw, 1000);
+  };
   const sync = () => {
-    if (isHidden()) return stopTicker();
-    if (ticker !== undefined) return;
+    if (isHidden()) {
+      awake = false;
+      return stopTicker();
+    }
+    if (awake) return;
+    awake = true;
     draw();
-    ticker = doc.defaultView?.setInterval(draw, 1000);
   };
   sync();
+  const unsub = ctx.subscribe?.(() => {
+    if (!isHidden()) draw();
+  });
   doc.addEventListener("visibilitychange", sync);
   hostDoc?.addEventListener("visibilitychange", sync);
   redraws?.observe(doc.querySelector(".b-chat__messages-wrapper") ?? doc.body, { childList: true, subtree: true });
   doc.addEventListener("click", onClick, true);
   return () => {
     bound = false;
+    awake = false;
     confirming?.close();
     confirming = null;
     stopTicker();
+    unsub?.();
     doc.removeEventListener("visibilitychange", sync);
     hostDoc?.removeEventListener("visibilitychange", sync);
     redraws?.disconnect();

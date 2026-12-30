@@ -318,7 +318,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
       className={cn(
         "group/tile relative aspect-square rounded-md overflow-hidden bg-bg-elev-1 [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
         sheetTile,
-        "border-2 transition-colors",
+        "border-2",
         selected ? "border-accent ring-2 ring-accent/40" : "border-border hover:border-fg-dim/40",
       )}
     >

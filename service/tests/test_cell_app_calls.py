@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import json  # noqa: E402
@@ -73,16 +74,19 @@ class _Cell:
         (self.work / "home").mkdir(parents=True)
         self.db = self.work / "relay.db"
         self.port = _port()
-        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.work / "home"),
-                    "TMPDIR": str(self.work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "",
-                    "DATABASE_URL": f"sqlite+aiosqlite:///{self.db}", "CHATTERLY_DB_URL": f"sqlite:///{self.db}",
-                    "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
-                    "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(self.work / "vapid.pem"),
-                    "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": "data",
-                    "OI_ACCOUNTS": f"onlyfans:{aid}", "OI_EPOCH": str(epoch), "OI_CELL_ACTOR_PUBKEY": pub}
+        self.env = _relay_boot.inherit_env({
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.work / "home"),
+            "TMPDIR": str(self.work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "",
+            "DATABASE_URL": f"sqlite+aiosqlite:///{self.db}", "CHATTERLY_DB_URL": f"sqlite:///{self.db}",
+            "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
+            "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(self.work / "vapid.pem"),
+            "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": "data",
+            "OI_ACCOUNTS": f"onlyfans:{aid}", "OI_EPOCH": str(epoch), "OI_CELL_ACTOR_PUBKEY": pub,
+        })
         self.proc = self.log = None
 
     def start(self) -> None:
+        _relay_boot.seed_db(self.db)
         self.log = open(self.work / "relay.log", "ab")
         self.proc = subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app",
                                       "--host", "127.0.0.1", "--port", str(self.port)],
@@ -98,7 +102,7 @@ class _Cell:
             except OSError:
                 pass
             assert time.monotonic() < deadline, f"{self.sid} never answered /livez"
-            time.sleep(0.5)
+            time.sleep(0.03)
 
     def stop(self) -> None:
         if self.proc is None:

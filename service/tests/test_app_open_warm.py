@@ -681,7 +681,7 @@ async def case_read_set_on_the_real_routes():
                 await asyncio.sleep(0.005)
             assert len(of.calls) == n + 1, of.calls
             assert "notif_count" not in server.app_open_warm_values(P1A), server.app_open_warm_values(P1A)
-            bare = {k: v for k, v in got.items() if k != "groups"}
+            bare = {k: v for k, v in got.items() if k not in ("groups", "tabs")}
             assert server.app_open_warm_values(P1A)["roster"] == bare, "the roster entry (300 s) still carried"
         finally:
             for m, k, v in old:

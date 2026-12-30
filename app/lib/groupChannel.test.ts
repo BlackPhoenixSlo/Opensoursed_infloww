@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { dropFakeLocks, fakeLocks } from "@/test-support/fakeLocks";
 import {
-  GROUP_HEARTBEAT_TTL_MS, GROUP_SLOT_CAP, GROUP_TAB_KEY_PREFIX, cleanGroupMessage, cleanGroupTab, cleanSlots,
-  isGroupSlot, openGroupTab, parseSlotsParam, readAllLiveGroupTabs,
+  GROUP_CHANNEL_NAME, GROUP_HEARTBEAT_TTL_MS, GROUP_SLOT_CAP, GROUP_TAB_KEY_PREFIX, LOCKED_HEARTBEAT, cleanGroupMessage,
+  cleanGroupTab, cleanSlots, isGroupSlot, liveGroupTabs, openGroupTab, openGroupTabWithSlots, parseSlotsParam, readAllLiveGroupTabs,
+  type GroupChannelMessage,
 } from "./groupChannel";
 
 const SNOW = "900234567890123456";
@@ -93,9 +95,22 @@ describe("cleanGroupTab", () => {
 });
 
 describe("live group tab registry", () => {
-  afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
-  const register = (tabId: string, slots: unknown[]) => localStorage.setItem(GROUP_TAB_KEY_PREFIX + tabId,
-    JSON.stringify({ tabId, createdAt: 1, heartbeat: Date.now(), slots }));
+  const channels: BroadcastChannel[] = [];
+  afterEach(() => {
+    channels.splice(0).forEach((c) => c.close());
+    localStorage.clear(); vi.restoreAllMocks(); dropFakeLocks();
+  });
+  const register = (tabId: string, slots: unknown[], heartbeat = Date.now()) => localStorage.setItem(GROUP_TAB_KEY_PREFIX + tabId,
+    JSON.stringify({ tabId, createdAt: 1, heartbeat, slots }));
+  const answering = (tabId: string) => {
+    const c = new BroadcastChannel(GROUP_CHANNEL_NAME);
+    channels.push(c);
+    c.onmessage = (e: MessageEvent<GroupChannelMessage>) => {
+      if (e.data.tabId === tabId && (e.data.type === "add" || e.data.type === "replace")) {
+        c.postMessage({ type: "add-ack", tabId, reqId: e.data.reqId, ok: true });
+      }
+    };
+  };
 
   it("keeps Fansly string slots and drops malformed ones", () => {
     register("t1", [{ accountId: "a", fanId: SNOW }, { accountId: "a", fanId: "abc" }, { accountId: "a", fanId: 5 }]);
@@ -107,9 +122,64 @@ describe("live group tab registry", () => {
     ["held as a number, clicked as a string", 123, "123"],
   ])("finds the owner tab across id shapes: %s", async (_name, held, clicked) => {
     register("owner", [{ accountId: "a", fanId: held }]);
+    answering("owner");
     vi.spyOn(window, "open").mockReturnValue(null);
     expect(await openGroupTab("a", clicked)).toEqual({ kind: "focused" });
     expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it("a locked row lives as long as its lock, and a crashed tab's row is pruned", async () => {
+    fakeLocks([GROUP_TAB_KEY_PREFIX + "alive"]);
+    register("alive", [], LOCKED_HEARTBEAT);
+    register("crashed", [], LOCKED_HEARTBEAT);
+    register("beating", []);
+    expect((await liveGroupTabs()).map((t) => t.tabId).sort()).toEqual(["alive", "beating"]);
+    expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "crashed")).toBeNull();
+  });
+
+  it("a sync read of a crashed tab's locked row gets it pruned, with one lock query for a burst of reads and no write", async () => {
+    fakeLocks([GROUP_TAB_KEY_PREFIX + "alive"]);
+    register("alive", [], LOCKED_HEARTBEAT);
+    register("crashed", [{ accountId: "a", fanId: 1 }], LOCKED_HEARTBEAT);
+    const query = vi.spyOn(navigator.locks, "query");
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    for (let i = 0; i < 20; i++) readAllLiveGroupTabs();
+    await vi.waitFor(() => expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "crashed")).toBeNull());
+    expect(readAllLiveGroupTabs().map((t) => t.tabId)).toEqual(["alive"]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("a sync read with no locked row asks for no locks", () => {
+    fakeLocks();
+    register("beating", []);
+    const query = vi.spyOn(navigator.locks, "query");
+    readAllLiveGroupTabs();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["the fan it holds", () => openGroupTab("a", 1)],
+    ["another fan", () => openGroupTab("a", 2)],
+    ["a whole group", () => openGroupTabWithSlots([{ accountId: "a", fanId: 2 }])],
+  ])("a locked tab that never answers for %s: opens a new tab and gives up its row", async (_name, open) => {
+    fakeLocks([GROUP_TAB_KEY_PREFIX + "frozen"]);
+    register("frozen", [{ accountId: "a", fanId: 1 }], LOCKED_HEARTBEAT);
+    vi.spyOn(window, "open").mockReturnValue(null);
+    expect(await open()).toEqual({ kind: "opened" });
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "frozen")).toBeNull();
+  });
+
+  it("a locked tab that answers keeps its row and nothing opens", async () => {
+    fakeLocks([GROUP_TAB_KEY_PREFIX + "owner"]);
+    register("owner", [{ accountId: "a", fanId: 1 }], LOCKED_HEARTBEAT);
+    answering("owner");
+    vi.spyOn(window, "open").mockReturnValue(null);
+    expect(await openGroupTab("a", 1)).toEqual({ kind: "focused" });
+    expect(await openGroupTab("a", 2)).toEqual({ kind: "broadcast" });
+    expect(window.open).not.toHaveBeenCalled();
+    expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "owner")).not.toBeNull();
   });
 });
 

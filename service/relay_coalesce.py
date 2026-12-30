@@ -4,11 +4,13 @@ import asyncio
 import contextlib
 import copy
 import threading
+import weakref
 from typing import Any, AsyncContextManager, Awaitable, Callable, ContextManager, TypeVar
 
 T = TypeVar("T")
 
 _inflight: dict[tuple, asyncio.Future] = {}
+_shared: weakref.WeakSet[asyncio.Future] = weakref.WeakSet()
 
 _coalesced_hits: dict[str, int] = {}
 _first_calls: dict[str, int] = {}
@@ -53,6 +55,7 @@ async def coalesce(key: tuple, fetcher: Callable[[], Awaitable[T]]) -> T:
         existing = _inflight.get(key + ("user",))
     key = key + (cls,)
     if existing is not None:
+        _shared.add(existing)
         _bump_hit(namespace)
         # shield: a cancelled waiter must not cancel the shared future for the other waiters.
         result = await asyncio.shield(existing)
@@ -80,7 +83,7 @@ async def coalesce(key: tuple, fetcher: Callable[[], Awaitable[T]]) -> T:
     asyncio.create_task(_run())
     # Leader shields too: if the originating request is cancelled the detached fetch must still serve the joiners.
     result = await asyncio.shield(fut)
-    return copy.deepcopy(result)
+    return copy.deepcopy(result) if fut in _shared else result
 
 
 _next: dict[tuple, asyncio.Future] = {}
@@ -125,6 +128,7 @@ def forget(account_id: str | None = None, namespace: str | None = None) -> None:
 
 def reset_for_tests() -> None:
     _inflight.clear()
+    _shared.clear()
     _next.clear()
     _running.clear()
     with _stats_lock:

@@ -16,7 +16,7 @@ import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { useLazyModule } from "@/lib/lazyModule";
 import { bellPanelMod } from "@/components/shell/shellChunks";
 import { applyCountEvent } from "@/lib/notifCounts";
-import { eventBus } from "@/lib/events";
+import { scheduleStoreNotify } from "@/lib/frameNotify";
 import {
   ALL_FILTER,
   NOTIF_ARRIVED_EVENT,
@@ -27,7 +27,7 @@ import {
   type NotifArrivedDetail,
 } from "@/lib/notifSettings";
 import {
-  initBell, initPerTabBell, notificationBellReducer, OPEN_AGENCY_EVENT,
+  initBell, initPerTabBell, notificationBellReducer, OPEN_AGENCY_EVENT, type BellAction,
 } from "./notificationBellReducer";
 
 const TOPBAR_IDS: readonly FilterId[] = [
@@ -65,12 +65,20 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const proProps = props.variant === "messages-pro" ? props : null;
   const pro = proProps !== null;
   const agency = props.variant === "messages-pro" ? undefined : props.agency;
-  const [bell, dispatch] = useReducer(notificationBellReducer, pro,
+  const [bell, dispatchNow] = useReducer(notificationBellReducer, pro,
     (p) => (p ? initPerTabBell(PRO_IDS) : initBell(readNotifFilterId("topbar"), TOPBAR_IDS)));
-  if (!agency && bell.pane === "agency") dispatch({ type: "pane", pane: "of" });
+  if (!agency && bell.pane === "agency") dispatchNow({ type: "pane", pane: "of" });
+  const queuedArrivals = useRef(0);
+  const flushArrivals = useCallback(() => {
+    for (; queuedArrivals.current > 0; queuedArrivals.current--) dispatchNow({ type: "arrived" });
+  }, []);
+  const dispatch = useCallback((action: BellAction) => {
+    flushArrivals();
+    dispatchNow(action);
+  }, [flushArrivals]);
   const { open } = bell;
   const { accountId } = useScope();
-  useEffect(() => { dispatch({ type: "scopeChanged" }); }, [accountId]);
+  useEffect(() => { dispatch({ type: "scopeChanged" }); }, [accountId, dispatch]);
   const activeAccounts = useActiveAccounts();
   const qc = useQueryClient();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -88,14 +96,18 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     const onOpenAgency = () => dispatch({ type: "openAgency" });
     window.addEventListener(OPEN_AGENCY_EVENT, onOpenAgency);
     return () => window.removeEventListener(OPEN_AGENCY_EVENT, onOpenAgency);
-  }, [hasAgency]);
+  }, [hasAgency, dispatch]);
 
   useEffect(() => {
     const onArrived = (e: Event) => {
       const d = (e as CustomEvent<NotifArrivedDetail>).detail;
       if (accountId && d.accountId !== accountId) return;
-      if (pro && d.typeKey !== "message") applyCountEvent(qc, d.accountId, { kind: "arrived", key: d.typeKey });
-      if (!pro || (accountId && !eventBus.inBatch())) dispatch({ type: "arrived" });
+      if (pro) {
+        if (d.typeKey !== "message") applyCountEvent(qc, d.accountId, { kind: "arrived", key: d.typeKey });
+        return;
+      }
+      queuedArrivals.current += 1;
+      scheduleStoreNotify(flushArrivals);
     };
     const onCleared = () => {
       if (!pro) dispatch({ type: "cleared" });
@@ -103,10 +115,11 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
     window.addEventListener(NOTIF_CLEARED_EVENT, onCleared);
     return () => {
+      flushArrivals();
       window.removeEventListener(NOTIF_ARRIVED_EVENT, onArrived);
       window.removeEventListener(NOTIF_CLEARED_EVENT, onCleared);
     };
-  }, [pro, accountId, qc]);
+  }, [pro, accountId, qc, dispatch, flushArrivals]);
 
   const countAccountId = pro && !activeAccounts.some((a) => a.id === accountId && a.session_dead_at) ? accountId : null;
   const { count: scopedCount, counts, refetch: refetchCount } = useOfNotifCount(countAccountId);
@@ -119,7 +132,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const closePanel = useCallback(() => {
     dispatch({ type: "close" });
     if (countAccountId) void refetchCount();
-  }, [countAccountId, refetchCount]);
+  }, [countAccountId, refetchCount, dispatch]);
   const togglePanel = () => (open ? closePanel() : openPanel());
 
   usePopupDismiss(ref, open, closePanel, {

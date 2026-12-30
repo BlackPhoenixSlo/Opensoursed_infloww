@@ -127,7 +127,6 @@ export function ChatGallery({ accountId, fanId, onClose }: {
                     </div>
                   ) : (
                     <MediaTile
-                      mediaId={t.mediaId}
                       proxiedUrl={proxyImage(t.url, accountId, null, thumbWidth(120), "cover")}
                       eager={false}
                       className={cn("rounded-none", blurCls)}

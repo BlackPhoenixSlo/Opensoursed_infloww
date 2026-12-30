@@ -465,7 +465,7 @@ async def _run_carrier_batch(http: _CarrierHttp, *, op_id: str | None = None):
                 await coro
     finally:
         auth._request_user.reset(tok)
-    return (anchor or out["run_id"]), (vault_upload.latest_run(cell.AID) or {}).get("items", [{}])[0]
+    return (anchor or out["run_id"]), (vault_upload.latest_of(vault_upload.account_runs(cell.AID)) or {}).get("items", [{}])[0]
 
 
 async def case_vault_carrier_throttle_retry_and_uncertain_stop():

@@ -4,7 +4,7 @@ import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import { pickFanName, type FanNameSource } from "@/lib/fanName";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { rosterSettled, rowCan, waitAccountRow, type RosterSourceLike } from "./useAccountRow";
-import { avatarThumb, mergeOFUserName, ofUserNameKey, type OFUserName } from "./useOFUser";
+import { avatarThumb, mergeOFUserName, ofUserEnrichedAt, ofUserNameKey, type OFUserName } from "./useOFUser";
 
 interface UserListResp { [id: string]: OFUserMini & {
   avatarThumbs?: { c50?: string; c144?: string };
@@ -16,7 +16,7 @@ export const ENRICH_TTL_MS = 10 * 60_000;
 
 export function unenriched(ids: FanId[], accountId: string, now: number, qc: QueryClient): FanId[] {
   return ids.filter((id) => {
-    const at = qc.getQueryData<OFUserName>(ofUserNameKey(accountId, id))?.enrichedAt;
+    const at = ofUserEnrichedAt(qc, accountId, id);
     return at === undefined || now - at >= ENRICH_TTL_MS;
   });
 }

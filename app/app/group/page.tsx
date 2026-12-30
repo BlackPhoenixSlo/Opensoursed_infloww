@@ -21,13 +21,18 @@ import {
   GROUP_HEARTBEAT_TTL_MS,
   GROUP_REPLACE_EVENT,
   GROUP_SLOT_CAP,
+  GROUP_TAB_KEY_PREFIX,
   GROUP_WINDOW_NAME,
+  LOCKED_HEARTBEAT,
   cleanGroupMessage,
+  hasGroupTabRegistry,
+  holdGroupTabLock,
   listOf,
-  readAllLiveGroupTabs,
+  liveGroupTabs,
   removeGroupTabRegistry,
   writeGroupTabRegistry,
 } from "@/lib/groupChannel";
+import { holdsGroupTabLock } from "@/lib/groupTabsRead";
 import { BRAND_NAME } from "@/lib/brand";
 import { initialSlotsState, keptSlots, slotsReducer } from "./slotsReducer";
 import {
@@ -42,6 +47,7 @@ export default function GroupChatPage() {
   const createdAtRef = useRef<number>(0);
   const spawnTokenRef = useRef<string | null>(null);
   const lastTickAtRef = useRef<number>(0);
+  const [locked, setLocked] = useState(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
@@ -51,8 +57,23 @@ export default function GroupChatPage() {
     spawnTokenRef.current = spawnToken;
     const initial = seeds.length > 0 ? seeds : readSlots();
     writeSlots(initial);
-    const older = olderTabs(readAllLiveGroupTabs(), { tabId: tabIdRef.current, createdAt: createdAtRef.current });
-    dispatch({ type: "hydrate", slots: initial, heldElsewhere: older });
+    let mounted = true;
+    const newTabId = () => {
+      createdAtRef.current = resolveCreatedAt(true);
+      return tabIdRef.current = resolveTabId(true);
+    };
+    const release = holdGroupTabLock(tabIdRef.current, newTabId, (held) => {
+      setLocked(held);
+      void liveGroupTabs().then((tabs) => {
+        if (!mounted) return;
+        const older = olderTabs(tabs, { tabId: tabIdRef.current, createdAt: createdAtRef.current });
+        dispatch({ type: "hydrate", slots: initial, heldElsewhere: older });
+      });
+    });
+    return () => {
+      mounted = false;
+      release();
+    };
   }, []);
 
   useEffect(() => {
@@ -98,13 +119,16 @@ export default function GroupChatPage() {
     } catch {
     }
 
-    const onPagehide = () => { removeGroupTabRegistry(tabId); };
+    const onPagehide = () => {
+      writeLastBeat(Date.now());
+      removeGroupTabRegistry(tabId);
+    };
     // pagehide, not beforeunload: fires on bfcache eviction and iOS.
     window.addEventListener("pagehide", onPagehide);
 
     return () => {
       window.removeEventListener("pagehide", onPagehide);
-      removeGroupTabRegistry(tabId);
+      onPagehide();
       channelRef.current = null;
       if (channel) { try { channel.close(); } catch {} }
       try { if (window.name === GROUP_WINDOW_NAME) window.name = ""; } catch {}
@@ -123,27 +147,41 @@ export default function GroupChatPage() {
   useEffect(() => {
     if (!hydrated) return;
     const tabId = tabIdRef.current;
-    if (!tabId) return;
-    const tick = () => {
+    let run = 0;
+    const tick = async () => {
+      const mine = ++run;
       const now = Date.now();
-      if (lastTickAtRef.current > 0 && now - lastTickAtRef.current > GROUP_HEARTBEAT_TTL_MS) {
+      const last = lastTickAtRef.current;
+      if (last > 0 && (!hasGroupTabRegistry(tabId) || (!locked && now - last > GROUP_HEARTBEAT_TTL_MS))) {
         createdAtRef.current = resolveCreatedAt(true, now);
       }
-      const older = olderTabs(readAllLiveGroupTabs(), { tabId, createdAt: createdAtRef.current });
+      const older = olderTabs(await liveGroupTabs(), { tabId, createdAt: createdAtRef.current });
+      if (mine !== run) return;
       if (older.length > 0) dispatch({ type: "dropHeldBy", others: older });
-      writeGroupTabRegistry(tabId, createdAtRef.current, keptSlots(slots, older));
-      writeLastBeat(now);
+      writeGroupTabRegistry(tabId, createdAtRef.current, keptSlots(slots, older), locked ? LOCKED_HEARTBEAT : now);
+      if (!locked || last === 0) writeLastBeat(now);
       lastTickAtRef.current = now;
     };
-    const onVisibility = () => { if (document.visibilityState === "visible") tick(); };
-    tick();
-    const interval = window.setInterval(tick, GROUP_HEARTBEAT_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") void tick(); };
+    const onStorage = (e: StorageEvent) => { if (e.key === null || e.key.startsWith(GROUP_TAB_KEY_PREFIX)) void tick(); };
+    const onPageshow = async (e: PageTransitionEvent) => {
+      const lostInBfcache = locked && e.persisted && !(await holdsGroupTabLock(tabId));
+      if (lostInBfcache) setLocked(false);
+      else if (run >= 0) void tick();
+    };
+    void tick();
+    const interval = locked ? undefined : window.setInterval(() => void tick(), GROUP_HEARTBEAT_MS);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageshow);
+    if (locked) window.addEventListener("storage", onStorage);
     return () => {
+      run = -1;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageshow);
+      window.removeEventListener("storage", onStorage);
     };
-  }, [hydrated, slots]);
+  }, [hydrated, slots, locked]);
 
   const qc = useQueryClient();
   const [unrespondedCount, setUnrespondedCount] = useState(0);

@@ -969,8 +969,8 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   Fan List loaded, Owe reply's in amber whether or not it is on; Owe reply lists exactly the
   owed chats, and owe dots show only while it is on; an extra sort turns the sort button blue,
   names it and moves the menu's ✓, with unread rows first; the choice is in localStorage
-  (`chatterly:chat-sort-mode`) and survives a reload; the pencil ("Pin lists as chips") shows
-  only for one Creator with an OF list and opens the folder picker, where a pin is one write
+  (`chatterly:chat-sort-mode`) and survives a reload; the pencil ("Edit filter chips") always
+  shows and opens the chip editor, where a pin is one write
   that adds the list's chip; the filter row keeps one line at 400px and the sort menu opens
   inside the pane under its button; no console error and no 5xx from the app or relay. It also shoots 2x crops and the 320px phone view. Bypasses: OF's `/chats` is answered
   in the browser from the relay's own view (`/admin/chats/recent` plus each thread's last

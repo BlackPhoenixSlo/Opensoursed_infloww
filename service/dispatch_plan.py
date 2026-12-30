@@ -162,6 +162,10 @@ def in_quiet_hours(quiet_hours_json: str | None, tz_off_min: int | None,
         return False
     if isinstance(qh, dict):
         qh = [qh.get("start"), qh.get("end")]
+    return quiet_band(qh, tz_off_min, now)
+
+
+def quiet_band(qh, tz_off_min: int | None, now: datetime) -> bool:
     if not isinstance(qh, (list, tuple)) or len(qh) != 2:
         return False
     try:

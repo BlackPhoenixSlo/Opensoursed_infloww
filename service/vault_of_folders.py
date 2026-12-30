@@ -221,11 +221,6 @@ async def _read_of_list_members_checked(client, of_list_id: int) -> tuple[set[in
     return live, False
 
 
-async def _read_of_list_members(client, of_list_id: int) -> set[int]:
-    live, _ = await _read_of_list_members_checked(client, of_list_id)
-    return live
-
-
 async def _apply_list_membership(
     account_id: str, live_by_list: dict[int, set[int]],
 ) -> int:

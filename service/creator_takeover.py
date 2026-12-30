@@ -13,9 +13,6 @@ from typing import Literal
 log = logging.getLogger(__name__)
 Outcome = Literal["held", "moved", "refused"]
 proven_login: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar("proven_login", default=None)
-# Owner decision 2026-12-13: a proven platform login takes the Creator; every other Agency's access to it is dropped.
-_ACCESS = ("user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
-           "shift_assignments")
 
 
 class CreatorMoved(RuntimeError):
@@ -135,6 +132,7 @@ def can_paste(path: str, account_id: str, user_id: str | None) -> bool:
         return bool(row and row[0])
 
 
+# Owner decision 2026-12-13: a proven platform login takes the Creator; every other Agency's access to it is dropped.
 def transfer_displaced(db: sqlite3.Connection, account_id: str, user_id: str | None,
                        *, take_held: bool) -> tuple[Outcome, list[str]]:
     if not user_id:
@@ -163,10 +161,6 @@ def transfer_displaced(db: sqlite3.Connection, account_id: str, user_id: str | N
     db.execute("INSERT INTO user_accounts (user_id, account_id, created_at) VALUES (?, ?, ?)",
                (user_id, account_id, time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())))
     return "moved", others
-
-
-def transfer(db: sqlite3.Connection, account_id: str, user_id: str | None, *, take_held: bool) -> Outcome:
-    return transfer_displaced(db, account_id, user_id, take_held=take_held)[0]
 
 
 def link_or_takeover(path: str, account_id: str, user_id: str,

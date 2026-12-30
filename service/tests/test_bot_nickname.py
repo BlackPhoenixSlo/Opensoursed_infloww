@@ -220,20 +220,25 @@ async def case_followup_never_labels_the_address_a_name():
         seen.append(messages)
         return _Res()
 
+    from datetime import datetime, timedelta
+    from db.models import Message
+
     aid = "bn_followup"
     await _seed(aid, 1, 2)
+    old_at = datetime.utcnow() - timedelta(hours=48)
     async with get_session() as s:
         s.add(AccountAiConfig(account_id=aid, voice="him", default_fan_name="handsome"))
         f1 = await s.get(Fan, (aid, 1))
-        f1.custom_nickname, f1.of_display_name = "T-man/Berlin", "Bob"
+        f1.custom_nickname, f1.of_display_name, f1.lifetime_spend_cents = "T-man/Berlin", "Bob", 500
         f2 = await s.get(Fan, (aid, 2))
-        f2.of_username = "u12345"
+        f2.of_username, f2.lifetime_spend_cents = "u12345", 200
+        s.add(Message(account_id=aid, message_id=101, fan_id=1, direction="out", body="hi", created_at=old_at))
+        s.add(Message(account_id=aid, message_id=102, fan_id=2, direction="out", body="hi", created_at=old_at))
         await s.commit()
     orig = llm_client.chat
     llm_client.chat = _fake_chat
     try:
-        await send_followup.preview_compose(aid, fan_id=1)
-        await send_followup.preview_compose(aid, fan_id=2)
+        await send_followup.run(aid, {"dry_run": True, "with_image": False}, run_id=1)
     finally:
         llm_client.chat = orig
     (sys1, user1), (sys2, user2) = ([m["content"] for m in msgs] for msgs in seen)

@@ -555,7 +555,6 @@ describe("chat popups: placement, Escape, mutual exclusion, disabled close", () 
       activeCount: 0,
       oweReplyCount: 0,
       pinnedFolders: [],
-      hasLists: false,
       showInboxSelector: true,
       groupCount: 2,
       group: null,

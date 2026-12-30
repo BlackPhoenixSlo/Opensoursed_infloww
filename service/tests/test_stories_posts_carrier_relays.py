@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 import _harness
+import _relay_boot
 from slop.lib.of_wire import FakeOF
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -145,6 +146,7 @@ def _relay(fake: FakeOF, *, cells: bool):
                 "OI_EPOCH": "1",
                 "OI_ACCOUNTS": f"onlyfans:{AID}",
             })
+        _relay_boot.seed_db(work / "relay.db")
         env = relay_env(work, extra)
         log = work / "relay.log"
         with open(log, "wb") as lf:

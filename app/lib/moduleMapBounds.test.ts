@@ -16,6 +16,7 @@ import { OP_SEEN_MAX, perfLog, perfOpId, perfOpSeenCount } from "@/lib/perfLog";
 import { relay } from "@/lib/relay";
 import { MISSED_USERNAME_MAX, missedUsernameCount, resolveUsernameId } from "@/components/toastStore";
 import { liveHeadFetched, prefetchChatMessages, THREAD_HEADS_MAX, threadHeadCount } from "@/hooks/useChatMessages";
+import { EPISODE_CHATS_MAX, episodeChatCount, episodeSendAccepted } from "@/hooks/useUpdateEpisode";
 import { COOLDOWN_MS, GAVE_UP_ACCOUNTS_MAX, GAVE_UP_IDS_MAX, thumbCooldown, thumbGiveUp } from "@/hooks/useThumbAutoRefresh";
 
 afterEach(() => {
@@ -91,6 +92,13 @@ describe("NH4 module-level Map/Set bounds", () => {
     expect(liveHeadFetched("a1", THREAD_HEADS_MAX + 25)).toBe(false);
     expect(threadHeadCount()).toBe(0);
     qc.clear();
+  });
+
+  it("NH42: caps the update episode's chats at EPISODE_CHATS_MAX", () => {
+    for (let i = 1; i <= EPISODE_CHATS_MAX + 60; i++) episodeSendAccepted({ text: "hi" }, 0, "a1", i);
+    expect(episodeChatCount()).toBe(EPISODE_CHATS_MAX);
+    runIdentityResets();
+    expect(episodeChatCount()).toBe(0);
   });
 
   it("caps thumbGiveUp accounts and per-account ids and clears on identity reset", () => {

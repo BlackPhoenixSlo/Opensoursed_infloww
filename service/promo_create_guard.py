@@ -607,13 +607,6 @@ async def recent_creates(account_id: str) -> list[PromoCreateReservation]:
             .order_by(R.settled_at.desc()).limit(BREAKER_N * 3))).scalars())
 
 
-async def open_row(account_id: str) -> PromoCreateReservation | None:
-    R = PromoCreateReservation
-    async with get_session() as s:
-        return (await s.execute(select(R).where(
-            R.account_id == str(account_id), R.state.in_(OPEN)).limit(1))).scalar_one_or_none()
-
-
 async def clear(row: PromoCreateReservation) -> bool:
     return await settle(reservation_of(row), Outcome("cleared"), only=(row.state,))
 

@@ -91,20 +91,10 @@ _SYSTEM_PROMPT = (
     "country, don't invent hobbies or a job he never mentioned).\n"
 )
 
-_MIN_NEW_MSGS = gen_info_plan.MIN_NEW_MSGS
-_CADENCE_PAYING = gen_info_plan.CADENCE_PAYING
-_CADENCE_MIDDLE = gen_info_plan.CADENCE_MIDDLE
-_CADENCE_COLD = gen_info_plan.CADENCE_COLD
 _Candidate = gen_info_plan.Candidate
 _clean_nickname = gen_info_plan.clean_nickname
-_guard_name = gen_info_plan.guard_name
-_name_hint = gen_info_plan.name_hint
-_tier_knobs = gen_info_plan.tier_knobs
 profile_is_stale = gen_info_plan.profile_is_stale
-_known_block = gen_info_plan.known_block
 select_candidates = gen_info_plan.select_candidates
-_trim_messages = gen_info_plan.trim_messages
-_build_user_prompt = gen_info_plan.build_user_prompt
 
 
 async def fan_cadence_knobs(s, account_id: str, fan_id: int, now: datetime,

@@ -26,14 +26,19 @@ type TimeRowProps = {
   unattributed?: boolean;
 };
 
-export function timeRowShows({ createdAt, scheduled, receipt, employeeLabel, unattributed }: TimeRowProps): boolean {
-  return !!(scheduled ? "" : fmtTime(createdAt)) || !!receipt || !!employeeLabel || !!unattributed;
+const rowTime = ({ createdAt, scheduled }: TimeRowProps) => (scheduled ? "" : fmtTime(createdAt));
+
+const rowShows = (time: string, { receipt, employeeLabel, unattributed }: TimeRowProps) =>
+  !!(time || receipt || employeeLabel || unattributed);
+
+export function timeRowShows(props: TimeRowProps): boolean {
+  return rowShows(rowTime(props), props);
 }
 
 export function BubbleTimeRow(props: TimeRowProps) {
-  const { side, createdAt, scheduled, receipt, employeeLabel, unattributed } = props;
-  const time = scheduled ? "" : fmtTime(createdAt);
-  if (!timeRowShows(props)) return null;
+  const { side, createdAt, receipt, employeeLabel, unattributed } = props;
+  const time = rowTime(props);
+  if (!rowShows(time, props)) return null;
   return (
     <div
       data-time-row=""

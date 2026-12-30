@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 from comment_lang import ROOT, git
@@ -79,6 +80,8 @@ def _bind_target(target: ast.AST, val: object, env: dict[str, object]) -> dict[s
 
 
 def _ast_indexes(text: str) -> set[tuple[str, str]]:
+    if "create_index" not in text and (text.isascii() or "create_index" not in unicodedata.normalize("NFKC", text)):
+        return set()
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -143,7 +146,8 @@ def _ast_indexes(text: str) -> set[tuple[str, str]]:
 
 
 def raw_indexes(text: str) -> set[tuple[str, str]]:
-    return {(t.split(".")[-1], n.split(".")[-1]) for n, t in RAW.findall(text)} | _ast_indexes(text)
+    raw = {(t.split(".")[-1], n.split(".")[-1]) for n, t in RAW.findall(text)} if "index" in text.lower() else set()
+    return raw | _ast_indexes(text)
 
 
 def collect() -> set[tuple[str, str]]:

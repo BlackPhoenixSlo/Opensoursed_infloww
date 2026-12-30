@@ -1,7 +1,7 @@
 "use client";
 
 
-import { startTransition, useEffect, useId, useRef, useState } from "react";
+import { memo, startTransition, useEffect, useId, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { CreateMessageButton } from "@/components/shell/HeaderCreate";
 import type { AccountPlatform } from "@/lib/platform";
@@ -61,7 +61,7 @@ function FanSearchBox({
   );
 }
 
-export function FanListHeader({
+export const FanListHeader = memo(function FanListHeader({
   title, creatorId, scopePlatforms, accounts, query, debounceMs, onQueryChange,
 }: {
   title: string;
@@ -116,4 +116,4 @@ export function FanListHeader({
       )}
     </>
   );
-}
+});

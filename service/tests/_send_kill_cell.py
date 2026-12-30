@@ -165,6 +165,14 @@ def unknown_proxy() -> curl.exceptions.ProxyError:
     return curl.exceptions.ProxyError("Proxy CONNECT aborted", CurlECode.RECV_ERROR)
 
 
+@contextlib.contextmanager
+def store_fails(message: str):
+    import send_ops
+    send_ops._clear_pool()
+    with patch.object(send_ops, "_connect", side_effect=sqlite3.OperationalError(message)):
+        yield
+
+
 Check = tuple[str, bool, dict]
 
 
@@ -221,7 +229,7 @@ async def boundary() -> list[Check]:
         st, body = await post(http, fan, "cap")
     out.append(("capability alone → 0 transport calls", st == 501 and err(body) == "capability" and not http.calls
                 and row(fan, "cap") is None, {"status": st, "body": body}))
-    with patch.object(send_ops, "_connect", side_effect=sqlite3.OperationalError("disk I/O error")):
+    with store_fails("disk I/O error"):
         st, body = await post(http, fan, "nostore")
     out.append(("claim_failed alone (claim cannot be written) → 0 transport calls, no fallback",
                 st == 503 and err(body) == "claim_failed" and not http.calls and row(fan, "nostore") is None,
@@ -233,14 +241,13 @@ async def boundary() -> list[Check]:
     base = len(http.calls)
     order = []
     cap = patch.object(platforms, "refusal_for_account", lambda aid, name: "lacks")
-    store = patch.object(send_ops, "_connect", side_effect=sqlite3.OperationalError("locked"))
     for gates in (("owner", "cap", "store"), ("cap", "store"), ("store",), ()):
         with contextlib.ExitStack() as stack:
             stack.enter_context(cells(accounts="onlyfans:1" if "owner" in gates else f"onlyfans:{AID}"))
             if "cap" in gates:
                 stack.enter_context(cap)
             if "store" in gates:
-                stack.enter_context(store)
+                stack.enter_context(store_fails("locked"))
             order.append(err((await post(http, fan, "order", text="second"))[1]))
     out.append(("gate order: not_owner → capability → claim → op_conflict, 0 transport calls",
                 order == ["not_owner", "capability", "claim_failed", "op_conflict"] and len(http.calls) == base,
@@ -325,7 +332,7 @@ async def boundary() -> list[Check]:
 
     def broken_mark(account, op, state, budget, result=None):
         if state == "sent":
-            with patch.object(send_ops, "_connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with store_fails("database is locked"):
                 return real_finish(account, op, state, budget, result)
         return real_finish(account, op, state, budget, result)
     with patch.object(send_ops, "_finish", broken_mark):

@@ -396,7 +396,22 @@ export function bindChatList(doc: Document, ctx: ChatsContext): () => void {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let drag: { x: number; y: number; dx: number; moving: boolean; box: HTMLElement; row: HTMLElement; id: string } | null = null;
+  let dragBound = false;
   let swallow = false;
+  const unbindDrag = () => {
+    if (!dragBound) return;
+    dragBound = false;
+    doc.removeEventListener("pointermove", onMove, true);
+    doc.removeEventListener("pointerup", onUp, true);
+    doc.removeEventListener("pointercancel", reset, true);
+  };
+  const bindDrag = () => {
+    if (dragBound) return;
+    dragBound = true;
+    doc.addEventListener("pointermove", onMove, true);
+    doc.addEventListener("pointerup", onUp, true);
+    doc.addEventListener("pointercancel", reset, true);
+  };
   const slide = (box: HTMLElement, dx: number, animate: boolean) => {
     box.classList.toggle("swipeout--no-transition", !animate);
     box.classList.toggle("swipeout-non-selectable", dx !== 0);
@@ -413,18 +428,23 @@ export function bindChatList(doc: Document, ctx: ChatsContext): () => void {
     const row = box?.querySelector<HTMLElement>("[data-oi-chat]");
     if (!box || !row) return;
     drag = { x: ev.clientX, y: ev.clientY, dx: 0, moving: false, box, row, id: row.dataset.oiChat! };
+    bindDrag();
   };
   const reset = () => {
     const d = drag;
     drag = null;
+    unbindDrag();
     if (d?.moving) slide(d.box, 0, true);
   };
   const onMove = (ev: PointerEvent) => {
-    if (!drag) return;
+    if (!drag) return unbindDrag();
     if (ev.buttons === 0) return reset();
     const dx = Math.min(0, ev.clientX - drag.x);
     if (!drag.moving) {
-      if (Math.abs(ev.clientY - drag.y) > Math.abs(ev.clientX - drag.x) && Math.abs(ev.clientY - drag.y) > 6) return void (drag = null);
+      if (Math.abs(ev.clientY - drag.y) > Math.abs(ev.clientX - drag.x) && Math.abs(ev.clientY - drag.y) > 6) {
+        drag = null;
+        return unbindDrag();
+      }
       if (dx > -6) return;
       drag.moving = true;
       try {
@@ -438,6 +458,7 @@ export function bindChatList(doc: Document, ctx: ChatsContext): () => void {
   const onUp = () => {
     const d = drag;
     drag = null;
+    unbindDrag();
     if (!d?.moving) return;
     swallow = true;
     setTimeout(() => (swallow = false), 0);
@@ -564,9 +585,6 @@ export function bindChatList(doc: Document, ctx: ChatsContext): () => void {
   doc.addEventListener("submit", onSubmit, true);
   doc.addEventListener("change", onChange, true);
   doc.addEventListener("pointerdown", onDown, true);
-  doc.addEventListener("pointermove", onMove, true);
-  doc.addEventListener("pointerup", onUp, true);
-  doc.addEventListener("pointercancel", reset, true);
   doc.addEventListener("dragstart", onDragStart, true);
   const touch = doc.createElement("style");
   touch.id = "oi-swipe-touch";
@@ -576,10 +594,8 @@ export function bindChatList(doc: Document, ctx: ChatsContext): () => void {
   return () => {
     touch.remove();
     clearTimeout(timer);
+    unbindDrag();
     doc.removeEventListener("pointerdown", onDown, true);
-    doc.removeEventListener("pointermove", onMove, true);
-    doc.removeEventListener("pointerup", onUp, true);
-    doc.removeEventListener("pointercancel", reset, true);
     doc.removeEventListener("dragstart", onDragStart, true);
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("input", onInput, true);

@@ -398,10 +398,6 @@ describe("applyJson / parseSlotsJson", () => {
 });
 
 describe("buildConfig / sameConfig / isDirty / effectiveConfig", () => {
-  it("buildConfig is form + slots", () => {
-    expect(buildConfig(loaded())).toEqual(EFF);
-  });
-
   it.each<[string, NudgeConfig, NudgeConfig, boolean]>([
     ["identical", EFF, EFF, true],
     ["key order ignored", { slots: SLOTS, delay_minutes: 4, enabled: true }, EFF, true],

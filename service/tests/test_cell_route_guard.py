@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import json  # noqa: E402
@@ -62,20 +63,23 @@ def _two_cells():
                 work = root / sid
                 (work / "home").mkdir(parents=True)
                 db = work / "relay.db"
+                _relay_boot.seed_db(db)
                 if sid == "s02":
                     with contextlib.closing(sqlite3.connect(db)) as c, c:
-                        c.execute("CREATE TABLE cell_meta (data_gen INTEGER NOT NULL DEFAULT 1, copy_epoch INTEGER,"
+                        c.execute("CREATE TABLE IF NOT EXISTS cell_meta (data_gen INTEGER NOT NULL DEFAULT 1, copy_epoch INTEGER,"
                                   " copy_version INTEGER, section_sha TEXT, applied_at TEXT, confirmed_at TEXT,"
                                   " grant_gen INTEGER)")
                         c.execute("INSERT INTO cell_meta (data_gen) VALUES (?)", (DATA_GEN,))
                 port = ports[sid] = _port()
-                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"),
-                       "TMPDIR": str(work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
-                       "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-                       "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
-                       "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-                       "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": "data",
-                       "OI_ACCOUNTS": f"onlyfans:{aid}", "OI_EPOCH": str(epoch)}
+                env = _relay_boot.inherit_env({
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"),
+                    "TMPDIR": str(work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "1",
+                    "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+                    "SESSION_SECRET": "cell-test-session", "CHATTER_SESSION_SECRET": "cell-test-chatter",
+                    "ADMIN_PASSWORD": "cell-test-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+                    "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_CELL_ROLE": "data",
+                    "OI_ACCOUNTS": f"onlyfans:{aid}", "OI_EPOCH": str(epoch),
+                })
                 log = open(work / "relay.log", "wb")
                 procs.append((subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app",
                                                 "--host", "127.0.0.1", "--port", str(port)],
@@ -90,7 +94,7 @@ def _two_cells():
                     except OSError:
                         pass
                     assert time.monotonic() < deadline, "relay never answered /livez"
-                    time.sleep(0.5)
+                    time.sleep(0.03)
             yield ports
         finally:
             for p, log, _work in procs:

@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +13,7 @@ import automation_executor as ax
 import link_metrics
 import notifications_api
 from api_errors import raise_if_free_page_denied
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from automation_rules_api import ensure_kind_rule
 from db.engine import get_session
@@ -359,8 +360,9 @@ class _CreateBody(BaseModel):
 
 
 @router.post("/admin/promotions")
-async def create_promotion(body: _CreateBody = Body(...)) -> dict[str, Any]:
+async def create_promotion(request: Request, body: _CreateBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     refuse_if_platform_lacks(body.account_id, "create_promo", "promotions")
     raise_if_refused(promo_create_guard.promotion_type_refusal(body.account_id), "promotions",
                      account_id=body.account_id)
@@ -539,7 +541,7 @@ class _PatchBody(BaseModel):
 
 
 @router.patch("/admin/promotions/{mirror_id}")
-async def update_promotion(mirror_id: int, body: _PatchBody = Body(...)) -> dict[str, Any]:
+async def update_promotion(mirror_id: int, request: Request, body: _PatchBody = Body(...)) -> dict[str, Any]:
     """Turn Keep running on/off for one campaign. When on, the `promo_reactivate`
     automation re-creates it on OF each time it finishes; the rule is ensured
     (on) or, with no armed campaign left, switched off, in the same transaction.
@@ -553,6 +555,7 @@ async def update_promotion(mirror_id: int, body: _PatchBody = Body(...)) -> dict
         if row is None:
             raise HTTPException(404, "promotion not found")
         assert_account_owned(row.account_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         # The automation fails closed on these (can't tell finished from live), so arming one would silently do nothing.
         if body.auto_reactivate and not (1 <= int(row.discount_percent or 0) <= 100):
             raise HTTPException(422, _unarmable(row.discount_percent, row.of_promo_id))
@@ -609,7 +612,7 @@ async def untick_kept_promo(account_id: str, of_promo_id: int) -> None:
 
 
 @router.delete("/admin/promotions/{mirror_id}")
-async def delete_promotion(mirror_id: int) -> dict[str, Any]:
+async def delete_promotion(mirror_id: int, request: Request) -> dict[str, Any]:
     async with get_session() as s:
         # No-op write takes SQLite's write lock first: the open-create check and untick cannot interleave with a re-create.
         await s.execute(update(PromoCampaign).where(PromoCampaign.id == mirror_id)
@@ -618,6 +621,7 @@ async def delete_promotion(mirror_id: int) -> dict[str, Any]:
         if row is None:
             raise HTTPException(404, "promotion not found")
         assert_account_owned(row.account_id)
+        setattr(request.state, AUDIT_ACCOUNT, row.account_id)
         if row.auto_reactivate:
             if (await s.execute(select(PromoCreateReservation.id).where(
                     PromoCreateReservation.account_id == row.account_id,
@@ -627,4 +631,4 @@ async def delete_promotion(mirror_id: int) -> dict[str, Any]:
     return await delete_mirrored(
         PromoCampaign, mirror_id, of_id_attr="of_promo_id",
         of_delete=lambda c, oid: c.delete_promo(oid),
-        not_found="promotion not found", label="promo")
+        not_found="promotion not found", label="promo", request=request)

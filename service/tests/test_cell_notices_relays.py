@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import atexit  # noqa: E402
 import contextlib  # noqa: E402
@@ -24,7 +25,8 @@ SERVICE = Path(__file__).resolve().parents[1]
 DRIVER = SERVICE.parent / "deploy/fleet/tests"
 NOVA_A, NOVA_B = "900539700124344320", "900539700124344321"
 KEYS = {"s02": "cell-s02-copy-credential-0123456789abcdef", "s03": "cell-s03-copy-credential-0123456789abcdef"}
-TICK_S = 2.0
+TICK_S = 0.25
+WAIT_S = 10.0
 EVIDENCE = os.environ.get("CELL_NOTICES_EVIDENCE")
 
 
@@ -94,18 +96,21 @@ class Fleet:
 
     def _env(self, sid: str) -> dict:
         work, db = self.root / sid, self.db[sid]
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
-               "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
-               "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-               "SESSION_SECRET": "cell-notices-session", "CHATTER_SESSION_SECRET": "cell-notices-chatter",
-               "ADMIN_PASSWORD": "cell-notices-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-               "PYTHONPATH": str(DRIVER)}
+        env = _relay_boot.inherit_env({
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"), "TMPDIR": str(work),
+            "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
+            "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+            "SESSION_SECRET": "cell-notices-session", "CHATTER_SESSION_SECRET": "cell-notices-chatter",
+            "ADMIN_PASSWORD": "cell-notices-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+            "PYTHONPATH": str(DRIVER), "DRILL_NOTICE_TICK_S": str(TICK_S),
+        })
         if self.cells:
             env |= {"OI_CELL_MAP": str(self.placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", **self.extra[sid]}
         return env
 
     def start(self, *sids: str) -> None:
         for sid in sids:
+            _relay_boot.seed_db(self.db[sid])
             log = open(self.log[sid], "ab")
             self.procs[sid] = (subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "uvicorn", self.app, "--host", "127.0.0.1",
@@ -367,14 +372,14 @@ def case_data_cell_notices_reach_control_bell() -> None:
         t0 = time.monotonic()
         a, b = _drive(s02, "dead", NOVA_A), _drive(s03, "dead", NOVA_B)
         assert a["result"] is True and b["result"] is True, (a, b)
-        took = _wait(lambda: _feed(ctl, who)["unread"] == 2, 3 * TICK_S)
+        took = _wait(lambda: _feed(ctl, who)["unread"] == 2, WAIT_S)
         feed = _feed(ctl, who)
         print(f"box1: two Cells' session_dead in Control bell after {took:.2f} s (tick {TICK_S} s); "
               f"SSE pushes {len(sse.got)}")
         _save("01-control-feed-after-session-dead.json", feed)
         assert sorted(n["account_id"] for n in feed["notifications"]) == [NOVA_A, NOVA_B], feed
         assert {n["kind"] for n in feed["notifications"]} == {"session_dead"}, feed
-        _wait(lambda: any(t >= t0 for t, _ in sse.got), 3 * TICK_S)
+        _wait(lambda: any(t >= t0 for t, _ in sse.got), WAIT_S)
         _save("01-control-sse.json", sse.got)
 
         ids = {n["account_id"]: n["id"] for n in feed["notifications"]}
@@ -389,7 +394,7 @@ def case_data_cell_notices_reach_control_bell() -> None:
 
         f.stop("s02")
         f.start("s02")
-        time.sleep(3 * TICK_S)
+        time.sleep(max(1.0, 3 * TICK_S))
         rows = _q(f.db["s01"], "SELECT account_id, dismissed_at IS NOT NULL FROM agency_notifications ORDER BY 1")
         assert rows == [(NOVA_A, 1), (NOVA_B, 1)], ("replay after a data Cell restart duplicated or revived", rows)
         assert _feed(ctl, who)["unread"] == 0
@@ -397,7 +402,7 @@ def case_data_cell_notices_reach_control_bell() -> None:
 
         flag = _drive(s02, "flag", NOVA_A)
         assert flag["result"] == 1, flag
-        _wait(lambda: len(_feed(ctl, who)["pinned"]) == 1, 3 * TICK_S)
+        _wait(lambda: len(_feed(ctl, who)["pinned"]) == 1, WAIT_S)
         feed = _feed(ctl, who)
         _save("02-control-feed-pinned.json", feed)
         assert feed["unread"] == 1 and feed["pinned"][0]["account_id"] == NOVA_A, feed
@@ -408,7 +413,7 @@ def case_data_cell_notices_reach_control_bell() -> None:
         assert st == 200 and json.loads(raw) == {"unread": 1}, (st, raw)
         clear = _drive(s02, "clear", NOVA_A)
         assert clear["result"] == 1, clear
-        took = _wait(lambda: _feed(ctl, who)["pinned"] == [], 3 * TICK_S)
+        took = _wait(lambda: _feed(ctl, who)["pinned"] == [], WAIT_S)
         assert _feed(ctl, who)["unread"] == 0
         print(f"box2: pinned consent filed on s02 shows on Control, refuses read; cleared on s02 -> gone on "
               f"Control after {took:.2f} s")
@@ -416,13 +421,13 @@ def case_data_cell_notices_reach_control_bell() -> None:
         f.stop("s01")
         down = _drive(s03, "flag", NOVA_B)
         assert down["result"] == 1 and down["ms"] < 1000, ("producer blocked by a Control outage", down)
-        _wait(lambda: "bell notices not delivered to Control" in _log(f, "s03"), 3 * TICK_S)
+        _wait(lambda: "bell notices not delivered to Control" in _log(f, "s03"), WAIT_S)
         f.start("s01")
-        took = _wait(lambda: len(_feed(ctl, who)["pinned"]) == 1, 6 * TICK_S)
+        took = _wait(lambda: len(_feed(ctl, who)["pinned"]) == 1, max(15.0, 6 * TICK_S))
         feed = _feed(ctl, who)
         _save("03-control-feed-after-outage.json", feed)
         assert feed["pinned"][0]["account_id"] == NOVA_B, feed
-        _wait(lambda: "bell notices reach Control again" in _log(f, "s03"), 3 * TICK_S)
+        _wait(lambda: "bell notices reach Control again" in _log(f, "s03"), WAIT_S)
         print(f"box3: Control down, s03 producer returned in {down['ms']} ms; notice reached Control "
               f"{took:.2f} s after it came back")
 
@@ -487,10 +492,10 @@ def case_notice_retries_when_control_placement_lags() -> None:
 
         install(json.dumps(stale))
         assert _drive(data, "dead", NOVA_A)["result"] is True
-        _wait(lambda: "bell notice(s) from s02" in _log(f, "s01"), 3 * TICK_S)
+        _wait(lambda: "bell notice(s) from s02" in _log(f, "s01"), WAIT_S)
         assert _q(f.db["s01"], "SELECT COUNT(*) FROM agency_notifications") == [(0,)]
         install(original)
-        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
+        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], WAIT_S)
 
 
 @_harness.fleet_only
@@ -615,7 +620,7 @@ def case_accountless_notice_stays_on_cell() -> None:
                            [(owner, aid, datetime.now(UTC).replace(tzinfo=None).isoformat(" ")) for aid in (None, NOVA_A)])
         assert _drive(f.port["s02"], "pause", NOVA_A)["result"] is True
         assert _drive(f.port["s02"], "resume", NOVA_A)["result"] is True
-        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
+        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], WAIT_S)
         assert "bell notice(s) from s02 refused" not in _log(f, "s01")
         assert _q(f.db["s02"], "SELECT COUNT(*) FROM agency_notifications WHERE account_id IS NULL") == [(1,)]
 

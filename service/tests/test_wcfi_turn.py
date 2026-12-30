@@ -5,6 +5,7 @@ import _harness  # MUST be first: binds temp DB
 
 _harness.bootstrap()
 
+import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 from collections import Counter  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
@@ -15,7 +16,7 @@ import llm_client  # noqa: E402
 import run_slot  # noqa: E402
 import automations.welcome_chatter_for_info as a05  # noqa: E402
 from automations import wcfi_decide  # noqa: E402
-from automation_executor import acquire_fan_lease, run_once  # noqa: E402
+from automation_executor import acquire_fan_lease, run_once, start_fan_cooldown  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Fan, FanLease, Message  # noqa: E402
 
@@ -215,6 +216,25 @@ async def case_no_id_quarantined():
     assert f.automation_paused_until > datetime.utcnow() + timedelta(days=6), f.automation_paused_until
     assert f.subscription_status == "expired", f.subscription_status
     assert await _lease(aid, fid) is None
+
+
+async def case_no_id_pause_never_shortens_a_longer_one():
+    aid, fid = "turn_noid_long", 7112
+    await _seed(aid, fid, [("in", "how badly?")])
+    loop, until = asyncio.get_running_loop(), []
+
+    async def chatter_pauses():
+        until.append(await start_fan_cooldown(aid, fid, cooldown_s=6 * 3600))
+
+    class _OF(FakeOF):
+        def send_message(self, chat_id, text, **kw) -> dict:
+            asyncio.run_coroutine_threadsafe(chatter_pauses(), loop).result(10)
+            return super().send_message(chat_id, text, **kw)
+    with _patched_llm("heyy what are you up to tonight?"):
+        out = await _turn(aid, fid, _OF(no_id=True))
+    assert out.kind == "no_id", out
+    f = await _fan(aid, fid)
+    assert f.automation_paused_until == until[0], (f.automation_paused_until, until)
 
 
 async def case_no_id_later_bubble_stops_and_records_first():

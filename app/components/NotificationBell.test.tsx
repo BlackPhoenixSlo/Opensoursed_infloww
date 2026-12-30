@@ -274,7 +274,7 @@ describe("NotificationBell (Messages Pro)", () => {
     await screen.findByText("No notifications.");
 
     act(() => { dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("message", "acc-1"); });
-    expect(pill("Tips")).toHaveTextContent("Tips2");
+    await waitFor(() => expect(pill("Tips")).toHaveTextContent("Tips2"));
     expect(pill("OnlyFans")).toHaveTextContent("OnlyFans3");
     expect(pill("Purchases")).toHaveTextContent("Purchases1");
     expect(relayPost).not.toHaveBeenCalled();
@@ -1067,7 +1067,7 @@ describe("NotificationBell (each Creator's box is its own)", () => {
     expect(screen.queryByTestId("bell-count")).toBeNull();
     ping("acc-1", "p1");
     if (variant === "topbar") expect(screen.getByTestId("bell-count")).toHaveTextContent("1");
-    else expect(screen.getByRole("button", { name: "Notifications 1" })).toBeInTheDocument();
+    else expect(await screen.findByRole("button", { name: "Notifications 1" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     if (variant === "messages-pro") {

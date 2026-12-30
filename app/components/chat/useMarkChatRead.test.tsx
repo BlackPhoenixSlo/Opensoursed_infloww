@@ -18,7 +18,7 @@ import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { patchChatListAfterSend } from "@/hooks/useSendMessage";
 import { MARK_MAX_AGE_MS, useMarkChatRead } from "./useMarkChatRead";
 import { createPressHold } from "./pressHold";
-import { accountInlineUrl, threadHeadPath } from "@/lib/bootPaths";
+import { accountInlineUrl, ROSTER_COUNTS_PATH, threadHeadPath } from "@/lib/bootPaths";
 import { inlineKey, resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean };
@@ -551,6 +551,22 @@ describe("useMarkChatRead", () => {
     renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await act(async () => {});
     expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+  });
+
+  it.each([
+    ["no list holds counts: the document's unread answer is dropped", false, true],
+    ["a mounted list is reading them: its inline answer stays", true, false],
+  ])("opening a chat while %s", async (_when, listReading, dropped) => {
+    resetInline();
+    seedInline({ [ROSTER_COUNTS_PATH]: Promise.resolve({ status: 200, body: "{}" }) });
+    const client = onlyFansClient();
+    const answer = listReading ? takeInline(ROSTER_COUNTS_PATH) : null;
+    if (listReading) void client.fetchQuery({ queryKey: ["roster-counts", "u1"], queryFn: () => new Promise(() => {}) });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await act(async () => {});
+    expect(await (answer ?? takeInline(ROSTER_COUNTS_PATH)) === null).toBe(dropped);
+    resetInline();
   });
 
   it.each([["served from the server's peek read", 1, true], ["read by the browser", 0, false]])("a read row whose fresh head was %s: OF mark-as-read fires %s time(s) over two opens", async (_how, fired, inlined) => {

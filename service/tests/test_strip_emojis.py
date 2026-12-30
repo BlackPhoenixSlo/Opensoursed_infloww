@@ -51,35 +51,32 @@ def case_api_roundtrip_keeps_strip_emojis_key():
 
 
 async def case_compose_gating_followup():
-    import llm_client
     from automations import send_followup
 
-    class _Res:
-        content = "hey babe 😏 been thinkin about u 🙈"
+    raw = "hey babe 😏 been thinkin about u 🙈"
+    async with get_session() as s:
+        if await s.get(Account, "se_compose_off") is None:
+            s.add(Account(id="se_compose_off"))
+        if await s.get(Account, "se_compose_on") is None:
+            s.add(Account(id="se_compose_on"))
+        s.add(AccountAiConfig(account_id="se_compose_off", style_config_json="{}"))
+        s.add(AccountAiConfig(account_id="se_compose_on",
+                              style_config_json='{"strip_emojis": true}'))
 
-    async def _fake_chat(*a, **k):
-        return _Res()
+    off = await send_followup._shape_followup_draft(
+        raw, account_id="se_compose_off", fan_id=0, fan_name="Jack", fan_lang="en",
+        strip_emoji_on=await load_strip_emojis("se_compose_off"), restrict_lang=None,
+        voice_blocks=(), banned_words=(), banned_mode="rephrase",
+    ) or ""
+    assert "😏" in off and "🙈" in off, off
 
-    orig = llm_client.chat
-    llm_client.chat = _fake_chat
-    try:
-        async with get_session() as s:
-            if await s.get(Account, "se_compose_off") is None:
-                s.add(Account(id="se_compose_off"))
-            if await s.get(Account, "se_compose_on") is None:
-                s.add(Account(id="se_compose_on"))
-            s.add(AccountAiConfig(account_id="se_compose_off", style_config_json="{}"))
-            s.add(AccountAiConfig(account_id="se_compose_on",
-                                  style_config_json='{"strip_emojis": true}'))
-
-        off = await send_followup.preview_compose("se_compose_off", test_name="Jack")
-        assert "😏" in off["text"] and "🙈" in off["text"], off
-
-        on = await send_followup.preview_compose("se_compose_on", test_name="Jack")
-        assert "😏" not in on["text"] and "🙈" not in on["text"], on
-        assert "babe" in on["text"], on
-    finally:
-        llm_client.chat = orig
+    on = await send_followup._shape_followup_draft(
+        raw, account_id="se_compose_on", fan_id=0, fan_name="Jack", fan_lang="en",
+        strip_emoji_on=await load_strip_emojis("se_compose_on"), restrict_lang=None,
+        voice_blocks=(), banned_words=(), banned_mode="rephrase",
+    ) or ""
+    assert "😏" not in on and "🙈" not in on, on
+    assert "babe" in on, on
 
 
 def case_live_proof_guardrail_wired_into_senders():

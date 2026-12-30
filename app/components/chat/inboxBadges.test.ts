@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { RosterCount } from "@/hooks/useRosterCounts";
+import type { RosterCount, TabKey } from "@/hooks/useRosterCounts";
+import { platformHonours } from "@/lib/chatFilters";
 import type { FreshnessValues } from "@/lib/creatorFreshness";
 import type { InboxModel } from "@/lib/splitInbox";
-import { badgeSource, inboxPicks, oweTotal, pendingIn } from "./inboxBadges";
+import { badgeSource, inboxPicks, oweTotal, tabTotals, pendingIn } from "./inboxBadges";
 
 type Slot = FreshnessValues["unread_total"];
 const slot = (n: number, amber: number | null): Slot => ({ n, at: 1, v: 1, grey: null, amber, amber_at: 1 });
@@ -54,14 +55,63 @@ describe("oweTotal", () => {
     b: count(0, 3),
   };
   const slots: Record<string, Slot> = { a: slot(0, 6), b: slot(0, null) };
-  it.each<[string, string[], Record<string, number>, Record<string, Slot>, number | null]>([
+  it.each<[string, string[], Record<string, number>, Record<string, Slot>, number]>([
     ["All inboxes: the slot's amber, else the route's DB count", ["a", "b"], {}, slots, 9],
     ["Inbox 2 picked on a: only its group", ["a"], { a: 2 }, slots, 2],
     ["picked a + whole b", ["a", "b"], { a: 1 }, slots, 7],
     ["no slots: the route", ["a"], {}, {}, 6],
-    ["a Creator with nothing known: null", ["a", "c"], {}, slots, null],
-    ["no Creators: null", [], {}, slots, null],
+    ["a Creator with nothing known: only it falls back to the loaded rows", ["a", "c"], {}, slots, 106],
+    ["a picked group nobody counted falls back", ["a", "b"], { a: 9 }, slots, 103],
+    ["no Creators: 0", [], {}, slots, 0],
   ])("%s", (_name, creators, picks, s, want) => {
-    expect(oweTotal(creators, picks, (aid) => s[aid], counts)).toBe(want);
+    expect(oweTotal(creators, picks, (aid) => s[aid], counts, (ids) => 100 * ids.size)).toBe(want);
+  });
+});
+
+describe("tabTotals", () => {
+  const t = (n: number) => ({ priority: n, who_tipped: 0, pinned: 0, unread_tips: 0 });
+  const counts: Record<string, RosterCount> = {
+    a: { ...count(0, 0), tabs: t(6), groups: { "1": { unread: 0, owe_reply: 0, tabs: t(4) }, "2": { unread: 0, owe_reply: 0, tabs: t(2) } } },
+    b: { ...count(0, 0), tabs: t(3) },
+    old: count(0, 0),
+  };
+  const rows = (ids: ReadonlySet<string> | null) => (ids ? 100 * ids.size : 1000);
+  it.each<[string, string[], Record<string, number>, string | null, boolean, number | undefined]>([
+    ["All inboxes, tab not open", ["a", "b"], {}, "all", true, 9],
+    ["Inbox 2 picked on a", ["a", "b"], { a: 2 }, null, false, 5],
+    ["open and read to its end: its own rows", ["a", "b"], {}, "priority", true, 1000],
+    ["open with more to load: the same count as before the tap", ["a", "b"], {}, "priority", false, 9],
+    ["open: only a Creator without counts takes its loaded rows", ["a", "old"], {}, "priority", false, 106],
+    ["closed: a Creator without counts adds nothing", ["a", "old"], {}, null, false, 6],
+    ["nobody counted: no number", ["old"], {}, null, false, undefined],
+  ])("%s", (_name, creators, picks, open, whole, want) => {
+    expect(tabTotals(creators, picks, counts, open, whole, rows, () => true).priority).toBe(want);
+  });
+
+  it.each<[string, string[], Record<string, number>, string | null, boolean, TabKey[] | undefined]>([
+    ["no Creator short: no marker", ["b"], {}, null, false, undefined],
+    ["one short Creator marks the sum", ["cut", "b"], {}, null, false, ["priority", "who_tipped", "pinned", "unread_tips"]],
+    ["its picked inbox is short too", ["cut"], { cut: 1 }, null, false, ["priority", "who_tipped", "pinned", "unread_tips"]],
+    ["the open tab with more to load stays short", ["cut"], {}, "priority", false, ["priority", "who_tipped", "pinned", "unread_tips"]],
+    ["the open tab read to its end is exact", ["cut", "b"], {}, "priority", true, ["who_tipped", "pinned", "unread_tips"]],
+  ])("short: %s", (_name, creators, picks, open, whole, want) => {
+    const cut = { ...counts, cut: { ...counts.a, tabs_short: true } };
+    expect(tabTotals(creators, picks, cut, open, whole, rows, () => true).short).toEqual(want);
+  });
+  it("a short Creator the tapped list skips marks nothing", () => {
+    const cut = { of: counts.a, fansly: { ...counts.b, tabs_short: true } };
+    expect(tabTotals(["of", "fansly"], {}, cut, null, false, rows, (aid) => aid === "of").short).toBeUndefined();
+  });
+
+  const mixed: Record<string, RosterCount> = {
+    of: { ...count(0, 0), tabs: { priority: 6, who_tipped: 5, pinned: 4, unread_tips: 3 } },
+    fansly: { ...count(0, 0), tabs: { priority: 30, who_tipped: 20, pinned: 10, unread_tips: 40 } },
+  };
+  const honours = (aid: string, tab: TabKey) => platformHonours(aid.startsWith("of") ? "onlyfans" : "fansly", tab, null);
+  it("counts only the Creators the tapped list reads", () => {
+    expect(tabTotals(["of", "fansly"], {}, mixed, null, false, rows, honours)).toEqual(mixed.of.tabs);
+  });
+  it("a Creator the open list skips adds no loaded rows when it has no counts", () => {
+    expect(tabTotals(["of", "fanslyUncounted"], {}, mixed, "priority", false, rows, honours).priority).toBe(6);
   });
 });

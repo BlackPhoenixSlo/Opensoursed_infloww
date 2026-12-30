@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 import anyio.from_thread
 
@@ -30,6 +31,7 @@ _STORYBOARD_FRAMES = 12
 _STORYBOARD_WIDTH = 400
 _STORYBOARD_BUILD_TIMEOUT_S = 30
 _storyboard_locks: dict[str, threading.Lock] = {}
+_storyboard_inflight: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Future[tuple[str, str | None]]] = {}
 _storyboard_locks_lock = threading.Lock()
 _storyboard_total_built: int = 0
 _storyboard_total_served: int = 0
@@ -133,7 +135,7 @@ def _storyboard_all_frames_present(h: str) -> bool:
 def _storyboard_download(
     request: Request, u: str, src_path: Path, session_id: str | None,
     media_id: int | None = None,
-) -> bool:
+) -> bool | None:
     global _storyboard_build_failures, _storyboard_total_cancelled, _storyboard_total_cancel_ignored
     # media_id makes a 403 re-sign that media and retry once: the browser's URL may be signed for the account's old proxy IP or be expired.
     cancel_event = _storyboard_register_session(session_id) if session_id else None
@@ -149,6 +151,9 @@ def _storyboard_download(
             log.warning("storyboard download non-2xx %d for %s", r.status_code, u[:120])
             _storyboard_build_failures += 1
             return False
+        if cancel_event is not None and cancel_event.is_set():
+            _storyboard_total_cancelled += 1
+            return None
         total_bytes = 0
         try:
             total_bytes = int(r.headers.get("content-length") or 0)
@@ -164,7 +169,7 @@ def _storyboard_download(
                         cancel_event.clear()
                     else:
                         _storyboard_total_cancelled += 1
-                        return False
+                        return None
                 if chunk:
                     f.write(chunk)
                     bytes_done += len(chunk)
@@ -263,6 +268,7 @@ def _ensure_storyboard_frame(
     *, hint_duration: float | None = None,
     session_id: str | None = None,
     media_id: int | None = None,
+    _cancelled: list[bool] | None = None,
 ) -> bool:
     global _storyboard_total_built, _storyboard_build_failures
     dest = _STORYBOARD_DIR / h
@@ -274,22 +280,19 @@ def _ensure_storyboard_frame(
     lock = _storyboard_lock_for(h)
     if not lock.acquire(timeout=_STORYBOARD_BUILD_TIMEOUT_S):
         return False
-    build_slot = False
     try:
         # Another caller may have produced the frame while we waited on the lock.
         if frame_path.is_file():
             return True
 
-        # Build slot taken INSIDE the per-video lock: waiters on the same video would reserve a core they never use.
-        if not admission.STORYBOARD_BUILD.enter(f"scrub h={h}"):
-            return False
-        build_slot = True
-
         dest.mkdir(parents=True, exist_ok=True)
         src_path = dest / "source.tmp"
 
         if not src_path.is_file():
-            if not _storyboard_download(request, u, src_path, session_id, media_id):
+            dl = _storyboard_download(request, u, src_path, session_id, media_id)
+            if not dl:
+                if dl is None and _cancelled is not None:
+                    _cancelled.append(True)
                 try: src_path.unlink(missing_ok=True)
                 except Exception: pass
                 return False
@@ -315,9 +318,56 @@ def _ensure_storyboard_frame(
         _storyboard_total_built += 1
         return frame_path.is_file()
     finally:
-        if build_slot:
-            admission.STORYBOARD_BUILD.exit()
         lock.release()
+
+
+async def _ensure_storyboard_frame_async(request: Request, u: str, h: str, i: int, **kw) -> bool:
+    frame_path = _storyboard_frame_path(h, i)
+    key = (loop := asyncio.get_running_loop(), h)
+    sid = kw.get("session_id")
+    attempts = rounds = 0
+    while attempts < 2 and rounds < 32:
+        rounds += 1
+        if frame_path.is_file():
+            return True
+        if (existing := _storyboard_inflight.get(key)) is not None:
+            try:
+                outcome, cancelled_sid = await asyncio.wait_for(asyncio.shield(existing), _STORYBOARD_BUILD_TIMEOUT_S)
+            except TimeoutError:
+                return False
+            if frame_path.is_file():
+                return True
+            if outcome == "cancelled":
+                if sid and sid == cancelled_sid:
+                    return False
+                continue
+            if outcome != "retry":
+                return False
+            attempts += 1
+            continue
+        fut = _storyboard_inflight[key] = loop.create_future()
+        outcome, cancelled_sid, entered = "retry", None, False
+        cancelled: list[bool] = []
+        try:
+            entered = await admission.STORYBOARD_BUILD.enter_async(f"scrub h={h}")
+            ok = entered and await run_in_threadpool(
+                _ensure_storyboard_frame, request, u, h, i, _cancelled=cancelled, **kw,
+            )
+            if ok:
+                outcome = "done"
+            elif cancelled:
+                outcome, cancelled_sid = "cancelled", sid
+            else:
+                outcome = "failed"
+            return ok
+        finally:
+            if entered:
+                admission.STORYBOARD_BUILD.exit()
+            if _storyboard_inflight.get(key) is fut:
+                del _storyboard_inflight[key]
+            if not fut.done():
+                fut.set_result((outcome, cancelled_sid))
+    return frame_path.is_file()
 
 
 def _check_cdn_url(u: str) -> None:
@@ -331,7 +381,7 @@ def _check_cdn_url(u: str) -> None:
 
 
 @router.get("/img/scrub")
-def proxy_image_scrub(
+async def proxy_image_scrub(
     request: Request,
     u: str = Query(..., description="Signed OF video URL (.mp4)"),
     i: int = Query(..., ge=0, lt=_STORYBOARD_FRAMES, description="Frame index 0..11"),
@@ -344,7 +394,7 @@ def proxy_image_scrub(
     _check_cdn_url(u)
 
     h = _video_path_hash(u)
-    ok = _ensure_storyboard_frame(request, u, h, i, hint_duration=dur, session_id=sid, media_id=media_id)
+    ok = await _ensure_storyboard_frame_async(request, u, h, i, hint_duration=dur, session_id=sid, media_id=media_id)
     if not ok:
         raise HTTPException(status_code=502, detail="storyboard build failed")
     frame_path = _storyboard_frame_path(h, i)
@@ -369,7 +419,7 @@ def proxy_image_scrub(
 
 
 @router.post("/img/scrub/cancel")
-def cancel_storyboard_build(
+async def cancel_storyboard_build(
     u: str = Query(..., description="Signed OF video URL whose in-flight storyboard build should be cancelled"),
     sid: str | None = Query(None, description="Per-hover session id from the matching /img/scrub request. Cancellation is scoped to this session — a missing or unknown sid is a no-op (intentional: stale cancels from a previous hover must not abort fresh builds for the same video)."),
 ):
@@ -404,6 +454,7 @@ def admin_storyboard_stats() -> dict:
         "total_built": _storyboard_total_built,
         "total_served": _storyboard_total_served,
         "build_failures": _storyboard_build_failures,
+        "inflight": len(_storyboard_inflight),
         "total_cancelled": _storyboard_total_cancelled,
         "total_cancel_ignored": _storyboard_total_cancel_ignored,
         "cancel_keep_threshold": _STORYBOARD_CANCEL_KEEP_THRESHOLD,

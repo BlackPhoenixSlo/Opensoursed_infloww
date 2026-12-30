@@ -7,6 +7,7 @@ import { type Tile } from "@/components/vault/vaultManageActions";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { fmtDuration } from "@/lib/format";
+import { thumbWidth, withThumbParams } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,7 @@ const VaultMediaTable = memo(function VaultMediaTable({
         <tbody>
           {items.map((m) => {
             const thumb = thumbs.tile(m);
+            const thumbSrc = thumb.src ? withThumbParams(thumb.src, thumbWidth(40), "cover") : "";
             const dur = fmtDuration(m.duration);
             const stats = statsByMedia?.[String(m.id)];
             const saved = (m as Tile)._ai?.suggested_caption;
@@ -85,10 +87,10 @@ const VaultMediaTable = memo(function VaultMediaTable({
                 )}
                 <td className="py-1.5 px-2 align-middle">
                   <div className="w-10 h-10 rounded overflow-hidden bg-bg-elev-1 border border-border grid place-items-center shrink-0">
-                    {thumb.src ? (
+                    {thumbSrc ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={thumb.src}
+                        src={thumbSrc}
                         alt=""
                         aria-hidden
                         loading="lazy"

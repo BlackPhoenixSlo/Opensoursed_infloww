@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { revokePreviews } from "@/lib/blobPreviews";
 import { bareType, voiceFile } from "@/lib/voiceFile";
@@ -214,14 +214,17 @@ export function useComposerUploads(
     return handed;
   }, [chips]);
 
-  return {
+  const uploading = chips.some((c) => c.status === "uploading");
+  const failed = chips.some((c) => c.status === "failed");
+
+  return useMemo(() => ({
     chips,
-    uploading: chips.some((c) => c.status === "uploading"),
-    failed: chips.some((c) => c.status === "failed"),
+    uploading,
+    failed,
     add,
     retry,
     remove,
     clear,
     handOff,
-  };
+  }), [chips, uploading, failed, add, retry, remove, clear, handOff]);
 }

@@ -30,14 +30,16 @@ _FANVUE_WEBHOOK_RETAIN_S = int(os.environ.get("FANVUE_WEBHOOK_EVENTS_RETAIN_S", 
 _ERRORS_RETAIN_S = int(os.environ.get("ERRORS_RETAIN_S", str(30 * 24 * 60 * 60)))
 _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.cents') IS NOT NULL"
                " THEN json_object('chat_tease', json_object('cents', json_extract({c}, '$.chat_tease.cents'))) END")
-_FULL_AI_JSON_NULL = (
-    f"UPDATE ai_decisions SET jev_json = NULL, reply_json = {_TEASE_KEEP.format(c='reply_json')} WHERE id IN ("
-    " SELECT d.id FROM ai_decisions d WHERE d.id > :last AND d.mode != 'test' AND d.created_at < :cutoff"
+_FULL_AI_JSON_SELECT = (
+    "SELECT d.id FROM ai_decisions d WHERE d.id > :last AND d.mode != 'test' AND d.created_at < :cutoff"
     " AND d.status != 'sending'"
     f" AND (d.jev_json IS NOT NULL OR d.reply_json IS NOT {_TEASE_KEEP.format(c='d.reply_json')})"
     " AND EXISTS (SELECT 1 FROM ai_decisions n WHERE n.account_id = d.account_id AND n.fan_id = d.fan_id"
     " AND n.mode = d.mode AND (n.created_at, n.id) > (d.created_at, d.id))"
-    " ORDER BY d.id LIMIT :batch) RETURNING id")
+    " ORDER BY d.id LIMIT :batch")
+_FULL_AI_JSON_NULL = (
+    f"UPDATE ai_decisions SET jev_json = NULL, reply_json = {_TEASE_KEEP.format(c='reply_json')} WHERE id IN ("
+    f" {_FULL_AI_JSON_SELECT}) RETURNING id")
 _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 60 * 60)))
 
 
@@ -77,10 +79,13 @@ async def evict_audit_logs_once() -> dict[str, int]:
             subq = subq.where(extra)
         if order_by:
             subq = subq.order_by(*order_by)
+        any_stmt = subq.limit(1)
         stmt = sa_delete(model).where(pk.in_(subq.limit(batch)))
         total = 0
         while True:
             async with get_session() as s:
+                if (await s.execute(any_stmt)).first() is None:
+                    break
                 res = await s.execute(stmt)
                 await s.commit()
                 n = int(res.rowcount or 0)
@@ -126,8 +131,12 @@ async def _null_full_ai_json(cutoff: datetime) -> int:
     total, batch = 0, max(1, _FULL_AI_JSON_BATCH)
     # SQLAlchemy's SQLite DateTime text, so the bound cutoff compares as the stored column does.
     params = {"cutoff": cutoff.strftime("%Y-%m-%d %H:%M:%S.%f"), "batch": batch, "last": 0}
+    any_params = {**params, "batch": 1}
     while True:
         async with get_session() as s:
+            any_params["last"] = params["last"]
+            if (await s.execute(text(_FULL_AI_JSON_SELECT), any_params)).first() is None:
+                return total
             ids = (await s.execute(text(_FULL_AI_JSON_NULL), params)).scalars().all()
             await s.commit()
         total += len(ids)
@@ -279,6 +288,11 @@ async def prune_event_inbox_once(
     async with engine.connect() as conn:
         await conn.execution_options(isolation_level="AUTOCOMMIT")
         while True:
+            if (await conn.exec_driver_sql(
+                f"SELECT 1 FROM event_inbox WHERE {_PRUNABLE} ORDER BY received_at ASC LIMIT 1",
+                (cutoff, keep),
+            )).first() is None:
+                break
             res = await conn.exec_driver_sql(
                 "DELETE FROM event_inbox WHERE rowid IN "
                 f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "

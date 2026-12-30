@@ -21,9 +21,9 @@ from comment_lang import (
     REGULAR_MODES,
     ROOT,
     PyContext,
+    _analyze_tree,
     _build_py_context,
     _facts,
-    _facts_from_tree,
     _first_line,
     _keeps_doc,
     _maybe_py,
@@ -45,7 +45,6 @@ from comment_lang import (
     read_text,
     sh_scan,
     tracked,
-    tree_facts,
 )
 
 _CACHE_VER = "v2"
@@ -290,8 +289,7 @@ def _py_blob_worker(item: tuple[str, str]):
         if "\r" in body.replace("\r\n", ""):
             raise ValueError("bare CR line endings")
         tree = ast.parse(body)
-        tf = tree_facts(tree)
-        facts = _facts_from_tree(tree, tf)
+        tf, facts = _analyze_tree(tree, need_facts=True)
         docs = []
         doc_keys: set[str] = set()
         owner_list = list(owners(tree))
@@ -314,12 +312,13 @@ def _py_blob_worker(item: tuple[str, str]):
                     else:
                         checks.append([key, "f", n.name])
         comment_lines: set[int] = set()
-        for tok in tokenize.generate_tokens(io.StringIO(body).readline):
-            if tok.type != tokenize.COMMENT:
-                continue
-            (l, _), (el, _) = tok.start, tok.end
-            if not py_comment_allowed(l, tok.string):
-                comment_lines.update(range(l, el + 1))
+        if "#" in body:
+            for tok in tokenize.generate_tokens(io.StringIO(body).readline):
+                if tok.type != tokenize.COMMENT:
+                    continue
+                (l, _), (el, _) = tok.start, tok.end
+                if not py_comment_allowed(l, tok.string):
+                    comment_lines.update(range(l, el + 1))
         entry = {
             "f": _facts_to_json(facts),
             "c": sorted(comment_lines),
@@ -393,7 +392,9 @@ def _tree_py_hashes(rev: str) -> dict[str, str]:
     return out
 
 
-def _resolve_py_entries_rev(blob_to_text, hashes: dict[str, str], cache: ScanCache) -> tuple[dict[str, dict], dict[str, str]]:
+def _resolve_py_entries_rev(blob_to_text, hashes: dict[str, str], cache: ScanCache,
+                            pending: list[tuple[str, str, dict | list]] | None = None
+                            ) -> tuple[dict[str, dict], dict[str, str]]:
     entries: dict[str, dict] = {}
     errors: dict[str, str] = {}
     missing_blobs: dict[str, str] = {}
@@ -413,12 +414,17 @@ def _resolve_py_entries_rev(blob_to_text, hashes: dict[str, str], cache: ScanCac
             else:
                 entries[h] = entry
                 new_rows.append(("py", h, entry))
-        cache.put_many(new_rows)
+        if pending is not None:
+            pending.extend(new_rows)
+        else:
+            cache.put_many(new_rows)
     return entries, errors
 
 
 def _resolve_py_entries_work(py_paths: list[str], hashes: dict[str, str], texts: dict[str, str],
-                             cache: ScanCache) -> tuple[dict[str, dict], dict[str, str]]:
+                             cache: ScanCache,
+                             pending: list[tuple[str, str, dict | list]] | None = None
+                             ) -> tuple[dict[str, dict], dict[str, str]]:
     entries: dict[str, dict] = {}
     errors: dict[str, str] = {}
     missing_work: dict[str, str] = {}
@@ -446,13 +452,18 @@ def _resolve_py_entries_work(py_paths: list[str], hashes: dict[str, str], texts:
             else:
                 entries[h] = entry
                 new_rows.append(("py", h, entry))
-        cache.put_many(new_rows)
+        if pending is not None:
+            pending.extend(new_rows)
+        else:
+            cache.put_many(new_rows)
     return entries, errors
 
 
 def py_context_cached(rev: str | None, cache: ScanCache, *, untracked: bool = False,
                       pre_hashes: dict[str, str] | None = None,
-                      pre_texts: dict[str, str] | None = None) -> tuple[PyContext, dict[str, dict], dict[str, str]]:
+                      pre_texts: dict[str, str] | None = None,
+                      pending: list[tuple[str, str, dict | list]] | None = None
+                      ) -> tuple[PyContext, dict[str, dict], dict[str, str]]:
     if rev is None:
         py_paths = [p for p in tracked(untracked=untracked) if _maybe_py(p) and "\n" not in p]
         if pre_hashes is not None and pre_texts is not None and all(p in pre_hashes for p in py_paths):
@@ -462,7 +473,7 @@ def py_context_cached(rev: str | None, cache: ScanCache, *, untracked: bool = Fa
             hashes, texts = working_hashes(py_paths)
         py_only_paths = [p for p in py_paths
                          if p.endswith(".py") or lang_of(p, texts[p] if p in texts else _first_line(p)) == "py"]
-        entries, blob_errs = _resolve_py_entries_work(py_only_paths, hashes, texts, cache)
+        entries, blob_errs = _resolve_py_entries_work(py_only_paths, hashes, texts, cache, pending=pending)
         facts = [_facts_from_json(entries[hashes[p]]["f"]) if hashes[p] in entries
                  else _facts(texts[p] if p in texts else read_text(p))
                  for p in py_only_paths]
@@ -493,7 +504,7 @@ def py_context_cached(rev: str | None, cache: ScanCache, *, untracked: bool = Fa
             out[h] = t
         return out
 
-    entries, blob_errs = _resolve_py_entries_rev(load_rev, py_only, cache)
+    entries, blob_errs = _resolve_py_entries_rev(load_rev, py_only, cache, pending=pending)
     facts = [_facts_from_json(entries[h]["f"]) if h in entries
              else _facts(fetched_rev[h])
              for p, h in py_only.items()]
@@ -539,30 +550,26 @@ def count_paths_cached(paths: list[str], cache: ScanCache, *, rev: str | None = 
         elif rev is None:
             errors[p] = "not a py/sh/js source"
 
-    lines_by_file: dict[str, list[int]] = {}
-    has_py = any(lang == "py" for lang in langs.values())
-    py_entries: dict[str, dict] = {}
-    py_blob_errs: dict[str, str] = {}
-    ctx = PyContext()
-    if has_py:
-        ctx, py_entries, py_blob_errs = py_context_cached(
-            rev, cache, untracked=True, pre_hashes=hashes if rev is None else None,
-            pre_texts=texts if rev is None else None)
-        ctx = PyContext(ctx.doc_names, ctx.model_names, ctx.endpoint_names, False,
-                        ctx.src_names, ctx.all_src, ctx.doc_modules)
+    def _ensure_loaded(ps: list[str]) -> None:
+        if rev is not None:
+            need = [p for p in ps if p not in texts]
+            if need:
+                texts.update(blobs(rev, need))
+            return
+        for p in ps:
+            if p not in texts:
+                actual_h, text = _read_hashed(p)
+                hashes[p] = actual_h
+                texts[p] = text
 
-    miss_py_paths: list[str] = []
+    lines_by_file: dict[str, list[int]] = {}
+    py_paths_in_req: list[str] = []
     miss_sh_paths: list[str] = []
     miss_js: dict[str, str] = {}
     for p, lang in langs.items():
         h = hashes[p]
         if lang == "py":
-            if h in py_entries:
-                lines_by_file[p] = py_lines_from_entry(p, py_entries[h], ctx)
-            elif h in py_blob_errs:
-                errors[p] = py_blob_errs[h]
-            else:
-                miss_py_paths.append(p)
+            py_paths_in_req.append(p)
         elif lang == "sh":
             hit = cache.get("sh", h)
             if hit is not None:
@@ -577,50 +584,10 @@ def count_paths_cached(paths: list[str], cache: ScanCache, *, rev: str | None = 
             else:
                 miss_js[p] = kind
 
-    def _ensure_loaded(ps: list[str]) -> None:
-        if rev is not None:
-            need = [p for p in ps if p not in texts]
-            if need:
-                texts.update(blobs(rev, need))
-            return
-        for p in ps:
-            if p not in texts:
-                actual_h, text = _read_hashed(p)
-                hashes[p] = actual_h
-                texts[p] = text
-
-    if miss_py_paths:
-        _ensure_loaded(miss_py_paths)
-        to_scan_py: dict[str, str] = {}
-        for p in miss_py_paths:
-            h = hashes[p]
-            if h in py_entries or h in py_blob_errs:
-                continue
-            hit = cache.get("py", h)
-            if hit is not None:
-                py_entries[h] = hit
-            else:
-                to_scan_py.setdefault(h, texts[p])
-        if to_scan_py:
-            new_rows: list[tuple[str, str, dict | list]] = []
-            for h, entry, err in pmap(_py_blob_worker, list(to_scan_py.items())):
-                if err:
-                    py_blob_errs[h] = err
-                else:
-                    py_entries[h] = entry
-                    new_rows.append(("py", h, entry))
-            cache.put_many(new_rows)
-        for p in miss_py_paths:
-            h = hashes[p]
-            if h in py_entries:
-                lines_by_file[p] = py_lines_from_entry(p, py_entries[h], ctx)
-            else:
-                errors[p] = py_blob_errs[h]
-
-    new_cache: list[tuple[str, str, dict | list]] = []
+    sh_scan_list: list[tuple[str, str, str]] = []
+    js_scan_dict: dict[str, str] = {}
     if miss_sh_paths or miss_js:
         _ensure_loaded(miss_sh_paths + list(miss_js))
-        sh_scan_list: list[tuple[str, str, str]] = []
         for p in miss_sh_paths:
             h = hashes[p]
             hit = cache.get("sh", h)
@@ -628,7 +595,6 @@ def count_paths_cached(paths: list[str], cache: ScanCache, *, rev: str | None = 
                 lines_by_file[p] = hit
             else:
                 sh_scan_list.append((p, h, texts[p]))
-        js_scan_dict: dict[str, str] = {}
         for p, kind in miss_js.items():
             h = hashes[p]
             hit = cache.get(kind, h)
@@ -637,32 +603,81 @@ def count_paths_cached(paths: list[str], cache: ScanCache, *, rev: str | None = 
             else:
                 js_scan_dict[p] = texts[p]
 
-        js_items = list(js_scan_dict.items())
-        with ThreadPoolExecutor(_workers()) as tp:
-            batches = [dict(js_items[i:i + 300]) for i in range(0, len(js_items), 300)]
-            futs = [tp.submit(js_run, b, "count") for b in batches]
-            sh_res = pmap(_sh_blob_worker, sh_scan_list) if sh_scan_list else []
-            for b, f in zip(batches, futs):
-                try:
-                    out = f.result()
-                except Exception as ex:
-                    out = {p: {"error": f"{type(ex).__name__}: {str(ex)[:300]}"} for p in b}
-                for p in b:
-                    out.setdefault(p, {"error": "no result from comment_tools.mjs"})
-                for p, e in out.items():
-                    if e.get("error"):
-                        errors[p] = e["error"]
+    new_cache: list[tuple[str, str, dict | list]] = []
+    js_items = list(js_scan_dict.items())
+    workers = _workers()
+    n_js_batches = min(workers, 8, max(1, (len(js_items) + 299) // 300)) if js_items else 0
+    batches = [dict(js_items[i::n_js_batches]) for i in range(n_js_batches)] if n_js_batches else []
+
+    py_entries: dict[str, dict] = {}
+    py_blob_errs: dict[str, str] = {}
+    ctx = PyContext()
+    sh_res = []
+    with ThreadPoolExecutor(max(1, n_js_batches)) as tp:
+        js_futs = [tp.submit(js_run, b, "count") for b in batches]
+        if py_paths_in_req:
+            ctx, py_entries, py_blob_errs = py_context_cached(
+                rev, cache, untracked=True, pre_hashes=hashes if rev is None else None,
+                pre_texts=texts if rev is None else None, pending=new_cache)
+            ctx = PyContext(ctx.doc_names, ctx.model_names, ctx.endpoint_names, False,
+                            ctx.src_names, ctx.all_src, ctx.doc_modules)
+            miss_py_paths: list[str] = []
+            for p in py_paths_in_req:
+                h = hashes[p]
+                if h in py_entries:
+                    lines_by_file[p] = py_lines_from_entry(p, py_entries[h], ctx)
+                elif h in py_blob_errs:
+                    errors[p] = py_blob_errs[h]
+                else:
+                    miss_py_paths.append(p)
+            if miss_py_paths:
+                _ensure_loaded(miss_py_paths)
+                to_scan_py: dict[str, str] = {}
+                for p in miss_py_paths:
+                    h = hashes[p]
+                    if h in py_entries or h in py_blob_errs:
+                        continue
+                    hit = cache.get("py", h)
+                    if hit is not None:
+                        py_entries[h] = hit
                     else:
-                        ls = js_scan_entry(e).lines
-                        lines_by_file[p] = ls
-                        new_cache.append((miss_js[p], hashes[p], ls))
+                        to_scan_py.setdefault(h, texts[p])
+                if to_scan_py:
+                    for h, entry, err in pmap(_py_blob_worker, list(to_scan_py.items())):
+                        if err:
+                            py_blob_errs[h] = err
+                        else:
+                            py_entries[h] = entry
+                            new_cache.append(("py", h, entry))
+                for p in miss_py_paths:
+                    h = hashes[p]
+                    if h in py_entries:
+                        lines_by_file[p] = py_lines_from_entry(p, py_entries[h], ctx)
+                    else:
+                        errors[p] = py_blob_errs[h]
+        if sh_scan_list:
+            sh_res = pmap(_sh_blob_worker, sh_scan_list)
+        for b, f in zip(batches, js_futs):
+            try:
+                out = f.result()
+            except Exception as ex:
+                out = {p: {"error": f"{type(ex).__name__}: {str(ex)[:300]}"} for p in b}
+            for p in b:
+                out.setdefault(p, {"error": "no result from comment_tools.mjs"})
+            for p, e in out.items():
+                if e.get("error"):
+                    errors[p] = e["error"]
+                else:
+                    ls = js_scan_entry(e).lines
+                    lines_by_file[p] = ls
+                    new_cache.append((miss_js[p], hashes[p], ls))
         for p, h, ls, err in sh_res:
             if err:
                 errors[p] = err
             else:
                 lines_by_file[p] = ls
                 new_cache.append(("sh", h, ls))
-        cache.put_many(new_cache)
+    cache.put_many(new_cache)
 
     ordered = {p: lines_by_file[p] for p in sorted(lines_by_file)}
     return {p: len(ls) for p, ls in ordered.items()}, ordered, errors

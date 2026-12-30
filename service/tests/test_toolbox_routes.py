@@ -97,8 +97,8 @@ def case_schema_rules() -> None:
     names = [t.name for t in td.TOOLS]
     assert len(names) == len(set(names)), names
     for t in td.TOOLS:
-        assert td.NAME_RE.fullmatch(t.name), t.name
-        assert t.description.strip() and t.method in td.METHODS, t.name
+        assert re.fullmatch(r"[a-z0-9_]{1,64}", t.name), t.name
+        assert t.description.strip() and t.method in ("GET", "POST", "PUT", "PATCH", "DELETE"), t.name
         assert t.effect in ("read", "write", "send"), t.name
         if t.method == "GET":
             assert t.effect == "read", f"{t.name}: GET must be read"

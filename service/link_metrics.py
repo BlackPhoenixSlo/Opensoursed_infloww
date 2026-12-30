@@ -165,8 +165,7 @@ Link = tuple[int, int, "int | None"]
 
 
 # One walk at a time under the account's walk lock, shared with of_tracking_api, so tracking-link and trial/promo walks never hit OF at once.
-async def refresh(account_id: str, kind: str, links: list[Link]) -> dict[str, int]:
-    walked = checked = 0
+async def refresh(account_id: str, kind: str, links: list[Link]) -> None:
     async with walk_lock(account_id):
         async with get_session() as s:
             metas = {m.of_id: m for m in (await s.execute(select(LinkMeta).where(
@@ -184,7 +183,6 @@ async def refresh(account_id: str, kind: str, links: list[Link]) -> dict[str, in
                     client = await asyncio.to_thread(ax._make_client, account_id)
                 fans = await asyncio.to_thread(walk, client, kind, of_id, count)
                 await _store_walk(account_id, kind, of_id, fans, count, campaign_id)
-                walked += 1
             await sync_lists(account_id, kind, client, {of_id: count for of_id, count, _c in links})
         except asyncio.CancelledError:
             cancelled = True
@@ -202,8 +200,6 @@ async def refresh(account_id: str, kind: str, links: list[Link]) -> dict[str, in
                         m.checked_at = now
                         if camp.get(of_id) is not None:
                             m.campaign_id = camp[of_id]
-                        checked += 1
-    return {"walked": walked, "checked": checked}
 
 
 async def _refresh_task(account_id: str, kind: str, links: list[Link]) -> None:

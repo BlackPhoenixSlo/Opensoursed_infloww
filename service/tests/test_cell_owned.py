@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import asyncio  # noqa: E402
 import contextlib  # noqa: E402
@@ -289,12 +290,14 @@ def case_running_relays_on_one_db_copy() -> None:
                 with contextlib.closing(sqlite3.connect(_harness.DB_PATH)) as src, \
                         contextlib.closing(sqlite3.connect(db)) as dst:
                     src.backup(dst)
-                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"),
-                       "TMPDIR": str(work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "",
-                       "ALLOW_ANONYMOUS_ADMIN": "1", "DATABASE_URL": f"sqlite+aiosqlite:///{db}",
-                       "CHATTERLY_DB_URL": f"sqlite:///{db}", "SESSION_SECRET": "cell-owned-session",
-                       "CHATTER_SESSION_SECRET": "cell-owned-chatter", "ADMIN_PASSWORD": "cell-owned-admin",
-                       "VAPID_KEY_FILE": str(work / "vapid.pem")}
+                env = _relay_boot.inherit_env({
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work / "home"),
+                    "TMPDIR": str(work), "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "",
+                    "ALLOW_ANONYMOUS_ADMIN": "1", "DATABASE_URL": f"sqlite+aiosqlite:///{db}",
+                    "CHATTERLY_DB_URL": f"sqlite:///{db}", "SESSION_SECRET": "cell-owned-session",
+                    "CHATTER_SESSION_SECRET": "cell-owned-chatter", "ADMIN_PASSWORD": "cell-owned-admin",
+                    "VAPID_KEY_FILE": str(work / "vapid.pem"),
+                })
                 if sid != "main":
                     env |= {**_CELL_ENV, "OI_CELL_ID": sid,
                             "OI_ACCOUNTS": ",".join(f"onlyfans:{a}" for a in CELLS[sid])}
@@ -315,7 +318,7 @@ def case_running_relays_on_one_db_copy() -> None:
                     except OSError:
                         pass
                     assert time.monotonic() < deadline, "relay never answered /livez"
-                    time.sleep(0.5)
+                    time.sleep(0.03)
 
             def read(port):
                 def j(path):

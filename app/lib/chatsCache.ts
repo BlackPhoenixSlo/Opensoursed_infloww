@@ -1,4 +1,4 @@
-import { replaceEqualDeep, type InfiniteData, type QueryClient, type QueryState } from "@tanstack/react-query";
+import { replaceEqualDeep, type InfiniteData, type Query, type QueryClient, type QueryState } from "@tanstack/react-query";
 
 import { CHAT_AUTO_PAGES_MAX } from "@/hooks/chatListLoadMore";
 import type { ChatListFilter } from "@/lib/chatFilters";
@@ -92,8 +92,8 @@ export function bumpChatPages(
     return pages.map((p, i) =>
       hit.has(i) ? { ...p, rows: p.rows.map((c) => (c === existing ? row : c)) } : p);
   }
-  const stripped = pages.map((p, i) =>
-    hit.has(i) ? { ...p, rows: p.rows.filter((c) => !isRow(c)) } : p);
+  const stripped = hit.size ? pages.map((p, i) =>
+    hit.has(i) ? { ...p, rows: p.rows.filter((c) => !isRow(c)) } : p) : pages;
   const [first, ...rest] = stripped;
   return [{ ...first, rows: [row, ...first.rows] }, ...rest];
 }
@@ -469,15 +469,33 @@ export type ChatsPatch = (data: ChatPages, ctx: { key: readonly unknown[]; obser
 
 interface ChatsFact { accountId: string; seq: number; patch: ChatsPatch }
 
+interface JournalBuf { head: number; items: ChatsFact[] }
+
 // Longer than any chat-list read (a Refresh walks pages one by one).
 export const JOURNAL_MS = 10 * 60_000;
 const JOURNAL_MAX = 1_000;
-const journals = new WeakMap<QueryClient, ChatsFact[]>();
+const journals = new WeakMap<QueryClient, JournalBuf>();
+const chatQueryIndexes = new WeakMap<QueryClient, Set<Query>>();
 const seen = new WeakMap<object, number>();
 const pendingChatBatches = new WeakMap<QueryClient, Map<string, { key: readonly unknown[]; data: ChatPages }>>();
 const activeBatchClients = new Set<QueryClient>();
 let batchFlusherBound = false;
 let lastSeq = 0;
+
+export function cachedChatsQueries(qc: QueryClient): ReadonlySet<Query> {
+  let set = chatQueryIndexes.get(qc);
+  if (!set) {
+    const cache = qc.getQueryCache();
+    set = new Set(cache.findAll({ queryKey: ["chats"] }));
+    chatQueryIndexes.set(qc, set);
+    cache.subscribe((ev) => {
+      if (ev.query.queryKey[0] !== "chats") return;
+      if (ev.type === "added") set!.add(ev.query);
+      else if (ev.type === "removed") set!.delete(ev.query);
+    });
+  }
+  return set;
+}
 
 function flushPendingChatBatches(): void {
   if (!activeBatchClients.size) return;
@@ -510,9 +528,16 @@ export function localSeq(): number {
 // Every live chats write goes here: the journal replays in order, so it must hold them all.
 export function patchChatCaches(qc: QueryClient, accountId: string, patch: ChatsPatch): void {
   const floor = Date.now() - JOURNAL_MS;
-  const journal = (journals.get(qc) ?? []).filter((f) => f.seq > floor).slice(-(JOURNAL_MAX - 1));
-  journal.push({ accountId, seq: localSeq(), patch });
-  journals.set(qc, journal);
+  let buf = journals.get(qc);
+  if (!buf) journals.set(qc, (buf = { head: 0, items: [] }));
+  while (buf.head < buf.items.length && buf.items[buf.head].seq <= floor) buf.head += 1;
+  const excess = buf.items.length - buf.head - (JOURNAL_MAX - 1);
+  if (excess > 0) buf.head += excess;
+  if (buf.head >= 256 && buf.head * 2 >= buf.items.length) {
+    buf.items = buf.items.slice(buf.head);
+    buf.head = 0;
+  }
+  buf.items.push({ accountId, seq: localSeq(), patch });
   const batching = !!eventBus?.inBatch?.();
   let pending = pendingChatBatches.get(qc);
   if (batching && !pending) {
@@ -523,7 +548,7 @@ export function patchChatCaches(qc: QueryClient, accountId: string, patch: Chats
     batchFlusherBound = true;
     eventBus.onBatchEnd(flushPendingChatBatches);
   }
-  for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
+  for (const q of cachedChatsQueries(qc)) {
     if (!keyHoldsAccount(decodeChatsKey(q.queryKey), accountId)) continue;
     const data = (pending?.get(q.queryHash)?.data ?? q.state.data) as ChatPages | undefined;
     if (!data?.pages?.length) continue;
@@ -545,7 +570,13 @@ function replayJournal(qc: QueryClient, key: readonly unknown[], next: unknown):
   const k = decodeChatsKey(key);
   const since = data.pages.map((p) => seen.get(p) ?? (p as StampedPage).askedSeq ?? -Infinity);
   const floor = Math.max(Math.min(...since), Date.now() - JOURNAL_MS);
-  const facts = (journals.get(qc) ?? []).filter((f) => f.seq > floor && keyHoldsAccount(k, f.accountId));
+  const buf = journals.get(qc);
+  if (!buf) return next;
+  const facts: ChatsFact[] = [];
+  for (let i = buf.head; i < buf.items.length; i++) {
+    const f = buf.items[i];
+    if (f.seq > floor && keyHoldsAccount(k, f.accountId)) facts.push(f);
+  }
   if (!facts.length) return next;
   const pages = data.pages.slice();
   const ctx = { key, observed: (qc.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() ?? 0) > 0, replay: true };

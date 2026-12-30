@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { chatDraftKey, readChatDraft } from "@/lib/chatDrafts";
 import type { FanId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { perfBeforeUnload, perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { useRelayUpdating } from "@/lib/relayUpdating";
 import type { SendInput } from "@/lib/sendStash";
@@ -13,13 +14,18 @@ import {
 
 import { readScriptCursorFor } from "./useScriptCursor";
 
+export const EPISODE_CHATS_MAX = 200;
 const chats = new Map<string, [string, FanId]>();
+registerIdentityReset(() => chats.clear());
 const chatOf = (accountId: string | null, fanId: FanId | null): string => {
   if (!accountId || fanId == null) return "";
   const key = chatDraftKey(accountId, fanId);
+  chats.delete(key);
   chats.set(key, [accountId, fanId]);
+  if (chats.size > EPISODE_CHATS_MAX) chats.delete(chats.keys().next().value as string);
   return key;
 };
+export const episodeChatCount = (): number => chats.size;
 const saved = (chat: string): Snap => {
   const [accountId, fanId] = chats.get(chat) ?? [null, null];
   return snapOf({ text: readChatDraft(accountId, fanId) }, chat, readScriptCursorFor(accountId, fanId));

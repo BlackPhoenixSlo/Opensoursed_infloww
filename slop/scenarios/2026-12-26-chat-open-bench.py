@@ -636,6 +636,9 @@ async def run(ctx) -> None:
         chats[target["account_id"]].remove(row)
         chats[target["account_id"]].insert(0, row)
 
+    for rows in chats.values():
+        for row in rows:
+            row["countPinnedMessages"] = 0
     fake.chats.update(chats)
     fake.messages.update(msgs)
     assets = dict(data["assets"])

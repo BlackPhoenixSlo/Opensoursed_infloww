@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 
 import { richFromEditor, type ComposerDraft } from "./composerDraft";
 import { sameTextSignal, textSignal, type ComposerTextSignal } from "./composerSignal";
+import { activeSlashQuery, initialSlash, slashReducer, type SlashAction } from "./composerSlash";
 import { insertAtCursor } from "./EmojiPickerButton";
 import { SensitiveWordWarning } from "./SensitiveWordWarning";
 
@@ -41,8 +42,43 @@ export function createDraftChannel(initial: string): DraftChannel {
   };
 }
 
+export interface SlashController {
+  get(): string | null;
+  dismiss(): void;
+  reset(): void;
+  subscribe(fn: () => void): () => void;
+  attach(): () => void;
+}
+
+export function createSlashController(channel: DraftChannel): SlashController {
+  let state = initialSlash(channel.get());
+  const listeners = new Set<() => void>();
+  const apply = (action: SlashAction) => {
+    const before = activeSlashQuery(state);
+    state = slashReducer(state, action);
+    if (activeSlashQuery(state) === before) return;
+    for (const fn of listeners) fn();
+  };
+  const sync = (text: string) => apply({ type: "text", text });
+  return {
+    get: () => activeSlashQuery(state),
+    dismiss: () => apply({ type: "dismiss" }),
+    reset: () => apply({ type: "reset" }),
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    attach() {
+      sync(channel.get());
+      return channel.subscribe(sync);
+    },
+  };
+}
+
 function pushSignal(
-  last: React.MutableRefObject<ComposerTextSignal>, sig: ComposerTextSignal, onSignal: (next: ComposerTextSignal) => void,
+  last: React.MutableRefObject<ComposerTextSignal>,
+  sig: ComposerTextSignal,
+  onSignal: (next: ComposerTextSignal) => void,
 ) {
   if (sameTextSignal(last.current, sig)) return;
   last.current = sig;
@@ -211,17 +247,16 @@ function scanHits(text: string, translated: string | null, words: readonly Compi
 }
 
 export const ComposerSensitiveWarning = memo(function ComposerSensitiveWarning({
-  channel, compiledWords, translated,
+  channel, compiledWords, translatedChannel,
 }: {
   channel: DraftChannel;
   compiledWords: readonly CompiledWord[];
-  translated: string | null;
+  translatedChannel: DraftChannel;
 }) {
   const [hits, setHits] = useState<readonly string[]>(NO_HITS);
   const wordsRef = useRef(compiledWords);
   wordsRef.current = compiledWords;
-  const translatedRef = useRef(translated);
-  translatedRef.current = translated;
+  const translatedRef = useRef<string | null>(translatedChannel.get() || null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -242,21 +277,29 @@ export const ComposerSensitiveWarning = memo(function ComposerSensitiveWarning({
       timerRef.current = setTimeout(scanNow, SENSITIVE_SCAN_MS);
     };
     const unsub = channel.subscribe(arm);
+    translatedRef.current = translatedChannel.get() || null;
+    const unsubTranslated = translatedChannel.subscribe((nextTr) => {
+      translatedRef.current = nextTr || null;
+      if (channel.get() && wordsRef.current.length > 0 && timerRef.current) return;
+      const next = scanHits(channel.get(), translatedRef.current, wordsRef.current);
+      setHits((prev) => (sameStrings(prev, next) ? prev : next));
+    });
     return () => {
       unsub();
+      unsubTranslated();
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
     };
-  }, [channel]);
+  }, [channel, translatedChannel]);
 
   useEffect(() => {
     const t = channel.get();
     if (t && compiledWords.length > 0 && timerRef.current) return;
-    const next = scanHits(t, translated, compiledWords);
+    const next = scanHits(t, translatedRef.current, compiledWords);
     setHits((prev) => (sameStrings(prev, next) ? prev : next));
-  }, [channel, compiledWords, translated]);
+  }, [channel, compiledWords, translatedChannel]);
 
   return <SensitiveWordWarning hits={hits} />;
 });

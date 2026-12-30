@@ -66,7 +66,7 @@ class _Batch(list):
 
 class _Sub:
     __slots__ = ("q", "scope", "accounts", "agencies", "lost", "batching",
-                 "st", "open", "batches", "coalesced", "tab", "readable", "ended", "chatter", "cut")
+                 "st", "open", "batches", "coalesced", "displaced", "tab", "readable", "ended", "chatter", "cut")
 
     def __init__(self, scope: str, accounts: frozenset[str] | None,
                  agencies: frozenset[str], tab: bool = False,
@@ -86,6 +86,7 @@ class _Sub:
         self.open: _Batch | None = None
         self.batches = 0
         self.coalesced = 0
+        self.displaced = 0
 
 
 # Event-loop thread only, never across an await: no lock; other threads go through publish
@@ -99,6 +100,8 @@ _ring = ed.Rings(_EPOCH)
 # With a store attached every relay on this DB gets its ids from it: a frame is delivered only once its row is committed.
 _store: events_ring_store.Store | None = None
 _in_publish_order: deque[tuple[ew.Frame, bool | None]] = deque()
+_sse_displaced = 0
+_ring_detaches = 0
 _stall: asyncio.TimerHandle | None = None
 STALL_S = 2.0
 CATCH_UP_S = 1.0
@@ -222,10 +225,11 @@ def _store_failed(store: events_ring_store.Store) -> None:
 
 
 def _detach(why: str) -> None:
-    global _store, _ring
+    global _store, _ring, _ring_detaches
     store, _store = _store, None
     if store is None:
         return
+    _ring_detaches += 1
     log.error("sse ring store detached (%s): event ids back in RAM, every stream resyncs", why)
     store.abandon()
     _ring = ed.Rings(events_ring_store.new_epoch())
@@ -723,11 +727,14 @@ def _deliver(sub: _Sub, frame: ew.Frame, ends: bool, knobs: ed.Knobs) -> None:
 
 
 def _put(sub: _Sub, item: ew.Frame | _Batch) -> None:
+    global _sse_displaced
     try:
         sub.q.put_nowait(item)
     except asyncio.QueueFull:
         # Slow tab loses history, not freshness; lost makes its stream send resync
         sub.lost = True
+        sub.displaced += 1
+        _sse_displaced += 1
         with contextlib.suppress(asyncio.QueueEmpty):
             sub.q.get_nowait()
         try:
@@ -865,6 +872,37 @@ def start_persist_worker() -> None:
 
 
 
+def ring_stats() -> dict[str, object]:
+    try:
+        head = _in_publish_order[0][0]
+    except IndexError:
+        oldest_ms = 0.0
+    else:
+        oldest_ms = round(max(0.0, (time.monotonic() - head.t) * 1000.0), 2)
+    store = _store
+    return {
+        "attached": store is not None,
+        "resumed": ring_resumed(),
+        "pending": len(_in_publish_order),
+        "store_queued": store.qsize() if store is not None else 0,
+        "oldest_age_ms": oldest_ms,
+        "detaches": _ring_detaches,
+    }
+
+
+def _queue_oldest_age_ms(q: asyncio.Queue, now: float) -> float:
+    raw = getattr(q, "_queue", None)
+    if not raw:
+        return 0.0
+    try:
+        head = raw[0]
+        first = head[0] if isinstance(head, _Batch) and head else head
+    except IndexError:
+        return 0.0
+    ts = getattr(first, "t", None)
+    return round(max(0.0, (now - ts) * 1000.0), 2) if isinstance(ts, (int, float)) else 0.0
+
+
 def sse_stats() -> dict:
     now = time.monotonic()
     knobs = _knobs()
@@ -877,15 +915,20 @@ def sse_stats() -> dict:
             "rate": round(rate, 2),
             "window_ms": round(window * 1000),
             "queued": sub.q.qsize(),
+            "oldest_age_ms": _queue_oldest_age_ms(sub.q, now),
             "batches": sub.batches,
             "coalesced": sub.coalesced,
+            "displaced": sub.displaced,
         })
     return {
         "knobs": {"SSE_BATCH_MIN_RATE": SSE_BATCH_MIN_RATE,
                   "SSE_BATCH_WINDOW_MS": SSE_BATCH_WINDOW_MS,
                   "SSE_BATCH_MAX_WINDOW_MS": SSE_BATCH_MAX_WINDOW_MS},
         "batching": sum(1 for st in streams if st["mode"] == "batch"),
+        "displaced": _sse_displaced,
         "streams": streams,
+        "persist": events_persist.stats(),
+        "ring": ring_stats(),
         "push": push_send.stats(),
     }
 

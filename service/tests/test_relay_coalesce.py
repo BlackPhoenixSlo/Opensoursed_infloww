@@ -316,6 +316,38 @@ async def case_10_evicted_client_never_joined() -> None:
     print("  case 10 OK — a caller after client_pool.evict starts a fresh flight; other accounts still join")
 
 
+async def case_11_sole_caller_skips_deepcopy_while_coalesced_keeps_isolation() -> None:
+    relay_coalesce.reset_for_tests()
+    payload = {"list": [{"id": i, "nested": {"k": i}} for i in range(10)]}
+
+    async def solo_fetch():
+        return payload
+
+    got = await relay_coalesce.coalesce(("list_chats", "acct_solo", 25, 0), solo_fetch)
+    _check(got is payload, "case 11: sole uncoalesced caller copied payload unnecessarily")
+
+    gate = asyncio.Event()
+    shared_payload = {"list": [1, 2], "nested": {"k": "orig"}}
+
+    async def shared_fetch():
+        await gate.wait()
+        return shared_payload
+
+    k = ("list_chats", "acct_shared", 25, 0)
+    a = asyncio.create_task(relay_coalesce.coalesce(k, shared_fetch))
+    await asyncio.sleep(0.01)
+    b = asyncio.create_task(relay_coalesce.coalesce(k, shared_fetch))
+    await asyncio.sleep(0.01)
+    gate.set()
+    ra, rb = await asyncio.gather(a, b)
+    _check(ra is not rb and ra is not shared_payload and rb is not shared_payload,
+           "case 11: coalesced callers did not get isolated copies")
+    ra["list"].append(99)
+    ra["nested"]["k"] = "mutated"
+    _check(rb == {"list": [1, 2], "nested": {"k": "orig"}}, f"case 11: mutation leaked: {rb}")
+    print("  case 11 OK — sole caller skips deepcopy; coalesced callers stay deep-copied")
+
+
 async def main() -> None:
     print("test_relay_coalesce.py — Stage B-2 coalescer")
     await case_1_dedup_identical()
@@ -328,6 +360,7 @@ async def main() -> None:
     await case_8_fresh_never_joins_a_started_run()
     await case_9_fresh_exception_reaches_every_waiter()
     await case_10_evicted_client_never_joined()
+    await case_11_sole_caller_skips_deepcopy_while_coalesced_keeps_isolation()
     print("ALL PASS")
 
 

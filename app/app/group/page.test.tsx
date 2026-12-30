@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
+import { dropFakeLocks, fakeLocks } from "@/test-support/fakeLocks";
 import type { OFChatItem } from "@/lib/relay";
 import {
-  GROUP_CHANNEL_NAME, GROUP_HEARTBEAT_MS, GROUP_TAB_KEY_PREFIX, type GroupChannelMessage,
+  GROUP_CHANNEL_NAME, GROUP_HEARTBEAT_MS, GROUP_REPLACE_EVENT, GROUP_TAB_KEY_PREFIX, LOCKED_HEARTBEAT, type GroupChannelMessage,
 } from "@/lib/groupChannel";
 
 const renders = vi.hoisted(() => ({ fanList: 0, pane: 0, desktop: true }));
@@ -36,7 +37,7 @@ beforeEach(() => {
   sessionStorage.clear();
   window.history.replaceState(null, "", `/group?add=${ACCOUNT}:${FAN}`);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); dropFakeLocks(); localStorage.clear(); });
 
 describe("/group", () => {
   it.each([true, false])("mounts one Fan List and one pane (desktop=%s)", async (desktop) => {
@@ -132,6 +133,7 @@ describe("/group", () => {
     renderWithProviders(<GroupChatPage />);
     await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(6));
     const tabId = mountedTabId();
+    await waitFor(() => expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + tabId)).not.toBeNull());
 
     vi.spyOn(window, "focus").mockImplementation(() => {});
     const sender = new BroadcastChannel(GROUP_CHANNEL_NAME);
@@ -245,6 +247,158 @@ describe("/group", () => {
     }
   });
 
+  describe("with Web Locks", () => {
+    const other = GROUP_TAB_KEY_PREFIX + "other";
+    const fanRow = (createdAt: number) => JSON.stringify(
+      { tabId: "other", createdAt, heartbeat: LOCKED_HEARTBEAT, slots: [{ accountId: ACCOUNT, fanId: FAN }] });
+    const mine = () => JSON.parse(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "me") ?? "null") as { createdAt: number; slots: unknown[] } | null;
+    const mount = async (createdAt: number) => {
+      sessionStorage.setItem("chatterly:group-tab-id", "me");
+      sessionStorage.setItem("chatterly:group-tab-created-at", String(createdAt));
+      sessionStorage.setItem("chatterly:group-slots", JSON.stringify([{ accountId: ACCOUNT, fanId: FAN }]));
+      window.history.replaceState(null, "", "/group");
+      const view = renderWithProviders(<GroupChatPage />);
+      await waitFor(() => expect(mine()).not.toBeNull());
+      return view;
+    };
+    const wake = (key: string) => act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    it("NLW2: an idle tab writes nothing to storage", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        fakeLocks();
+        await mount(1000);
+        const set = vi.spyOn(Storage.prototype, "setItem");
+        const get = vi.spyOn(Storage.prototype, "getItem");
+        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+        expect(set.mock.calls.filter(([k]) => k.startsWith("chatterly:group"))).toEqual([]);
+        expect(get.mock.calls.filter(([k]) => k.startsWith("chatterly:group"))).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("yields a fan to an older live tab, not to a crashed one's leftover row", async () => {
+      const held = fakeLocks();
+      await mount(3000);
+      localStorage.setItem(other, fanRow(1000));
+      await wake(other);
+      expect(screen.getAllByTestId("pane")).toHaveLength(1);
+      expect(localStorage.getItem(other)).toBeNull();
+      held.add(other);
+      localStorage.setItem(other, fanRow(1000));
+      await wake(other);
+      await waitFor(() => expect(screen.queryAllByTestId("pane")).toHaveLength(0));
+      await waitFor(() => expect(mine()?.slots).toEqual([]));
+    });
+
+    it("a tab whose row was given up comes back young and yields its fan", async () => {
+      fakeLocks([other]);
+      await mount(1000);
+      localStorage.setItem(other, fanRow(5000));
+      await wake(other);
+      expect(screen.getAllByTestId("pane")).toHaveLength(1);
+      localStorage.removeItem(GROUP_TAB_KEY_PREFIX + "me");
+      await wake(GROUP_TAB_KEY_PREFIX + "me");
+      await waitFor(() => expect(screen.queryAllByTestId("pane")).toHaveLength(0));
+      expect(mine()?.createdAt).toBeGreaterThan(5000);
+    });
+
+    it("closing drops the row and the lock; a quick reload keeps the tab's age", async () => {
+      const held = fakeLocks();
+      const { unmount } = await mount(1000);
+      expect(held.has(GROUP_TAB_KEY_PREFIX + "me")).toBe(true);
+      unmount();
+      expect(mine()).toBeNull();
+      await waitFor(() => expect(held.size).toBe(0));
+      renderWithProviders(<GroupChatPage />);
+      await waitFor(() => expect(mine()?.createdAt).toBe(1000));
+    });
+
+    const beat = () => (JSON.parse(localStorage.getItem(GROUP_TAB_KEY_PREFIX + "me") ?? "{}") as { heartbeat?: number }).heartbeat;
+    it.each<[string, (held: Set<string>) => void, boolean]>([
+      ["still holding its lock stays locked", () => {}, true],
+      ["that lost its lock goes back to the heartbeat", (held) => held.delete(GROUP_TAB_KEY_PREFIX + "me"), false],
+      ["that cannot ask for its lock goes back to the heartbeat",
+        () => { vi.spyOn(navigator.locks, "query").mockRejectedValue(new Error("no")); }, false],
+    ])("a tab restored from bfcache %s", async (_name, lose, locked) => {
+      const held = fakeLocks();
+      await mount(1000);
+      await waitFor(() => expect(beat()).toBe(LOCKED_HEARTBEAT));
+      const beating = vi.spyOn(window, "setInterval");
+      window.dispatchEvent(new Event("pagehide"));
+      expect(beat()).toBeUndefined();
+      lose(held);
+      await act(async () => {
+        window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      if (locked) expect(beat()).toBe(LOCKED_HEARTBEAT);
+      else expect(beat()).toBeLessThanOrEqual(Date.now());
+      expect(beating.mock.calls.some(([, ms]) => ms === GROUP_HEARTBEAT_MS)).toBe(!locked);
+    });
+
+    it("a restored tab whose fans change during the lock check still goes back to the heartbeat", async () => {
+      const held = fakeLocks();
+      await mount(1000);
+      await waitFor(() => expect(beat()).toBe(LOCKED_HEARTBEAT));
+      window.dispatchEvent(new Event("pagehide"));
+      held.delete(GROUP_TAB_KEY_PREFIX + "me");
+      const query = navigator.locks.query.bind(navigator.locks);
+      let answer = () => {};
+      vi.spyOn(navigator.locks, "query").mockImplementationOnce(async () => {
+        await new Promise<void>((r) => { answer = r; });
+        return query();
+      });
+      act(() => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+      act(() => {
+        window.dispatchEvent(new CustomEvent(GROUP_REPLACE_EVENT, { detail: { slots: [{ accountId: ACCOUNT, fanId: 77 }] } }));
+      });
+      await act(async () => { answer(); await new Promise((r) => setTimeout(r, 20)); });
+      expect(beat()).toBeLessThanOrEqual(Date.now());
+    });
+
+    const reopen = () => {
+      sessionStorage.setItem("chatterly:group-tab-id", "me");
+      sessionStorage.setItem("chatterly:group-tab-created-at", "1000");
+      sessionStorage.setItem("chatterly:group-slots", JSON.stringify([{ accountId: ACCOUNT, fanId: FAN }]));
+      window.history.replaceState(null, "", "/group");
+      return renderWithProviders(<GroupChatPage />);
+    };
+
+    it("Duplicate Tab copies the tab id: the copy takes its own, yields the fan and leaves the original's row alone", async () => {
+      const me = GROUP_TAB_KEY_PREFIX + "me";
+      const held = fakeLocks([me]);
+      const original = JSON.stringify({ tabId: "me", createdAt: 1000, heartbeat: LOCKED_HEARTBEAT, slots: [{ accountId: ACCOUNT, fanId: FAN }] });
+      localStorage.setItem(me, original);
+      const { unmount } = reopen();
+      await waitFor(() => expect(mountedTabId()).not.toBe("me"), { timeout: 3000 });
+      const copy = GROUP_TAB_KEY_PREFIX + mountedTabId();
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(copy) ?? "{}")).toMatchObject({ heartbeat: LOCKED_HEARTBEAT, slots: [] }));
+      expect(JSON.parse(localStorage.getItem(copy) ?? "{}").createdAt).toBeGreaterThan(1000);
+      expect(screen.queryAllByTestId("pane")).toHaveLength(0);
+      expect(held.has(copy)).toBe(true);
+      expect(localStorage.getItem(me)).toBe(original);
+      unmount();
+      expect(localStorage.getItem(copy)).toBeNull();
+      expect(localStorage.getItem(me)).toBe(original);
+    });
+
+    it("a reload whose old page still holds the lock for a moment keeps its tab id, age and fan", async () => {
+      const me = GROUP_TAB_KEY_PREFIX + "me";
+      const held = fakeLocks([me]);
+      setTimeout(() => held.delete(me), 100);
+      reopen();
+      await waitFor(() => expect(mine()?.createdAt).toBe(1000));
+      expect(mountedTabId()).toBe("me");
+      expect(screen.getAllByTestId("pane")).toHaveLength(1);
+      expect(held.has(me)).toBe(true);
+    });
+  });
+
   it("a freshly opened tab does not inherit a copied tab id", async () => {
     sessionStorage.setItem("chatterly:group-tab-id", "opener");
     sessionStorage.setItem("chatterly:group-tab-created-at", "1000");
@@ -261,6 +415,7 @@ describe("/group", () => {
     renderWithProviders(<GroupChatPage />);
     await screen.findByTestId("pane");
     const tabId = mountedTabId();
+    await waitFor(() => expect(localStorage.getItem(GROUP_TAB_KEY_PREFIX + tabId)).not.toBeNull());
     vi.spyOn(window, "focus").mockImplementation(() => {});
     const sender = new BroadcastChannel(GROUP_CHANNEL_NAME);
     const acks = new Map<string, boolean>();

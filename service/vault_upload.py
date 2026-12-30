@@ -152,10 +152,6 @@ def latest_of(runs: list[dict]) -> dict | None:
     return max(runs, key=lambda s: s.get("created_at") or "") if runs else None
 
 
-def latest_run(account_id: str) -> dict | None:
-    return latest_of(account_runs(account_id))
-
-
 def find_by_op(account_id: str, client_op_id: str, *, is_fan: bool = False) -> dict | None:
     if not client_op_id:
         return None
@@ -360,7 +356,7 @@ def _new_state(run_id: str, aid: str, list_id: int | None,
         "fan_id": fan_id,
         "client_op_id": client_op_id,
         "client_digest": client_digest,
-        "filed_into_list": None, "spool_cleared_bytes": None,
+        "filed_into_list": None,
         "terminal_status": None,
         "admitted": 0,
         "details_saved": None,
@@ -1096,19 +1092,16 @@ def _clear_spool(state: dict) -> None:
     rd = _run_dir(state["run_id"])
     if not rd.is_dir():
         return
-    freed = 0
     for f in rd.iterdir():
         if f.name == "run.json":
             continue
         try:
-            freed += f.stat().st_size
             f.unlink()
         except OSError as e:
             log.warning("vault batch: could not clear %s — %s", f, e)
     for it in state["items"]:
         if it.get("spooled"):
             it["path"] = None
-    state["spool_cleared_bytes"] = freed
 
 
 

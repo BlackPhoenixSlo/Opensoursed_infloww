@@ -609,6 +609,59 @@ describe("a row's swipe: OF's Mark as Read / Mark as Unread (its SwipeOut), neve
     expect(d.getElementById("oi-swipe-touch")).toBeNull();
   });
 
+  it("NIZ3 guard: attaches no pointermove/pointerup/pointercancel listeners while idle or casually sweeping, and detaches on release/scroll/unbind", () => {
+    listWithRows();
+    const d = document.implementation.createHTMLDocument("");
+    d.documentElement.innerHTML = document.documentElement.innerHTML;
+    const active = new Map<string, number>();
+    let moveCalls = 0;
+    const origAdd = d.addEventListener.bind(d);
+    const origRem = d.removeEventListener.bind(d);
+    const wrapped = new WeakMap<EventListenerOrEventListenerObject, EventListener>();
+    vi.spyOn(d, "addEventListener").mockImplementation((type, fn, opts) => {
+      active.set(type, (active.get(type) ?? 0) + 1);
+      if (type === "pointermove" && fn) {
+        const w: EventListener = (e) => {
+          moveCalls += 1;
+          return typeof fn === "function" ? fn.call(d, e) : fn.handleEvent(e);
+        };
+        wrapped.set(fn, w);
+        return origAdd(type, w, opts);
+      }
+      return origAdd(type, fn, opts);
+    });
+    vi.spyOn(d, "removeEventListener").mockImplementation((type, fn, opts) => {
+      active.set(type, Math.max(0, (active.get(type) ?? 0) - 1));
+      const w = fn ? wrapped.get(fn) : undefined;
+      return origRem(type, w ?? fn, opts);
+    });
+    const unbind = bindChatList(d, ctx({ writes: writes() }));
+    const row = rows(d)[0];
+    expect(active.get("pointermove") ?? 0).toBe(0);
+    expect(active.get("pointerup") ?? 0).toBe(0);
+    expect(active.get("pointercancel") ?? 0).toBe(0);
+    for (let i = 0; i < 50; i++) row.dispatchEvent(ev("pointermove", 100 + i, 20, 0));
+    expect(moveCalls).toBe(0);
+
+    row.dispatchEvent(ev("pointerdown", 300));
+    expect(active.get("pointermove")).toBe(1);
+    row.dispatchEvent(ev("pointermove", 280));
+    expect(moveCalls).toBe(1);
+    row.dispatchEvent(ev("pointerup", 280));
+    expect(active.get("pointermove")).toBe(0);
+
+    row.dispatchEvent(ev("pointerdown", 300, 10));
+    row.dispatchEvent(ev("pointermove", 299, 30));
+    expect(active.get("pointermove")).toBe(0);
+
+    row.dispatchEvent(ev("pointerdown", 300));
+    expect(active.get("pointermove")).toBe(1);
+    unbind();
+    expect(active.get("pointermove")).toBe(0);
+    expect(active.get("pointerup")).toBe(0);
+    expect(active.get("pointercancel")).toBe(0);
+  });
+
   it("the exact requests, and a Relay error says so on the row; with no model nothing is sent", async () => {
     const qc = new QueryClient();
     const post = vi.spyOn(relay, "post").mockResolvedValue({ success: true });

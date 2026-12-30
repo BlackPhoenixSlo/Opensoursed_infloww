@@ -17,6 +17,7 @@ mkdir -p "$STATE" 2>/dev/null || true
 STEAL_WARN="${STEAL_WARN:-25}"
 LOAD_MULT="${LOAD_MULT:-4}"
 DISK_WARN="${DISK_WARN:-85}"
+REPAGE_S="${REPAGE_S:-1800}"
 PUBLIC_URL="${PUBLIC_URL:-}"
 CONTAINERS="${WATCH_CONTAINERS:-}"
 
@@ -27,14 +28,18 @@ write_state() {
   fi
 }
 
-# Alert on state changes only: a repeating alerter gets muted.
+# Alert on state changes only: a repeating alerter gets muted. A dead site is the exception: one night page is easy to miss.
 transition() {
   local key="$1" bad="$2" sev="$3" title="$4" body="${5:-}"
   local f="$STATE/$key" prev="ok" next writable=1 recovery="RECOVERED"
   [ -f "$f" ] && prev="$(cat "$f" 2>/dev/null || echo ok)"
   if [ "$bad" -eq 1 ]; then
-    [ "$prev" != bad ] || return 0
-    if [ "$prev" != pending ]; then write_state "$f" pending || writable=0; fi
+    if [ "$prev" = bad ]; then
+      case "$key" in route*) ;; *) return 0 ;; esac
+      [ "$(age_since "$f" 0 "$(date +%s)")" -ge "$REPAGE_S" ] || return 0
+      title="STILL DOWN: $title"
+    fi
+    if [ "$prev" = ok ]; then write_state "$f" pending || writable=0; fi
     "$NOTIFY" "$sev" "$title" "$body" || return 0
     [ "$writable" -eq 1 ] || return 0
     next=bad
@@ -115,6 +120,16 @@ if [ -n "$BADC" ]; then
 else
   transition containers 0 ok "Container not healthy"
 fi
+
+for u in ${KEEP_UNITS:-}; do
+  systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl enable "$u" >/dev/null 2>&1
+  if systemctl is-active --quiet "$u"; then
+    transition "unit-$u" 0 ok "Service was stopped: $u"
+  else
+    timeout 30 systemctl start "$u" >/dev/null 2>&1 && how="Started it again." || how="It did not start: journalctl -u $u"
+    transition "unit-$u" 1 crit "Service was stopped: $u" "$how"
+  fi
+done
 
 if [ -n "${PUBLIC_URLS:-}" ]; then
   for url in $PUBLIC_URLS; do probe route "$url" "Site not answering"; done

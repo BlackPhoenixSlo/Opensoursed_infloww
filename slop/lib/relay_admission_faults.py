@@ -10,7 +10,7 @@ C_POOL = ("relay DB connections out stay within its pool's bound (pool_size + ma
 
 
 def _pool_spills_unbounded() -> None:
-    import db.engine  # noqa: F401 — the package re-exports `engine` over the module name
+    import db.engine  # noqa: F401
     import sys
 
     sys.modules["db.engine"].engine.sync_engine.pool._max_overflow = -1

@@ -42,9 +42,6 @@ describe("phases", () => {
     expect(run(actions).phase).toBe(phase);
   });
 
-  it("one run at a time: start while busy is ignored", () => {
-    expect(vaultDownloadReducer(running, { ...start, label: "other" })).toBe(running);
-  });
   it("the run keeps its own model: a start for another refused while busy, retry still the first's", () => {
     const failed = run([{ type: "itemStart", attempt: 1, id: 1 }, { type: "itemFailed", attempt: 1, id: 1, error: "relay 502" },
       ...[2, 3].flatMap((id): Action[] => [{ type: "itemStart", attempt: 1, id },

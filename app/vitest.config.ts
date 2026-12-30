@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
-import { findNonIsolatedNodeFiles } from "./lib/vitestIsolation";
+import { findNonIsolatedJsdomFiles, findNonIsolatedNodeFiles } from "./lib/vitestIsolation";
 import { JSDOM_TS } from "./lib/vitestJsdomList";
 import { resolveVitestMaxWorkers } from "./lib/vitestWorkers";
 
@@ -27,7 +27,9 @@ const SLOW_JSDOM = [
 ];
 
 const defaultWorkers = resolveVitestMaxWorkers(process.argv, process.env);
-const nodeFast = findNonIsolatedNodeFiles(__dirname, new Set(JSDOM_TS));
+const jsdomSet = new Set(JSDOM_TS);
+const nodeFast = findNonIsolatedNodeFiles(__dirname, jsdomSet);
+const jsdomFast = findNonIsolatedJsdomFiles(__dirname, jsdomSet, new Set(SLOW_JSDOM));
 
 export default defineConfig({
   plugins: [react()],
@@ -42,7 +44,8 @@ export default defineConfig({
       { extends: true, test: { name: "app-node", environment: "node", isolate: false, include: nodeFast } },
       { extends: true, test: { name: "app-node-iso", environment: "node", include: ["**/*.test.ts"], exclude: [...JSDOM_TS, ...nodeFast] } },
       { extends: true, test: { name: "slow-jsdom", setupFiles: ["./vitest.setup.ts"], include: SLOW_JSDOM, testTimeout: 15_000 } },
-      { extends: true, test: { name: "ui-jsdom", setupFiles: ["./vitest.setup.ts"], include: ["**/*.test.tsx", ...JSDOM_TS], exclude: SLOW_JSDOM } },
+      { extends: true, test: { name: "ui-jsdom-fast", setupFiles: ["./vitest.setup.ts", "./vitest.setup.fast.ts"], isolate: false, include: jsdomFast } },
+      { extends: true, test: { name: "ui-jsdom", setupFiles: ["./vitest.setup.ts"], include: ["**/*.test.tsx", ...JSDOM_TS], exclude: [...SLOW_JSDOM, ...jsdomFast] } },
     ],
   },
   resolve: {

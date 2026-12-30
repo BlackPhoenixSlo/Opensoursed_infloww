@@ -42,21 +42,47 @@ function hasId(prev: OFMessage[], msg: OFMessage): boolean {
   return prev.some((m) => String(m.id) === incoming);
 }
 
-const awaitingEcho = (m: OFMessage) =>
+const mediaCountOf = (m: OFMessage) => Math.max(m.mediaCount ?? 0, m.media?.length ?? 0);
+const priceOf = (m: OFMessage) => Number(m.price ?? 0) || 0;
+const realMediaIds = (m: OFMessage): string[] =>
+  (m.media ?? [])
+    .map((x) => x.id)
+    .filter((id): id is number | string =>
+      typeof id === "number" ? id > 0 : typeof id === "string" && id.length > 0 && !id.startsWith("-"))
+    .map(String)
+    .sort();
+const sameMediaIds = (a: OFMessage, b: OFMessage): boolean => {
+  const aIds = realMediaIds(a);
+  const bIds = realMediaIds(b);
+  return !aIds.length || !bIds.length || aIds.length !== bIds.length || aIds.every((id, i) => id === bIds[i]);
+};
+
+export const awaitingEcho = (m: OFMessage) =>
   m._tempId != null && String(m.id) === String(m._tempId) && !m._queued && (m._failed ? !!m._failedUncertain : !!m._pending);
 
-const sameSend = (a: OFMessage, b: OFMessage) =>
+export const sameSend = (a: OFMessage, b: OFMessage) =>
   ofPreviewText(a.text ?? "") === ofPreviewText(b.text ?? "")
-  && (a.mediaCount ?? a.media?.length ?? 0) === (b.mediaCount ?? b.media?.length ?? 0)
-  && (a.price ?? 0) === (b.price ?? 0);
+  && mediaCountOf(a) === mediaCountOf(b)
+  && priceOf(a) === priceOf(b)
+  && (a.giphyId ?? "") === (b.giphyId ?? "")
+  && sameMediaIds(a, b);
+
+export function absorbEcho(opt: OFMessage, echo: OFMessage): OFMessage {
+  const merged = mergeMedia(opt, echo);
+  return withReply({ ...merged, media: merged.media?.length ? merged.media : opt.media, _echo: echo }, opt);
+}
+
+export function carryOptimisticMeta(prev: OFMessage, fresh: OFMessage): OFMessage {
+  const merged = mergeMedia(prev, fresh);
+  return withReply({ ...merged, media: merged.media?.length ? merged.media : prev.media, ...(prev._echo && { _echo: prev._echo }) }, prev);
+}
 
 export function insertOutboundEcho(prev: OFMessage[], echo: OFMessage): OFMessage[] {
   if (hasId(prev, echo)) return prev;
-  const i = prev.findIndex((m) => awaitingEcho(m) && sameSend(m, echo));
+  let i = prev.findIndex((m) => awaitingEcho(m) && !m._failed && sameSend(m, echo));
+  if (i < 0) i = prev.findIndex((m) => awaitingEcho(m) && sameSend(m, echo));
   if (i < 0) return insertByCreatedAt(prev, echo);
-  const opt = prev[i];
-  const merged = mergeMedia(opt, echo);
-  const row = withReply({ ...merged, media: merged.media?.length ? merged.media : opt.media, _echo: echo }, opt);
+  const row = absorbEcho(prev[i], echo);
   return prev.map((m, j) => (j === i ? row : m));
 }
 
@@ -169,7 +195,7 @@ function mergeMedia(opt: OFMessage, server: OFMessage): OFMessage {
   const byId = new Map<number, OFMessage["media"][number]>();
   for (const om of opt.media) if (typeof om.id === "number") byId.set(om.id, om);
   const mergedMedia = server.media.map((sm, i) => {
-    if (sm.files?.thumb?.url || sm.files?.source?.url) return sm;
+    if (Object.values(sm.files ?? {}).some((f) => (f as { url?: string } | null)?.url)) return sm;
     const fallback =
       (typeof sm.id === "number" ? byId.get(sm.id) : undefined) || opt.media[i];
     return fallback?.files ? { ...sm, files: fallback.files } : sm;

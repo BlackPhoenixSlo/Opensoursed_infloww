@@ -16,7 +16,7 @@ import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { rosterCountsKey } from "@/hooks/useRosterCounts";
 import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/lib/idle";
-import { emitEvent, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, tooltipOf } from "./composerTestHarness";
+import { emitEvent, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, routeRelayExact, tooltipOf } from "./composerTestHarness";
 import { FanList, SEARCH_DEBOUNCE_MS, type FanListSelection } from "./FanList";
 import { ROW_RENDER_STEP } from "./fanListPaging";
 
@@ -244,7 +244,7 @@ const UNREAD_WARM_URLS = [
   "/api/of/v2/chats/200000001/messages?limit=30&order=desc&peek=1",
   "/api/of/v2/chats/200000002/messages?limit=30&order=desc&peek=1",
 ];
-const LOAD_URLS = [...PRE_RESTYLE_URLS, ...UNREAD_WARM_URLS].sort();
+const LOAD_URLS = [...PRE_RESTYLE_URLS, ...UNREAD_WARM_URLS, "/admin/accounts/roster-counts"].sort();
 const chatRequests = () => relayGet.mock.calls
   .filter(([path]) => path.startsWith("/api/of/v2/chats?"))
   .map((call) => [call[0], (call as unknown[])[3]]);
@@ -653,6 +653,24 @@ describe("FanList", () => {
     await rowOf("Fixture Fan One");
   });
 
+  it("AI replies hidden while open does not reopen by itself when its chip is shown again", async () => {
+    const user = userEvent.setup();
+    serveChats(CHATS);
+    routeRelay("/admin/chats/recent?", () => ({ list: [], hasMore: false, source: "local-db" }));
+    renderFanList({}, { fullAi: [ACCOUNT_ID] });
+    await rowOf("Fixture Fan One");
+    await user.click(screen.getByRole("button", { name: "AI replies" }));
+    expect(screen.getByRole("button", { name: "AI replies" })).toHaveAttribute("aria-pressed", "true");
+    const hide = (hidden: string[]) => act(() => {
+      localStorage.setItem("chatterly:fan-list-chips", JSON.stringify({ order: [], hidden }));
+      window.dispatchEvent(new Event("chatterly-fan-list-chips-change"));
+    });
+    hide(["ai"]);
+    await rowOf("Fixture Fan One");
+    hide([]);
+    expect(screen.getByRole("button", { name: "AI replies" })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("keeps \"Spend + unread on top\" across a remount, and reads \"Newest first\" with nothing stored", async () => {
     const user = userEvent.setup();
     const sortControl = () => within(filterRow()).getByRole("button", { name: /^Sort: / });
@@ -796,11 +814,10 @@ describe("FanList", () => {
       ["/api/of/v2/chats?limit=25&offset=0&order=recent&filter=unread", { refresh: false }],
     ]));
 
-    await user.click(await within(filterRow()).findByRole("button", { name: "Inbox settings" }));
-    await user.click(await screen.findByRole("button", { name: /Pin lists as chips/ }));
-    expect(await screen.findByText("Pin folders to chat sidebar")).toBeInTheDocument();
+    await user.click(await within(filterRow()).findByRole("button", { name: "Edit filter chips" }));
+    expect(await screen.findByText("Edit filter chips")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByText("Pin folders to chat sidebar")).not.toBeInTheDocument();
+    expect(screen.queryByText("Edit filter chips")).not.toBeInTheDocument();
   });
 
   it("Owe reply follows the Infloww chips, its count shown before and while it is on, and there is no \"+\"", async () => {
@@ -924,6 +941,43 @@ describe("FanList", () => {
       expect(screen.getByRole("button", { name: "Owe reply 1" })).toHaveAttribute("aria-pressed", "true");
     });
 
+    it("with a picked inbox and nothing else reading the counts (phone), the chip is right before it is tapped", async () => {
+      employeeHydrated = true;
+      window.localStorage.setItem("chatterly:inboxGroup:anon", JSON.stringify({ [ACCOUNT_ID]: 2 }));
+      serveSplit(2, { [FANS[2].id]: 2, [FAN_FOUR.id]: 2, [FAN_FIVE.id]: 2 });
+      serveOwed([dbOwed(answered(FAN_FOUR, 300)), dbOwed(answered(FAN_FIVE, 301))]);
+      serveChats([CHATS[2]]);
+      let land = (_: unknown) => {};
+      routeRelay("/admin/accounts/roster-counts", () => new Promise((r) => { land = r; }));
+      const user = userEvent.setup();
+      renderFanList();
+      await rowOf("Fixture Fan Three");
+      expect(screen.getByRole("button", { name: "Owe reply" })).toBeInTheDocument();
+
+      await act(async () => land({ counts: { [ACCOUNT_ID]: { unread: 0, owe_reply: 7, groups: { "1": { unread: 0, owe_reply: 5 }, "2": { unread: 0, owe_reply: 2 } } } } }));
+      await user.click(await screen.findByRole("button", { name: "Owe reply 2" }));
+
+      expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+      expect(await rowOf("Fixture Fan Five")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Owe reply 2" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("Priority, With Tips and Pinned show their counts before they are tapped, with no list read for them", async () => {
+      employeeHydrated = true;
+      window.localStorage.setItem("chatterly:inboxGroup:anon", JSON.stringify({ [ACCOUNT_ID]: 2 }));
+      serveSplit(2, { [FANS[2].id]: 2 });
+      serveChats([CHATS[2]]);
+      const tabs = (n: number) => ({ priority: n, who_tipped: n + 1, pinned: n + 2, unread_tips: 0 });
+      routeRelay("/admin/accounts/roster-counts", () => ({ counts: { [ACCOUNT_ID]: {
+        unread: 9, owe_reply: 0, tabs: tabs(20), groups: { "1": { unread: 0, owe_reply: 0, tabs: tabs(10) }, "2": { unread: 0, owe_reply: 0, tabs: tabs(3) } },
+      } } }));
+      renderFanList();
+      expect(await screen.findByRole("button", { name: "Priority 3" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByRole("button", { name: "With Tips 4" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Pinned 5" })).toBeInTheDocument();
+      expect(relayGet.mock.calls.filter(([path]) => /filter=(priority|who_tipped|pinned)/.test(String(path)))).toEqual([]);
+    });
+
     it("a DB row leaves once our reply lands live", async () => {
       serveOwed([dbOwed(answered(FAN_FOUR, 300))]);
       serveChats([CHATS[2]]);
@@ -992,23 +1046,50 @@ describe("FanList", () => {
     expect(await screen.findByRole("button", { name: "Folder Fixture Folder 2" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
 
-    await user.click(screen.getByRole("button", { name: "Inbox settings" }));
-    await user.click(await screen.findByRole("button", { name: /Pin lists as chips/ }));
+    await user.click(await within(filterRow()).findByRole("button", { name: "Edit filter chips" }));
     await user.click(screen.getByRole("checkbox", { name: /^Fixture Folder/ }));
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: /^Folder Fixture Folder/ })).not.toBeInTheDocument());
     expect(lists[0].pinned).toBe(false);
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true"));
   });
 
-  it("shows no folder chip and no pencil in All Models", async () => {
+  it("hiding the active chip in the editor drops it from the row and reads All; showing it brings it back", async () => {
+    const user = userEvent.setup();
+    serveFolders([]);
+    serveChats(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+    const chipRow = () => within(screen.getByRole("group", { name: "Fan List filters" }));
+    await user.click(chipRow().getByRole("button", { name: "Pinned" }));
+    await vi.waitFor(() => expect(chipRow().getByRole("button", { name: /^Pinned/ })).toHaveAttribute("aria-pressed", "true"));
+
+    await user.click(within(filterRow()).getByRole("button", { name: "Edit filter chips" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Pinned" }));
+    expect(chipRow().queryByRole("button", { name: /^Pinned/ })).toBeNull();
+    await vi.waitFor(() => expect(chipRow().getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true"));
+    await user.click(screen.getByRole("checkbox", { name: "Pinned" }));
+    expect(chipRow().getByRole("button", { name: "Pinned" })).toBeInTheDocument();
+  });
+
+  it("All Models shows no folder chip; its pencil reads folders only once opened, for the model picked there", async () => {
+    const user = userEvent.setup();
+    ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
     scopeKind = "all";
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: true }]);
     serveChats(CHATS);
     renderFanList();
-    await rowOf("Fixture Fan Three");
+    await screen.findAllByRole("button", { name: /Fixture Fan Three/ });
 
-    expect(screen.queryByRole("button", { name: /Fixture Folder|Lists|Pin lists/ })).not.toBeInTheDocument();
-    expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
+    const folderReads = () => relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))
+      .map(([, opts]) => (opts as { accountId?: string }).accountId);
+    expect(screen.queryByRole("button", { name: /Fixture Folder/ })).not.toBeInTheDocument();
+    expect(folderReads()).toEqual([]);
+
+    await user.click(within(filterRow()).getByRole("button", { name: "Edit filter chips" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit filter chips" });
+    expect(await within(dialog).findByRole("checkbox", { name: /^Fixture Folder/ })).toBeChecked();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Model" }), OTHER_ACCOUNT.id);
+    await vi.waitFor(() => expect(folderReads()).toEqual([CREATOR_ACCOUNT.id, OTHER_ACCOUNT.id]));
   });
 
   it.each([
@@ -1023,11 +1104,11 @@ describe("FanList", () => {
 
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button");
     expect(chips.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["All", "Owe reply", "Unread 2"]);
-    expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
+    expect(within(filterRow()).getByRole("button", { name: "Edit filter chips" })).toBeInTheDocument();
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
   });
 
-  it("a Fanvue Creator shows its unpinnable lists as chips with no pencil, and a chip reads with list_id", async () => {
+  it("a Fanvue Creator shows its unpinnable lists as chips, and a chip reads with list_id", async () => {
     const user = userEvent.setup();
     ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue" }];
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: false, canPin: false }]);
@@ -1036,7 +1117,7 @@ describe("FanList", () => {
     await rowOf("Fixture Fan Three");
 
     await user.click(await screen.findByRole("button", { name: "Folder Fixture Folder" }));
-    expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
+    expect(within(filterRow()).getByRole("button", { name: "Edit filter chips" })).toBeInTheDocument();
     await vi.waitFor(() => expect(chatRequests().map(([p]) => p).some((p) => String(p).includes("list_id=700000001"))).toBe(true));
   });
 
@@ -1153,6 +1234,22 @@ describe("FanList", () => {
     }
   });
 
+  it("in a mixed All Models inbox the tab counts leave out the Creator their lists never read", async () => {
+    employeeHydrated = true;
+    scopeKind = "all";
+    ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
+    serveSplit(1, {});
+    routeRelay("/admin/accounts", () => ({ accounts: ACCOUNTS }));
+    serveChats([CHATS[0]]);
+    const tabs = (n: number) => ({ priority: n, who_tipped: n + 1, pinned: n + 2, unread_tips: 0 });
+    routeRelayExact("/admin/accounts/roster-counts", () => ({ counts: {
+      [ACCOUNT_ID]: { unread: 0, owe_reply: 0, tabs: tabs(3) }, [OTHER_ACCOUNT.id]: { unread: 0, owe_reply: 0, tabs: tabs(20) },
+    } }));
+    renderFanList({}, { allPlatforms: true });
+    expect(await screen.findByRole("button", { name: /^With Tips \d/ })).toHaveAccessibleName("With Tips 4");
+    expect(screen.getByRole("button", { name: /^Pinned/ })).toHaveAccessibleName("Pinned 5");
+  });
+
   it("in a mixed All Models inbox reads fan activity for the OnlyFans Creator only, never the Fansly one", async () => {
     scopeKind = "all";
     ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
@@ -1240,7 +1337,7 @@ describe("FanList", () => {
   it("an OnlyFans Creator not loaded yet keeps Pinned, With Tips and Priority, and a picked Pinned stays once she loads", async () => {
     const user = userEvent.setup();
     let loadRoster!: (resp: { accounts: AccountMeta[] }) => void;
-    routeRelay("/admin/accounts", () => new Promise((resolve) => { loadRoster = resolve; }));
+    routeRelayExact("/admin/accounts", () => new Promise((resolve) => { loadRoster = resolve; }));
     serveChats(CHATS);
     const { rerender } = renderFanList();
     await rowOf("Fixture Fan Three");

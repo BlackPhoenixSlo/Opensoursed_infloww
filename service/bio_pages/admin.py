@@ -28,6 +28,7 @@ from employees import json_object, owner_context
 # Log ids only, never a destination or geo value.
 log = logging.getLogger("of-relay.bio-admin")
 _REQUEST_BASE: contextvars.ContextVar[str | None] = contextvars.ContextVar("bio_request_base", default=None)
+_REQUEST: contextvars.ContextVar[Request | None] = contextvars.ContextVar("bio_request", default=None)
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?")
 OF_IDENTITY_TIMEOUT_S = 8.0
 
@@ -43,6 +44,7 @@ def request_base(request: Request) -> str | None:
 
 async def _capture_base(request: Request) -> None:
     _REQUEST_BASE.set(request_base(request))
+    _REQUEST.set(request)
 
 
 router = APIRouter(prefix="/admin/bio-pages", tags=["bio-pages"], dependencies=[Depends(_capture_base)])
@@ -178,11 +180,19 @@ def _link_out(lk: BioLink) -> dict[str, Any]:
             "updated_at": _iso(lk.updated_at)}
 
 
+# Audit row names the page's stored Creator, never the caller's X-Account-Id.
+def _audit_as(account_id: str | None) -> None:
+    request = _REQUEST.get()
+    if request is not None:
+        setattr(request.state, AUDIT_ACCOUNT, account_id)
+
+
 async def _page(s, owner: str, pid: str) -> dict[str, Any]:
     p = (await s.execute(select(BioProfile).where(*_own_profile(owner, pid)))
          ).scalar_one_or_none()
     if p is None:
         raise HTTPException(404, "no such bio page")
+    _audit_as(p.account_id)
     dom = (await s.execute(select(BioCustomDomain.domain, BioCustomDomain.status, BioCustomDomain.token,
                                   BioCustomDomain.checked)
                            .where(BioCustomDomain.profile_id == pid))).first()
@@ -205,12 +215,6 @@ async def _page(s, owner: str, pid: str) -> dict[str, Any]:
 async def _answer(owner: str, pid: str) -> dict[str, Any]:
     async with get_session() as s:
         return await _page(s, owner, pid)
-
-
-# Audit row names the page's stored Creator, never the caller's X-Account-Id.
-def _audit_as(request: Request, page: dict[str, Any]) -> dict[str, Any]:
-    setattr(request.state, AUDIT_ACCOUNT, page["profile"]["account_id"])
-    return page
 
 
 def _stock_data(stem: str) -> bytes:
@@ -392,6 +396,7 @@ async def delete_page(pid: str) -> Response:
     _id_or_404(pid)
     async with get_session() as s:
         await _lock_own(s, owner, pid)
+        _audit_as((await s.execute(select(BioProfile.account_id).where(BioProfile.id == pid))).scalar_one())
         link_ids = (await s.execute(select(BioLink.id).where(BioLink.profile_id == pid))).scalars().all()
         await s.execute(delete(BioProfile).where(*_own_profile(owner, pid)))
     await files.discard("profiles", pid)
@@ -676,8 +681,8 @@ async def avatar_from_vault(pid: str, request: Request) -> dict[str, Any]:
     _id_or_404(pid)
     aid, mid, data = await _vault_image(owner, pid, request, images.AVATAR_SIDE)
     log.info("bio admin: avatar from vault: page=%s account=%s media=%s", pid, aid, mid)
-    return _audit_as(request, await _set_file(owner, pid, BioProfile, BioProfile.avatar, "profiles", pid, "avatar",
-                                              data, account=aid))
+    return await _set_file(owner, pid, BioProfile, BioProfile.avatar, "profiles", pid, "avatar",
+                           data, account=aid)
 
 
 @router.delete("/{pid}/avatar")
@@ -693,8 +698,8 @@ async def upload_page_background(pid: str, request: Request) -> dict[str, Any]:
     owner = await _owner()
     _id_or_404(pid)
     await _require(owner, pid)
-    return _audit_as(request, await _set_file(owner, pid, BioProfile, BioProfile.background_image, "profiles", pid,
-                                              "background", await _encode(request, images.BACKGROUND_SIDE)))
+    return await _set_file(owner, pid, BioProfile, BioProfile.background_image, "profiles", pid,
+                           "background", await _encode(request, images.BACKGROUND_SIDE))
 
 
 @router.post("/{pid}/background/vault")
@@ -704,8 +709,8 @@ async def page_background_from_vault(pid: str, request: Request) -> dict[str, An
     _id_or_404(pid)
     aid, mid, data = await _vault_image(owner, pid, request, images.BACKGROUND_SIDE)
     log.info("bio admin: background from vault: page=%s account=%s media=%s", pid, aid, mid)
-    return _audit_as(request, await _set_file(owner, pid, BioProfile, BioProfile.background_image, "profiles", pid,
-                                              "background", data, account=aid))
+    return await _set_file(owner, pid, BioProfile, BioProfile.background_image, "profiles", pid,
+                           "background", data, account=aid)
 
 
 @router.delete("/{pid}/background")
@@ -741,7 +746,7 @@ async def create_link(pid: str, request: Request) -> dict[str, Any]:
                               **body))
                 await s.flush()
                 page = await _page(s, owner, pid)
-                return _audit_as(request, {**page, "link": next(lk for lk in page["links"] if lk["id"] == lid)})
+                return {**page, "link": next(lk for lk in page["links"] if lk["id"] == lid)}
         except IntegrityError:
             raise HTTPException(409, "Creator or link id is no longer available.") from None
 
@@ -826,8 +831,8 @@ async def background_from_vault(pid: str, lid: str, request: Request) -> dict[st
     await _require(owner, pid, lid)
     aid, mid, data = await _vault_image(owner, pid, request, images.BACKGROUND_SIDE)
     log.info("bio admin: background from vault: page=%s link=%s account=%s media=%s", pid, lid, aid, mid)
-    return _audit_as(request, await _set_file(owner, pid, BioLink, BioLink.background_image, "links", lid,
-                                              "backgroundImage", data, account=aid))
+    return await _set_file(owner, pid, BioLink, BioLink.background_image, "links", lid,
+                           "backgroundImage", data, account=aid)
 
 
 @router.delete("/{pid}/links/{lid}/background")

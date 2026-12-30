@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -17,6 +17,7 @@ import link_share_api
 import of_pacing
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
+from audit_log import AUDIT_ACCOUNT
 from auth import assert_account_owned
 from db.engine import get_session
 from db.models import Transaction, TransactionScanHistory
@@ -677,12 +678,13 @@ class _CreateBody(_MetaFields):
 
 
 @router.post("/admin/of-tracking-links")
-async def create_of_tracking_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
+async def create_of_tracking_link(request: Request, body: _CreateBody = Body(...)) -> dict[str, Any]:
     """Create on OF by name; Source, Promo cost, Tag and List are stored for the
     new id as the Edit dialog's save stores them. OF's reply without an id:
     the link is created, the fields are not (`meta_saved:false`), never lost
     silently."""
     assert_account_owned(body.account_id)
+    setattr(request.state, AUDIT_ACCOUNT, body.account_id)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(422, "name is required")
@@ -725,8 +727,9 @@ async def create_of_tracking_link(body: _CreateBody = Body(...)) -> dict[str, An
 
 
 @router.delete("/admin/of-tracking-links/{campaign_id}")
-async def delete_of_tracking_link(campaign_id: int, account_id: str = Query(...)) -> dict[str, Any]:
+async def delete_of_tracking_link(campaign_id: int, request: Request, account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
+    setattr(request.state, AUDIT_ACCOUNT, account_id)
     try:
         client = await asyncio.to_thread(ax._make_client, account_id)
         await asyncio.to_thread(client.delete_tracking_link, int(campaign_id))

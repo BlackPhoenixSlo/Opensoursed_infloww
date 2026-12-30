@@ -516,22 +516,16 @@ async def _run_follow(account_id: str, payload: dict, *, cap: int, dry_run: bool
             "errors": errors, "cap": cap}
 
 
-_ACTIONS = {
-    "follow": _run_follow,
-}
-
-
 @register("auto_follow")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     payload = payload or {}
     action = payload.get("action")
     # Unknown action skips; never default to follow, which can buy a priced profile.
-    runner = _ACTIONS.get(action) if isinstance(action, str) else None
-    if runner is None:
+    if action != "follow":
         log.warning("auto_follow account=%s: action %r is not 'follow' — skipped",
                     account_id, action)
         return {"skipped": "bad_action", "action": action}
-    return await runner(
+    return await _run_follow(
         account_id, payload,
         cap=_int_knob(payload, "daily_cap", _DEFAULT_DAILY_CAP, lo=0, hi=_MAX_DAILY_CAP),
         dry_run=bool_knob(payload, "dry_run", True),

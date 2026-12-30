@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import String, and_, case, cast, func, or_, select, text, union_all
+from sqlalchemy import String, and_, case, cast, func, or_, select, text, tuple_, union_all
 from sqlalchemy.orm import aliased
 
 import csv_export
@@ -241,7 +241,7 @@ async def sales_records(
 
         def _page_query(cursor_at: Any, cursor_id: int | None, batch_size: int) -> Any:
             cur_cond = (
-                (or_(t.occurred_at < cursor_at, and_(t.occurred_at == cursor_at, t.id < cursor_id)),)
+                (tuple_(t.occurred_at, t.id) < tuple_(cursor_at, cursor_id),)
                 if cursor_at is not None and cursor_id is not None else ()
             )
             if 1 < len(accounts) <= 50:

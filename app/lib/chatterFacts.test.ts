@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memoryStore } from "./perfOutbox";
 import { RETRY_MAX_MS, STALE_MS, TICK_MS } from "./eventBusReducer";
 
-type Facts = typeof import("./chatterFacts");
+type Facts = typeof import("./chatterFactsProbes") & typeof import("./chatterFacts");
 type Call = [opId: string, kind: string, phase: string, meta: Record<string, unknown>];
 
 const T0 = 1_767_225_600_000;
@@ -15,7 +15,8 @@ let visibility: DocumentVisibilityState = "visible";
 
 async function load(): Promise<Facts> {
   vi.resetModules();
-  return import("./chatterFacts");
+  const [probesMod, factsMod] = await Promise.all([import("./chatterFactsProbes"), import("./chatterFacts")]);
+  return { ...probesMod, ...factsMod };
 }
 
 function setNav(key: string, value: unknown): void {
@@ -118,7 +119,7 @@ function fakeLocks() {
   return { request, query: vi.fn(async () => ({ held: [...held] })) };
 }
 
-function stubProbes(f: Facts) {
+function stubProbes(f: Pick<Facts, "probes">) {
   return {
     bench: vi.spyOn(f.probes, "bench").mockReturnValue(41.2),
     gpu: vi.spyOn(f.probes, "gpuRenderer").mockReturnValue(RENDERER),
@@ -1096,6 +1097,7 @@ describe("real client → relay ingest path", () => {
     vi.resetModules();
     vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => memoryStore() }));
     await import("./perfV2Runtime");
+    await (await import("./chatterFacts")).chatterFactsProbesMod.preload();
     const perf = await import("./perfLog");
     const probes = stubProbes(await import("./chatterFacts"));
     const ours = () => locks.request.mock.calls.map(([n]) => String(n)).filter((n) => n.startsWith("oi-"));
@@ -1142,6 +1144,7 @@ describe("real client → relay ingest path", () => {
     vi.resetModules();
     vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => memoryStore() }));
     await import("./perfV2Runtime");
+    await (await import("./chatterFacts")).chatterFactsProbesMod.preload();
     const perf = await import("./perfLog");
     stubProbes(await import("./chatterFacts"));
     perf.perfBoot();
@@ -1191,6 +1194,7 @@ describe("real client → relay ingest path", () => {
       vi.resetModules();
       vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => memoryStore() }));
       await import("./perfV2Runtime");
+      await (await import("./chatterFacts")).chatterFactsProbesMod.preload();
       const perf = await import("./perfLog");
       const p = stubProbes(await import("./chatterFacts"));
       perf.perfBoot();

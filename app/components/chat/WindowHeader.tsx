@@ -2,7 +2,7 @@
 
 
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useSfw } from "@/hooks/useBlurMode";
@@ -130,7 +130,7 @@ function HeaderControls({ actions, translate, rows }: {
   );
 }
 
-export function WindowHeader({ actions, tabs = true, left, leftAlign = "end", accountId }: {
+export const WindowHeader = memo(function WindowHeader({ actions, tabs = true, left, leftAlign = "end", accountId }: {
   actions?: ReactNode;
   tabs?: boolean;
   left?: ReactNode;
@@ -157,4 +157,4 @@ export function WindowHeader({ actions, tabs = true, left, leftAlign = "end", ac
       <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />
     </div>
   );
-}
+});

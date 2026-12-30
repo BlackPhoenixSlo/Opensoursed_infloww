@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { AlarmClock } from "lucide-react";
 
 import type { FanId } from "@/lib/fanId";
@@ -29,7 +29,7 @@ function Countdown({ fireAt }: { fireAt: number }) {
 
 const NOTICE = cn(MP.ours.Composer.notice, "flex items-center");
 
-export function TimedReminderNotice({
+export const TimedReminderNotice = memo(function TimedReminderNotice({
   accountId, fanId,
 }: { accountId: string | null; fanId: FanId | null }) {
   const key = reminderKey(accountId, fanId);
@@ -66,7 +66,7 @@ export function TimedReminderNotice({
       </button>
     </div>
   );
-}
+});
 
 export interface TimedMessagePopoverProps {
   accountId: string | null;
@@ -80,7 +80,7 @@ export interface TimedMessagePopoverProps {
   onPreset: (minutes: number) => void;
 }
 
-export function TimedMessagePopover(props: TimedMessagePopoverProps) {
+export const TimedMessagePopover = memo(function TimedMessagePopover(props: TimedMessagePopoverProps) {
   const { disabled } = props;
   const { open, setOpen, rootRef } = usePopover();
   if (open && disabled) setOpen(false);
@@ -110,4 +110,4 @@ export function TimedMessagePopover(props: TimedMessagePopoverProps) {
       )}
     </div>
   );
-}
+});

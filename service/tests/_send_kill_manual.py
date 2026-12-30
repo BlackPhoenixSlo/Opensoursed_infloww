@@ -114,7 +114,7 @@ async def _vault(req, fan: int | None):
                 await coro
     finally:
         auth._request_user.reset(tok)
-    return {"batch": out, "item": (vault_upload.latest_run(AID) or {}).get("items", [{}])[0]}
+    return {"batch": out, "item": (vault_upload.latest_of(vault_upload.account_runs(AID)) or {}).get("items", [{}])[0]}
 
 
 def vault_accept(fake: FakeHttp, url: str, body: dict):
@@ -141,7 +141,7 @@ def anchor_of(kind: str, target: int, anchor: str | None) -> str:
         return str(target)
     if kind == "vault_carrier" and anchor is None:
         import vault_upload
-        run = vault_upload.latest_run(AID) or {}
+        run = vault_upload.latest_of(vault_upload.account_runs(AID)) or {}
         return str(run.get("client_op_id") or run.get("run_id") or "")
     return anchor or ""
 

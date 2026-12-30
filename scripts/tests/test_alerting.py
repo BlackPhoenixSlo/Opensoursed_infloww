@@ -2,6 +2,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,52 @@ def test_failed_page_stays_pending_then_retries(env):
     assert len((tmp / "curl.log").read_text().splitlines()) == 3
     transition(e, 200, 1)
     assert len((tmp / "curl.log").read_text().splitlines()) == 3
+
+
+@pytest.mark.parametrize("key,age,pages", [("route-x", 1700, 0), ("route-x", 1801, 1), ("steal", 1801, 0)])
+def test_only_a_dead_site_pages_again_every_half_hour(env, key, age, pages):
+    e, tmp = env
+    state = tmp / "state" / key
+    state.write_text("bad\n")
+    old = time.time() - age
+    os.utime(state, (old, old))
+    script = f'. "{WATCHDOG}"; transition {key} 1 crit "Site not answering" "b"'
+    for _ in range(2):
+        subprocess.run(["bash", "-c", script], env={**e, "STUB_HTTP_CODE": "200"}, capture_output=True, timeout=30)
+    sent = (tmp / "curl.log.stdin").read_text() if (tmp / "curl.log.stdin").exists() else ""
+    assert sent.count("STILL DOWN: Site not answering") == pages
+    assert state.read_text().strip() == "bad"
+
+
+SYSTEMCTL_STUB = """#!/usr/bin/env bash
+u="${@: -1}"
+case "$1" in
+  is-enabled) [ -e "$HOME/$u.enabled" ] ;;
+  is-active) [ -e "$HOME/$u.active" ] ;;
+  enable) : > "$HOME/$u.enabled" ;;
+  start) [ -z "${STUB_START_FAILS:-}" ] && : > "$HOME/$u.active" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("fails,body", [("", "Started it again."), ("1", "It did not start: journalctl -u caddy")])
+def test_a_stopped_kept_unit_is_enabled_started_and_paged(env, fails, body):
+    e, tmp = env
+    for name, text in (("systemctl", SYSTEMCTL_STUB), ("timeout", '#!/usr/bin/env bash\nshift\nexec "$@"\n')):
+        (tmp / "bin" / name).write_text(text)
+        (tmp / "bin" / name).chmod(0o755)
+    (tmp / "fastt" / "watchdog.env").write_text(CHANNELS["telegram"] + 'KEEP_UNITS="caddy"\n')
+    watchdog = tmp / "vps-watchdog.sh"
+    watchdog.write_text(WATCHDOG.read_text().replace("/proc/", f"{tmp}/"))
+    shutil.copy(NOTIFY, tmp / "notify.sh")
+    for _ in range(2):
+        subprocess.run(["bash", str(watchdog)], env={**e, "STUB_HTTP_CODE": "200", "STUB_START_FAILS": fails},
+                       capture_output=True, timeout=30)
+    sent = (tmp / "curl.log.stdin").read_text()
+    assert (tmp / "caddy.enabled").exists()
+    assert (tmp / "caddy.active").exists() is not bool(fails)
+    assert sent.count(body) == 1
+    assert sent.count("RECOVERED: Service was stopped: caddy") == (0 if fails else 1)
 
 
 def test_short_outage_reports_recovery_after_failed_initial_alert(env):

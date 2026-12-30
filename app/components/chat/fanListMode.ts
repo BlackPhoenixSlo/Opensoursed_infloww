@@ -11,6 +11,7 @@ export type Action =
   | { type: "pickChip"; chip: ActiveChip }
   | { type: "chipShown"; chip: ActiveChip }
   | { type: "toggleAi" }
+  | { type: "aiChipHidden" }
   | { type: "scopeChanged"; scope: string }
   | { type: "selectStart" }
   | { type: "togglePick"; key: string }
@@ -29,6 +30,8 @@ export function fanListModeReducer(state: FanListMode, action: Action): FanListM
       return action.chip === state.chip ? state : { ...state, chip: action.chip };
     case "toggleAi":
       return state.aiRequested ? { ...state, aiRequested: false } : { ...state, aiRequested: true, picks: null };
+    case "aiChipHidden":
+      return state.aiRequested ? { ...state, aiRequested: false } : state;
     case "scopeChanged":
       return action.scope === state.scope ? state : { ...state, scope: action.scope, aiRequested: false };
     case "selectStart":

@@ -322,6 +322,11 @@ def case_sse_frames_are_gated_by_the_bound_group():
     assert events._wants(badges, frame) and not events._wants(badges, msg(5))
     assert events._for(badges, frame)["creator_refreshed"]["values"] == {"x": 1}, "stripped on a badges stream too"
     assert events._for(owner_sub, frame) is frame
+    no_counter = events.ew.Frame({"creator_refreshed": {"account_id": ACCOUNT, "values": {"unread_total": None, "x": 1}},
+                                  "__account_id": ACCOUNT})
+    got = events._for(sub, no_counter)["creator_refreshed"]["values"]
+    assert got == {"unread_total": None, "x": 1}, f"the app cannot tell this platform has no live total: {got}"
+    assert split_inbox.without_unread_total({"values": {"x": 1}}) == {"values": {"x": 1}}
     warmed = events.ew.Frame({"creator_warmed": {"account_id": ACCOUNT, "roster": {"unread": 9}, "now": 1},
                               "__account_id": ACCOUNT})
     assert "roster" not in events._for(sub, warmed)["creator_warmed"]

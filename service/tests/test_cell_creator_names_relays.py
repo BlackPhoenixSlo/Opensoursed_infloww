@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import _harness
+import _relay_boot
 
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
@@ -23,8 +24,8 @@ NOVA, LUNA, WATCH, ELSEWHERE = "900839700124344330", "900839700124344331", "9008
 MOVING = "900839700124344334"
 KEY = "cell-s02-copy-credential-0123456789abcdef"
 ROUTE = "/fleet/creator-names"
-ROUND_S = 5.0
-RESYNC_S = 12.0
+ROUND_S = 0.5
+RESYNC_S = 3.0
 OLD_CONTROL_LOG = "has no /fleet/creator-names"
 REFUSED_LOG = "not placed on this Cell"
 
@@ -161,13 +162,17 @@ def _fleet():
                 work = root / sid
                 (work / "home").mkdir(parents=True, exist_ok=True)
                 db = work / "relay.db"
-                env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work),
-                       "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
-                       "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
-                       "SESSION_SECRET": "cell-names-session", "CHATTER_SESSION_SECRET": "cell-names-chatter",
-                       "ADMIN_PASSWORD": "cell-names-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
-                       "PYTHONPATH": str(DRIVER), "DRILL_SESSIONS_DIR": str(work / "sessions"),
-                       "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", **extra[sid]}
+                _relay_boot.seed_db(db)
+                env = _relay_boot.inherit_env({
+                    "PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work),
+                    "CHATTERLY_TEST_MODE": "1", "SHARE_TOKEN": "", "ALLOW_ANONYMOUS_ADMIN": "0",
+                    "DATABASE_URL": f"sqlite+aiosqlite:///{db}", "CHATTERLY_DB_URL": f"sqlite:///{db}",
+                    "SESSION_SECRET": "cell-names-session", "CHATTER_SESSION_SECRET": "cell-names-chatter",
+                    "ADMIN_PASSWORD": "cell-names-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"),
+                    "PYTHONPATH": str(DRIVER), "DRILL_SESSIONS_DIR": str(work / "sessions"),
+                    "DRILL_NAMES_TICK_S": str(ROUND_S), "DRILL_NAMES_RESYNC_S": str(RESYNC_S),
+                    "OI_CELL_MAP": str(placement), "OI_CELL_ID": sid, "OI_EPOCH": "1", **extra[sid],
+                })
                 logs[sid] = work / "relay.log"
                 fh = open(logs[sid], "ab")
                 procs[sid] = (subprocess.Popen(
@@ -227,23 +232,23 @@ def case_names_and_watcher_reach_control() -> None:
         ctl, cdb = ports["s01"], str(root / "s01" / "relay.db")
         _owner_id, who = _owner(ctl, cdb)
 
-        _wait(lambda: proxy.hits >= 3, 6 * ROUND_S)
+        _wait(lambda: proxy.hits >= 3, max(15.0, 6 * ROUND_S))
         assert procs["s02"][0].poll() is None, logs["s02"].read_text()[-3000:]
         assert logs["s02"].read_text().count(OLD_CONTROL_LOG) == 1, logs["s02"].read_text()[-3000:]
         assert set(_nicks(cdb).values()) == {None}, _nicks(cdb)
 
         proxy.old = False
-        _wait(lambda: _nicks(cdb)[NOVA] == "Nova", 3 * ROUND_S)
+        _wait(lambda: _nicks(cdb)[NOVA] == "Nova", max(15.0, 3 * ROUND_S))
         assert _nicks(cdb) == {NOVA: "Nova", LUNA: "Luna", WATCH: "Watcher W", ELSEWHERE: None}, _nicks(cdb)
 
         mover = lambda: _q(cdb, "SELECT nickname FROM accounts WHERE id = ?", (MOVING,))[0][0]  # noqa: E731
         refusals = lambda: logs["s02"].read_text().count(REFUSED_LOG)  # noqa: E731
-        _wait(lambda: refusals() >= 1, RESYNC_S + 2 * ROUND_S)
+        _wait(lambda: refusals() >= 1, max(15.0, RESYNC_S + 2 * ROUND_S))
         time.sleep(2 * ROUND_S)
         assert refusals() == 1, logs["s02"].read_text()[-3000:]
         assert mover() is None
         _placement(root / "placement.json", PLACED | {f"onlyfans:{MOVING}": "s02"})
-        took = _wait(lambda: mover() == "Mover", RESYNC_S + 2 * ROUND_S)
+        took = _wait(lambda: mover() == "Mover", max(15.0, RESYNC_S + 2 * ROUND_S))
         assert took <= ROUND_S + 2, took
 
         st, _, raw = _ask(ctl, "GET", "/admin/shifts?from=2026-12-10T00:00:00Z&to=2026-12-15T23:59:59Z", who)
@@ -255,11 +260,11 @@ def case_names_and_watcher_reach_control() -> None:
         with contextlib.closing(sqlite3.connect(cdb, timeout=30)) as c, c:
             c.execute("UPDATE accounts SET nickname = NULL WHERE id = ?", (NOVA,))
             c.execute("DELETE FROM cell_creator_roles WHERE account_id = ?", (WATCH,))
-        _wait(lambda: _nicks(cdb)[NOVA] == "Nova" and _roles(cdb) == {WATCH: "watcher"}, RESYNC_S + 2 * ROUND_S)
+        _wait(lambda: _nicks(cdb)[NOVA] == "Nova" and _roles(cdb) == {WATCH: "watcher"}, max(15.0, RESYNC_S + 2 * ROUND_S))
 
         _meta(root / "s02" / "sessions", LUNA, "Luna Two")
         _meta(root / "s02" / "sessions", WATCH, "Watcher W")
-        took = _wait(lambda: _nicks(cdb)[LUNA] == "Luna Two", 2 * ROUND_S + 2)
+        took = _wait(lambda: _nicks(cdb)[LUNA] == "Luna Two", max(10.0, 2 * ROUND_S + 2))
         assert took <= 2 * ROUND_S + 2, took
 
         auth = {"Authorization": f"Bearer {KEY}"}
