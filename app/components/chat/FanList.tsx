@@ -44,6 +44,7 @@ import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useChatSortMode } from "@/hooks/useChatSortMode";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useHeldFor } from "@/hooks/useHeldFor";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useChatFolders } from "@/hooks/useChatFolders";
 import { useAccountPlatform } from "@/hooks/useCan";
@@ -667,7 +668,7 @@ export function FanList({
   // loaded chat in "All inboxes" (rung 4; NEEDS HUMAN in ticket 103).
   const markable = scopeRows(allRows);
 
-  function refreshInbox() {
+  const refreshInbox = useStableHandler(() => {
     const targets =
       scope.kind === "model" ? [scope.accountId] : accounts.map((a) => a.id);
     for (const aid of targets) {
@@ -682,7 +683,7 @@ export function FanList({
     // cached inbox would survive the button press. Then the Creator tab badge
     // and sidebar unread count re-read, so they follow the refreshed list.
     void q.refresh().then(() => qc.invalidateQueries({ queryKey: ["roster-counts"] }));
-  }
+  });
 
   // The Creator whose every unread chat is loaded: one Creator in scope, no
   // group, search or list narrowing the rows, the All or Unread filter, and
@@ -695,6 +696,11 @@ export function FanList({
       : null;
 
   const { markChatsRead, markAllRead, markingAll } = useFanListMarkRead({ markable, wholeCreator });
+  const onMarkAllRead = useStableHandler(markAllRead);
+  const openSplitInbox = useCallback(() => setSplitInboxOpen(true), []);
+  const startSelect = useCallback(() => dispatchMode({ type: "selectStart" }), []);
+  const toggleAi = useCallback(() => dispatchMode({ type: "toggleAi" }), []);
+  const openFolderPicker = useCallback(() => setPickerOpen(true), []);
 
   // Pre-warm the SW image cache for the top rows so the OF signed-URL
   // refresh round-trip happens once per fan-session rather than each time
@@ -909,19 +915,19 @@ export function FanList({
             ? inbox.models.map((m) => ({ ...m, name: accountById.get(m.accountId)?.nickname || m.accountId }))
             : null}
           onModelGroupChange={inbox.setModelGroup}
-          onOpenSplitInbox={chatterOnly ? null : () => setSplitInboxOpen(true)}
+          onOpenSplitInbox={chatterOnly ? null : openSplitInbox}
           fetching={q.isFetching}
           onRefresh={refreshInbox}
           markingAll={markingAll}
           hasUnread={markable.some(isUnreadChat)}
-          onMarkAllRead={markAllRead}
+          onMarkAllRead={onMarkAllRead}
           keepDrawerOpen={keepDrawerOpen}
           onKeepDrawerOpenChange={setKeepDrawerOpen}
           blurMode={blurMode}
           onBlurModeChange={setBlurMode}
           compactMedia={compactMedia}
           onCompactMediaChange={setCompactMedia}
-          onSelectChats={() => dispatchMode({ type: "selectStart" })}
+          onSelectChats={startSelect}
           onPreloadSelectChats={preloadBulkBar}
           sortMode={sortMode}
           oldestAllowed={oldestAllowed}
@@ -939,8 +945,8 @@ export function FanList({
           chips={chips}
           showAiReplies={hasFullAi}
           aiRepliesActive={aiReplies}
-          onToggleAiReplies={() => dispatchMode({ type: "toggleAi" })}
-          onOpenFolderPicker={() => setPickerOpen(true)}
+          onToggleAiReplies={toggleAi}
+          onOpenFolderPicker={openFolderPicker}
         />
         {!aiReplies && picks && bulkBarUi && (
           <bulkBarUi.FanListBulkBar

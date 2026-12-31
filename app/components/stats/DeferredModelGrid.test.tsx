@@ -46,6 +46,26 @@ describe("DeferredModelGrid", () => {
     expect(await screen.findByTestId("mock-per-model-grid")).toHaveAttribute("data-from", "2026-10-01");
   });
 
+  it("starts loading the data as soon as the grid is near, not before", async () => {
+    let cb!: (entries: Array<{ isIntersecting: boolean }>) => void;
+    class FakeIO {
+      constructor(fn: (entries: Array<{ isIntersecting: boolean }>) => void) { cb = fn; }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+    vi.resetModules();
+    const { DeferredModelGrid: Fresh } = await import("@/components/stats/DeferredModelGrid");
+    const onActive = vi.fn(() => { expect(gridSpy).not.toHaveBeenCalled(); });
+
+    render(<Fresh from="2026-10-01" to="2026-10-31" deferUntilNear onActive={onActive} />);
+    expect(onActive).not.toHaveBeenCalled();
+
+    await act(async () => { cb([{ isIntersecting: true }]); });
+    expect(onActive).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId("mock-per-model-grid")).toBeInTheDocument();
+  });
+
   it("mounts immediately when IntersectionObserver is unavailable", async () => {
     vi.stubGlobal("IntersectionObserver", undefined);
     render(<DeferredModelGrid from="2026-10-01" to="2026-10-31" deferUntilNear />);

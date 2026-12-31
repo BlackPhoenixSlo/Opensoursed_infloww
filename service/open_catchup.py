@@ -112,10 +112,11 @@ async def _scan(aid: str, client: Any, anchor: datetime | None) -> list[dict]:
 async def sync(
     aid: str, rows: list[dict], source: str, *, fence: Any = None, keep_newer_unread: bool = False,
     anchor: datetime | None = None, opened_at: datetime | None = None,
-) -> tuple[set[tuple[int, int]], list[int], int]:
+) -> tuple[set[tuple[int, int]], list[int], int, set[int]]:
     import messages
     import webhook_dispatch
 
+    gaps: set[int] = set()
     have = await stored(aid, rows)
     missing = picks = decide.missing(rows, have)
     if opened_at is not None:
@@ -129,12 +130,13 @@ async def sync(
     saved = 0
     for fan in picks:
         saved += await webhook_dispatch.enqueue_fan_scrape(aid, fan, source, peek_only=True)
-    return have, missing, saved
+    return have, missing, saved, gaps
 
 
 async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
     import account_health
     import accounts
+    import event_transcoder
     import events
     import relay_cache
     aid, t0 = str(account_id), time.monotonic()
@@ -146,10 +148,16 @@ async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
     await _sleep(random.uniform(0, JITTER_S))
     anchor = await _anchor(aid, opened_at)
     rows = await _scan(aid, client, anchor)
-    have, missing, saved = await sync(aid, rows, SOURCE, keep_newer_unread=True, anchor=anchor, opened_at=opened_at)
+    have, missing, saved, gaps = await sync(aid, rows, SOURCE, keep_newer_unread=True, anchor=anchor, opened_at=opened_at)
     news = decide.bumps(rows, have, anchor, watcher=accounts.is_watcher(aid))
     for lm in news:
         events.bump_head(aid, lm)
+    late = {*missing, *gaps}
+    for fan, _, lm in filter(None, map(decide._last, rows)):
+        if fan not in late:
+            continue
+        relay_cache.patch("list_chats", aid, event_transcoder._inbox_patcher(fan, lm, outbound=True))
+        await events.broadcast({"chat_gap_filled": {"fan_id": events.js_safe_id(fan)}, "__account_id": aid})
     if missing:
         relay_cache.invalidate("roster_count", aid)
     out = {"rows": len(rows), "saved": saved, "bumped": len(news),

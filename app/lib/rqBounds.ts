@@ -8,14 +8,15 @@ import { sendStash } from "@/lib/sendStash";
 export const DEFAULT_INACTIVE_CAP = 24;
 
 const SEED_FAMILY = "messages-local-seed";
+const OPENED_SEED_FAMILY = `${SEED_FAMILY}:opened`;
 export const OPENED_SEEDS_CAP = 24;
 const openedSeeds = new WeakSet<Query>();
 
 export const INACTIVE_FAMILY_CAPS: Readonly<Record<string, number>> = {
   chats: 48,
   messages: 100,
-  "messages-local-seed": 240,
-  "messages-local-seed:opened": OPENED_SEEDS_CAP,
+  [SEED_FAMILY]: 240,
+  [OPENED_SEED_FAMILY]: OPENED_SEEDS_CAP,
   "of-user": 100,
   "fan-chat-media": 50,
   "chat-pinned": 50,
@@ -51,7 +52,7 @@ function capFamilyOf(q: Query): string {
   const [head, accountId, fanId] = q.queryKey;
   const inThread = head === SEED_FAMILY && openedSeeds.has(q)
     && typeof accountId === "string" && (typeof fanId === "string" || typeof fanId === "number") && liveHeadFetched(accountId, fanId);
-  return inThread ? `${SEED_FAMILY}:opened` : familyOf(q.queryKey);
+  return inThread ? OPENED_SEED_FAMILY : familyOf(q.queryKey);
 }
 
 function hasUnresolvedSend(q: Query): boolean {

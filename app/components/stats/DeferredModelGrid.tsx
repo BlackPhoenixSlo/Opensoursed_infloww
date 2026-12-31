@@ -16,6 +16,7 @@ export interface DeferredModelGridProps {
   enabled?: boolean;
   deferUntilNear?: boolean;
   rootMargin?: string;
+  onActive?: () => void;
 }
 
 export function DeferredModelGrid({
@@ -24,6 +25,7 @@ export function DeferredModelGrid({
   enabled = true,
   deferUntilNear = false,
   rootMargin = "600px 0px",
+  onActive,
 }: DeferredModelGridProps) {
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const [near, setNear] = useState(() => !deferUntilNear || typeof IntersectionObserver === "undefined");
@@ -48,6 +50,10 @@ export function DeferredModelGrid({
   const active = enabled && near;
   const mod = useLazyModule(perModelGridMod, active);
   const Grid = mod?.default;
+
+  useEffect(() => {
+    if (active && !Grid) onActive?.();
+  }, [active, Grid, onActive]);
 
   if (!active || !Grid) {
     return (

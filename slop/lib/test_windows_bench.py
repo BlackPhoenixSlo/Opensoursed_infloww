@@ -2,6 +2,7 @@ import asyncio
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,6 +59,54 @@ def test_one_chat_needs_the_first_line_still_rows_and_a_landed_jump():
     assert wb.one_chat_ok(ok)
     for bad in ({"first_line_found": False}, {"row_shift_px": []}, {"row_shift_px": [0, None]}, {"row_shift_px": [40]}, {"quote_jump": {"shown": False}}):
         assert not wb.one_chat_ok({**ok, **bad})
+
+
+CFG = {"cycles": 60, "warm": 6, "every": 18, "keys": 12, "reps": 1, "wins": [1, 3]}
+
+
+@pytest.mark.parametrize("bad", [{"reps": 0}, {"warm": 0}, {"every": 0}, {"keys": 0}, {"wins": [1, 0]}, {"cycles": 6}])
+def test_a_count_that_measures_nothing_is_refused(bad):
+    wb.check_cfg(CFG)
+    with pytest.raises(ValueError, match=f"windows bench: {next(iter(bad))}="):
+        wb.check_cfg({**CFG, **bad})
+
+
+def test_two_builds_of_one_name_are_refused():
+    assert list(wb.builds("/x/a/app+/x/b/app")) == ["a", "b"] and wb.builds("") == {}
+    for other in ("/x/a/app+/y/a/app", "/x/this/app"):
+        with pytest.raises(ValueError, match="second build"):
+            wb.builds(other)
+
+
+def test_a_mark_without_the_query_client_is_named():
+    assert wb.blind([{"cycle": 6, "wins": [{"rq": 4}, {"rq": 9}]}, {"cycle": 60, "wins": [{"rq": 4}, {"rq": 0}]}]) == ["cycle 60 window 2"]
+
+
+class _First:
+    async def send(self, *_, **__):
+        pass
+
+    js = until = send
+
+
+def _shift(tabs):
+    return wb.Shift(SimpleNamespace(tabs=tabs, send=_First().send), {"account": "1", "fans": [1, 2, 3]}, None, {})
+
+
+def test_a_window_that_never_opens_ends_the_leg(monkeypatch):
+    monkeypatch.setattr(wb, "WINDOW_S", 0.1)
+    with pytest.raises(RuntimeError, match="window 2 of 3 never opened"):
+        asyncio.run(asyncio.wait_for(_shift([_First()]).open("http://x", [], 3), 5))
+
+
+def test_a_window_closed_or_added_during_the_leg_ends_it():
+    s = _shift([1, 2])
+    s.wins = [1, 2]
+    s.same_windows()
+    for tabs in ([1], [1, 2, 3]):
+        s.c.tabs = tabs
+        with pytest.raises(RuntimeError, match=f"{len(tabs)} tabs at the end, 2 opened"):
+            s.same_windows()
 
 
 def test_a_dialog_that_never_closes_is_a_missed_action():

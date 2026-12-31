@@ -15,6 +15,7 @@ from slop.actors.ui import LAUNCH_ARGS
 from slop.lib import heavy_session as hs
 from slop.lib.cli import load as load_scenario
 from slop.lib.img_relay import arm_run
+from slop.lib.windows_bench import builds
 from slop.seed import agency, agency_notifications_bulk, chatters, earnings, ledger_bulk, ppv_purchases, shift_history, tracking_campaigns, vault_items
 
 UI = True
@@ -43,6 +44,12 @@ async def _money(ctx, cs: list[dict]) -> None:
 
 
 async def run(ctx) -> None:
+    cfg = {"cpu": float(ctx.param("cpu", 4)), "profile": bool(int(ctx.param("profile", 0))), "count": False, "parts": str(ctx.param("parts", "all")).split("+"),
+           "laps": int(ctx.param("laps", 2)), "clicks": int(ctx.param("clicks", 8)),
+           "only": [r for r in str(ctx.param("only", "")).split("+") if r] or None}
+    plan = [x.partition(":")[::2] for x in str(ctx.param("sessions", "")).split("+") if x] or [("+".join(cfg["parts"]), "profile" if cfg["profile"] else "time")]
+    hs.check_cfg(cfg, plan)
+    others = builds(str(ctx.param("other", "")))
     w = ctx.world
     await agency.seed(w)
     cs, _by, world, vault, assets = _TYPING._world(w, int(ctx.param("vault", 200)))
@@ -68,12 +75,13 @@ async def run(ctx) -> None:
         await asyncio.sleep(0.25)
     else:
         raise RuntimeError("the OF socket pump never connected: pushes would reach nobody")
-    seq = itertools.count(_TYPING.SENT_ID + 10_000_000)
+    seq, bursts = itertools.count(_TYPING.SENT_ID + 10_000_000), itertools.count(1)
 
-    async def push(n: int) -> None:
+    async def push(n: int) -> str:
+        mark = f"live line {next(bursts)}"
         fans = [int(c["withUser"]["id"]) for c in fake.chats[world["account"]][:n]]
         for fan in fans:
-            msg = {"id": next(seq), "text": f"f{fan} live line", "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+            msg = {"id": next(seq), "text": f"f{fan} {mark}", "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00"),
                    "fromUser": {"id": fan}, "isFree": True, "price": 0, "mediaCount": 0, "media": [], "isNew": True}
             with fake.lock:
                 fake.head_chat(world["account"], fan, msg)
@@ -83,21 +91,15 @@ async def run(ctx) -> None:
                 sale = ppv_purchases.note(next(seq), fan, msg["id"], cents=2_500, at=datetime.now(timezone.utc))
                 await asyncio.to_thread(fake.push_ws, world["account"], {"new_message": sale})
             await asyncio.sleep(0.03)
+        return mark
 
-    cfg = {"cpu": float(ctx.param("cpu", 4)), "profile": bool(int(ctx.param("profile", 0))), "count": False, "parts": str(ctx.param("parts", "all")).split("+"),
-           "laps": int(ctx.param("laps", 2)), "clicks": int(ctx.param("clicks", 8)),
-           "only": [r for r in str(ctx.param("only", "")).split("+") if r] or None}
     cookies = [{"name": c.name, "value": c.value, "url": ctx.app, "expires": time.time() + 86400} for c in ctx.owner.c.cookies.jar]
     apps = {"this": (ctx.stack.app_env_of(), None)}
-    others = [Path(p).expanduser() for p in str(ctx.param("other", "")).split("+") if p]
-    for cwd in others:
-        name = cwd.resolve().parent.name if cwd.name == "app" else cwd.name
+    for name, cwd in others.items():
         apps[name] = (ctx.stack.build_next_app(name, cwd=cwd), cwd)
     if others:
         ctx.stack.stop_app()
         ctx.stack.start_app(apps["this"][0])
-    plain = "profile" if cfg["profile"] else "time"
-    plan = [x.split(":") for x in str(ctx.param("sessions", "")).split("+") if x] or [("+".join(cfg["parts"]), plain)]
     pair = lambda mode: ([*apps, *reversed(apps)] if mode == "time" else [*apps]) if others else ["this"] * int(ctx.param("reps", 1))  # noqa: E731
     order = [(name, parts, mode) for parts, mode in plan for name in pair(mode)]
     runs, live = [], "this"
@@ -122,4 +124,9 @@ async def run(ctx) -> None:
     ctx.note(*lines)
     ctx.metric("unmodelled", dict(fake.unmodelled))
     ctx.check("every session measured", bool(runs) and all(r["rows"] for r in runs), runs=len(runs))
+    bad = [f"{r['app']} {r['parts']}: {x['act']}: {x['err']}" for r in runs for x in hs.failed(r["rows"])]
+    ctx.check("every action worked", not bad, failed=len(bad), first=bad[:5])
+    if counts := [r for r in runs if r["mode"] == "count"]:
+        blind = [f"{r['app']} {r['parts']}: {k}" for r in counts for k in hs.unmeasured(r["rows"])]
+        ctx.check("every call counter counted", not blind, zero=blind)
     ctx.check("no page error", not [e for r in runs for e in r["errors"]], errors=[e for r in runs for e in r["errors"]][:5])

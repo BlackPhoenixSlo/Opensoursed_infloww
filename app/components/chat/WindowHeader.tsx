@@ -7,7 +7,7 @@ import { memo, useState, type ReactNode } from "react";
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useSfw } from "@/hooks/useBlurMode";
 import { MP } from "@/lib/messagesPro";
-import { railVisibleOn, surfaceOf, useRailSettings, withRailOn } from "@/lib/moneyRailStorage";
+import { railVisibleOn, setRailOn, surfaceOf, useRailSettings } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
 import { useTwoRows } from "./useCreatorTabs";
@@ -22,7 +22,7 @@ const O = MP.ours.WindowHeader;
 
 export function RailSwitch({ inline = false }: { inline?: boolean }) {
   const surface = surfaceOf(usePathname());
-  const [settings, commit] = useRailSettings();
+  const [settings] = useRailSettings();
   const railOn = settings === null || railVisibleOn(settings, surface);
   return (
     <button
@@ -32,7 +32,7 @@ export function RailSwitch({ inline = false }: { inline?: boolean }) {
       aria-label="Box notifications"
       data-testid="mp-notif-switch"
       disabled={settings === null}
-      onClick={() => { if (settings) commit(withRailOn(settings, surface, !railOn)); }}
+      onClick={() => setRailOn(surface, !railOn)}
       title={railOn
         ? "BoxNotif on: Buys & tips notifications panel shown, click to hide it on this page"
         : "BoxNotif off: Buys & tips notifications panel hidden, click to show it on this page"}

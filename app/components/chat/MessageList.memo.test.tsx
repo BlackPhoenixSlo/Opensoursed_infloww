@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -18,6 +18,8 @@ vi.mock("./bubbleTranslationView", async (orig) => {
 import { renderWithProviders } from "@/test-utils";
 import { MessageList } from "@/components/chat/MessageList";
 import type { OFMessage } from "@/lib/relay";
+import { resetTranslationsForTests } from "@/hooks/useTranslations";
+import { relayPost, translationReadyClient } from "./composerTestHarness";
 import { baseProps, bubbleBox, msg } from "./messageListTestHarness";
 import { AUTO_PIN_BACKSTOP_MS } from "./threadPin";
 import { THREAD_ROWS_KEEP, THREAD_ROWS_MAX, THREAD_WINDOW, THREAD_WINDOW_STEP } from "./threadWindow";
@@ -208,7 +210,7 @@ describe("MessageList mounted rows over a long chat", () => {
       const height = i < 0 ? view : ROW;
       return { top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON() {} };
     });
-    const { rerender } = renderWithProviders(list(make(N)));
+    const { rerender } = renderWithProviders(list(make(N)), translationReadyClient());
     act(() => { vi.advanceTimersByTime(AUTO_PIN_BACKSTOP_MS); });
     let peak = 0;
     const until = (n: number) => {
@@ -261,6 +263,44 @@ describe("MessageList mounted rows over a long chat", () => {
     document.getSelection()!.removeAllRanges();
     until(N + 105);
     expect(row.isConnected).toBe(false);
+  });
+
+  it.each([
+    { name: "Translate", threadMode: false, click: "Translate", after: "Show original", text: "EN m29" },
+    { name: "Show original", threadMode: true, click: "Show original", after: "Translate", text: "m29" },
+  ])("a dropped row comes back with its $name choice and its media still expanded", async ({ threadMode, click, after, text }) => {
+    resetTranslationsForTests();
+    relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((t) => ({ text: `EN ${t}`, lang: "fr" })) } : {}));
+    if (threadMode) window.localStorage.setItem("chatterly:translate-en", "1");
+    const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const id = N - THREAD_WINDOW + 1;
+    const media = Array.from({ length: 5 }, (_, i) => ({ id: 900 + i, type: "photo", files: { thumb: { url: `https://cdn/${i}.jpg` } } }));
+    const { until } = chat(VIEW, (n) => rows(n).map((m) => (m.id === id ? { ...m, media } as OFMessage : m)));
+    const line = () => bubbleBox(document.body, id).parentElement!.parentElement!;
+    const chosen = () => {
+      expect(within(line()).getByRole("button", { name: after })).toBeTruthy();
+      expect(within(line()).getByText(text)).toBeTruthy();
+      expect(within(line()).getByRole("button", { name: "show less" })).toBeTruthy();
+    };
+    try {
+      await flush();
+      fireEvent.click(within(line()).getByRole("button", { name: click }));
+      fireEvent.click(within(line()).getByRole("button", { name: "+2" }));
+      await flush();
+      chosen();
+      const row = bubbleBox(document.body, id);
+      until(N + 100);
+      expect(row.isConnected).toBe(false);
+      expect(document.querySelector(`[data-msg-id="${id}"]`)).toBeNull();
+      while (!document.querySelector(`[data-msg-id="${id}"]`)) {
+        fireEvent.click(screen.getByRole("button", { name: /load older messages/i }));
+      }
+      await flush();
+      chosen();
+    } finally {
+      relayPost.mockReset().mockImplementation(() => Promise.resolve({}));
+    }
   });
 
   it("a reader scrolled up keeps every row under their eyes", () => {

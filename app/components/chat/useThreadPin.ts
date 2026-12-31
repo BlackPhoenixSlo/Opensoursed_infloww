@@ -36,6 +36,7 @@ export function useThreadPin({
   // Until pinned, the top-sentinel observer would fire at scrollTop 0 and yank the view to old messages.
   const firstLoadPendingRef = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const showJumpRef = useRef(false);
   const [autoPinActive, setAutoPinActive] = useState(true);
   const committedRef = useRef<OFMessage[] | null>(null);
   const snapshotRef = useRef<{ for: OFMessage[]; pre: Scroll | null } | null>(null);
@@ -57,6 +58,7 @@ export function useThreadPin({
   const atBottomRef = useRef(true);
 
   const releasePin = useCallback(() => {
+    if (!firstLoadPendingRef.current) return;
     firstLoadPendingRef.current = false;
     setAutoPinActive(false);
   }, []);
@@ -192,7 +194,10 @@ export function useThreadPin({
         pending: firstLoadPendingRef.current,
         distance,
       });
-      setShowJumpLatest(d.showJump);
+      if (d.showJump !== showJumpRef.current) {
+        showJumpRef.current = d.showJump;
+        setShowJumpLatest(d.showJump);
+      }
       programmaticScrollRef.current = false;
       if (d.release) releasePin();
       if (!firstLoadPendingRef.current && atBottomRef.current && !wasAtBottom) onBottomRef.current?.(c);

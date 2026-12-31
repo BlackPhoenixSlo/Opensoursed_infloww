@@ -14,7 +14,8 @@ sends nothing, on one Creator whose chats are all answered. `--live` writes one 
 `--creators N --cap M` ticks N such Creators in turn with the chat book capped at M messages (a tree without the book ignores the cap).
 
 `BENCH_ROOT` (both scripts) defaults to this checkout, so one bench can measure `main` and a branch. The run's temp folder is
-deleted at the end, also after Ctrl-C (exit 130), SIGTERM (exit 143) or a crash; the relay is stopped first. Same `--seed` = same Creators,
+deleted at the end, also after Ctrl-C (exit 130), SIGTERM (exit 143) or a crash; the relay is stopped first. Exit 1 = the file is
+written but the run measured the wrong thing (no automation ran, a Creator's socket was down, a refused config, a failing chat); each reason is a `!!` line. Same `--seed` = same Creators,
 fans, DMs, sales and new subscribers at the same second. One run is about warm + seconds + 1 minute.
 
 ## Columns

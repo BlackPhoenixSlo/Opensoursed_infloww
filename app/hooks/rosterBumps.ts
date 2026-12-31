@@ -65,5 +65,5 @@ export function rosterBumpsReducer(s: RosterBumps, a: Action): RosterBumps {
   }
 }
 
-export const pendingCount = (s: RosterBumps | undefined, accountId: string, since = -Infinity): number =>
+export const pendingCount = (s: Pick<RosterBumps, "pending"> | undefined, accountId: string, since = -Infinity): number =>
   Object.values(s?.pending[accountId] ?? {}).filter((at) => at > since).length;

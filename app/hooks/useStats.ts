@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import type { Gran } from "@/components/stats/chart";
 import { ssePoll } from "@/lib/events";
@@ -377,14 +377,34 @@ export function fetchPerModelCardsRefresh(from: string | null, to: string | null
 export const perModelKey = (from: string | null, to: string | null, { engagement = false, cards = false } = {}) =>
   cards ? ["stats", "per-model", from, to, engagement, "cards"] : ["stats", "per-model", from, to, engagement];
 
+function fetchPerModel(from: string | null, to: string | null, { engagement = false, cards = false } = {}) {
+  return acrossCellsPartial<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX);
+}
+
+const cardsStaleTime = (q: { state: { data?: PerModelResp } }) =>
+  q.state.data?.failedCells?.length ? 0 : CACHE.staleTime;
+
+function perModelQuery(from: string | null, to: string | null, { engagement = false, cards = false } = {}) {
+  return {
+    queryKey: perModelKey(from, to, { engagement, cards }),
+    queryFn: () => fetchPerModel(from, to, { engagement, cards }),
+    staleTime: cards ? cardsStaleTime : CACHE.staleTime,
+    gcTime: CACHE.gcTime,
+  };
+}
+
+export function prefetchPerModelCards(qc: QueryClient, from: string | null, to: string | null): void {
+  void qc.prefetchQuery(perModelQuery(from, to, { cards: true }));
+}
+
 export function usePerModel(
   from: string | null, to: string | null,
   { engagement = false, cards = false, enabled = true }: { engagement?: boolean; cards?: boolean; enabled?: boolean } = {},
 ) {
   return useQuery<PerModelResp>({
-    queryKey: perModelKey(from, to, { engagement, cards }),
+    ...CACHE,
+    ...perModelQuery(from, to, { engagement, cards }),
     enabled,
-    queryFn: () => acrossCellsPartial<PerModelResp>(perModelUrl(from, to, { engagement, cards }), mergePerModel, BG_CTX),
     select: (data) => ({
       ...data,
       per_model: (data.per_model ?? []).map((m) => ({
@@ -393,7 +413,7 @@ export function usePerModel(
         pending_by_kind: m.pending_by_kind ?? ZERO_MODEL_KIND,
       })),
     }),
-    ...CACHE,
+    ...(cards ? { refetchOnMount: true as const } : {}),
   });
 }
 

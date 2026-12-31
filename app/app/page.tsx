@@ -2,20 +2,23 @@
 
 
 import { Loader2 } from "lucide-react";
-import { type ReactNode } from "react";
+import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, type ReactNode } from "react";
 
 import DashboardHeader, {
   DashboardPeriodProvider, DashboardPeriodTabs, EmployeeSalesCard, useDashboardPeriod, WHITE,
 } from "@/components/home/DashboardHeader";
 import { MyShiftsCard } from "@/components/home/ShiftCards";
 import CellDownNote from "@/components/cells/CellDownNote";
-import { DeferredModelGrid } from "@/components/stats/DeferredModelGrid";
+import { DeferredModelGrid, preloadModelGrid } from "@/components/stats/DeferredModelGrid";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { EmptyState, IfCard } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { cardKey, cardSpan, DASHBOARD_CARDS, type DashboardCardId } from "@/lib/dashboardCards";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { prefetchPerModelCards } from "@/hooks/useStats";
+import { onIdle } from "@/lib/idle";
 import { useTimesheet } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
 
@@ -128,12 +131,19 @@ function WorkedHours() {
 
 function PerModelExtra() {
   const { from, to, ready } = useDashboardPeriod();
+  const restoring = useIsRestoring();
+  const qc = useQueryClient();
+  const prefetch = useCallback(() => prefetchPerModelCards(qc, from, to), [qc, from, to]);
+  useEffect(() => {
+    if (!ready || restoring) return;
+    return onIdle(() => { preloadModelGrid(); prefetch(); }, 1500);
+  }, [ready, restoring, prefetch]);
   return (
     <section aria-labelledby="dash-extra-title" className="flex flex-col gap-4">
       <h2 id="dash-extra-title" title={EXTRA_LABEL} className="text-[16px] font-medium text-fg-dim">
         {EXTRA_LABEL}
       </h2>
-      <DeferredModelGrid from={from} to={to} enabled={ready} deferUntilNear />
+      <DeferredModelGrid from={from} to={to} enabled={ready} deferUntilNear rootMargin="150px 0px" onActive={prefetch} />
     </section>
   );
 }

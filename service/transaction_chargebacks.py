@@ -9,6 +9,7 @@ from typing import Iterable, Literal
 from sqlalchemy import select
 
 import of_pacing
+import relay_cache
 import transaction_ingest as ti
 from db.engine import get_session
 from db.models import Transaction
@@ -172,7 +173,10 @@ async def apply_chargebacks(account_id: str, items: list[dict]) -> dict:
                 if op.writes:
                     held[op.target.id].status = _CHARGEDBACK
                     await ti.apply_lifetime_delta(s, account_id, op.target.fan_id, op.lifetime_delta)
-        await _announce(account_id, [op for op in ops if op.writes])
+        written = [op for op in ops if op.writes]
+        if written:
+            relay_cache.invalidate("payouts", account_id)
+        await _announce(account_id, written)
     _log_ops(account_id, ops)
     counts = {k: sum(op.outcome == k for op in ops)
               for k in ("applied", "already", "open", "unmatched", "ambiguous")}

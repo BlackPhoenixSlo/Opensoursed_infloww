@@ -15,6 +15,8 @@ import os
 import random
 import re
 import shutil
+import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -31,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 SHOTS = ROOT / "scripts/demo-shots"
 DIST = ".next/media-memory"
+BUILT = ROOT / "app" / DIST / "bench-commit"
 PROFILES = {
     "desktop": {"viewport": {"width": 1440, "height": 900}, "device_scale_factor": 2},
     "desktop1x": {"viewport": {"width": 1920, "height": 1080}, "device_scale_factor": 1},
@@ -54,6 +57,10 @@ def env_base(tmp: Path, relay_port: int, app_port: int) -> dict[str, str]:
             "ADMIN_PASSWORD": "bench-admin-not-for-prod", "RELAY_URL": relay, "NEXT_DIST_DIR": DIST, "NEXT_TELEMETRY_DISABLED": "1"}
 
 
+def head() -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
 def build(args) -> None:
     env = {**os.environ, "RELAY_URL": f"http://127.0.0.1:{args.port}", "NEXT_DIST_DIR": DIST, "NEXT_TELEMETRY_DISABLED": "1", "NODE_ENV": "production"}
     keep = {f: (ROOT / "app" / f).read_bytes() for f in ("tsconfig.json", "next-env.d.ts") if (ROOT / "app" / f).exists()}
@@ -62,6 +69,7 @@ def build(args) -> None:
     finally:
         for f, body in keep.items():
             (ROOT / "app" / f).write_bytes(body)
+    BUILT.write_text(head())
 
 
 class Pictures:
@@ -343,6 +351,8 @@ class Meter:
         end = time.time() + 30
         while not done.is_set() and time.time() < end:
             self.page.wait_for_timeout(100)
+        if not done.is_set():
+            raise RuntimeError("the memory dump never finished: the image cache would read 0")
         names = {e["pid"]: e["args"]["name"] for e in got if e.get("name") == "process_name"}
         out: dict[str, dict[str, float]] = {}
         for e in got:
@@ -361,17 +371,56 @@ def worker_cmd(args, now: int) -> list[str]:
     return [*cmd, *(["--detail"] if args.detail else []), *(["--gpu"] if args.gpu else []), *(["--pressure"] if args.pressure else []), *(["--unmatched"] if args.unmatched else []), *(["--shots", args.shots] if args.shots else [])]
 
 
-def run(args) -> None:
-    names = [x for n in (args.only.split(",") if args.only else SCREENS) for x in ([f"sweep{i}" for i in range(4)] if n == "sweep" else [n])]
-    if args.jobs > 1 and not all(n.startswith("sweep") for n in names):
+def pick(only: str, profile: str, jobs: int) -> list[str]:
+    sweeps = [f"sweep{i}" for i in range(4)]
+    names = [x for n in (only.split(",") if only else SCREENS) for x in (sweeps if n == "sweep" else [n])]
+    if bad := [n for n in names if n not in (*SCREENS, *sweeps)] + [p for p in profile.split(",") if p not in PROFILES]:
+        raise SystemExit(f"unknown {', '.join(map(repr, bad))}; --only {','.join((*SCREENS, 'sweep', *sweeps))} --profile {','.join(PROFILES)}")
+    if jobs < 1:
+        raise SystemExit("--jobs must be >= 1")
+    if jobs > 1 and not all(n in sweeps for n in names):
         raise SystemExit("--jobs > 1 is only for --only sweep: Pss splits shared Chromium and GPU driver pages over every open browser, so memory reads too low")
+    return [f"{p}:{n}" for p in profile.split(",") for n in names]
+
+
+def need_free(*ports: int) -> None:
+    for port in ports:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                raise SystemExit(f"port {port} is taken: the bench would measure another server") from None
+
+
+def problems(runs: dict, failed: list[str]) -> list[str]:
+    steps = [(p, label, r) for p, got in runs.items() for label, r in got.items()]
+    return [f"no result from {j}" for j in failed] + [f"{p} {label}: {r['error']}" for p, label, r in steps if "error" in r] + ([] if steps else ["nothing ran"])
+
+
+class NotUp(SystemExit):
+    pass
+
+
+def on_term(*_) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(143)
+
+
+def run(args) -> None:
+    jobs = pick(args.only, args.profile, args.jobs)
+    commit = head()
+    if (built := BUILT.read_text() if BUILT.exists() else "no commit") != commit:
+        raise SystemExit(f"the build in app/{DIST} is of {built}, HEAD is {commit}: run `bench.py build` first")
+    need_free(args.port, args.port + 1)
+    signal.signal(signal.SIGTERM, on_term)
     tmp = Path(tempfile.mkdtemp(prefix="media-memory-", dir=args.tmp))
     app_port = args.port + 1
     env = env_base(tmp, args.port, app_port)
     os.environ.update({k: env[k] for k in ("DEMO_SHOTS_ROOT", "DEMO_SHOTS_TMP", "DEMO_SHOTS_APP", "DEMO_SHOTS_RELAY")})
     app = env["DEMO_SHOTS_APP"]
-    procs = []
-    out: dict = {"commit": subprocess.check_output(["git", "rev-parse", "--short=10", "HEAD"], cwd=ROOT, text=True).strip(), "runs": {}}
+    procs, live = [], []
+    out: dict = {"commit": commit[:10], "runs": {}}
     try:
         procs.append(subprocess.Popen([sys.executable, str(SHOTS / "relay_guarded.py")], env=env, stdout=open(tmp / "relay.log", "w"), stderr=subprocess.STDOUT))
         procs.append(subprocess.Popen(["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", str(app_port)], cwd=ROOT / "app",
@@ -379,17 +428,18 @@ def run(args) -> None:
                                       stdout=open(tmp / "next.log", "w"), stderr=subprocess.STDOUT))
         for url in (f"{env['DEMO_SHOTS_RELAY']}/livez", f"{app}/login"):
             for _ in range(240):
+                if dead := [p.args[1] for p in procs if p.poll() is not None]:
+                    raise NotUp(f"{dead[0]} stopped before {url} answered; logs in {tmp}")
                 try:
                     urllib.request.urlopen(url, timeout=5).read()
                     break
                 except Exception:  # noqa: BLE001
                     time.sleep(0.5)
             else:
-                raise SystemExit(f"{url} never answered; logs in {tmp}")
-        jobs = [f"{p}:{n}" for p in args.profile.split(",") for n in names]
+                raise NotUp(f"{url} never answered; logs in {tmp}")
         now = int(time.time())
         subprocess.run([*worker_cmd(args, now), "--job", "seed"], env=env, check=True)
-        waiting, live, failed = [j for j in jobs], [], []
+        waiting, failed = [*jobs], []
         while waiting or live:
             while waiting and len(live) < args.jobs:
                 j = waiting.pop(0)
@@ -402,11 +452,16 @@ def run(args) -> None:
                     out["runs"].setdefault(j.split(":")[0], {}).update(json.loads(f.read_text()))
                 else:
                     failed.append(j)
-        if failed:
-            print("!! no result from", failed, flush=True)
         if args.out:
             Path(args.out).write_text(json.dumps(out, indent=1))
+        if bad := problems(out["runs"], failed):
+            print(*(f"!! {b}" for b in bad), sep="\n", flush=True)
+            raise SystemExit(1)
+    except NotUp:
+        args.keep = True
+        raise
     finally:
+        procs = [p for _, p in live] + procs
         for p in procs:
             p.terminate()
         for p in procs:
@@ -489,6 +544,8 @@ def work(args) -> None:
             if light:
                 for (where, nw, w), n in Counter((i["where"].split(" < ")[0], i["nw"], round(i["w"])) for i in r["worst"]).items():
                     print(f"      >2x {n}: {nw}px drawn {w} css px  {where}", flush=True)
+        if errs:
+            got[label].setdefault("error", f"page error: {errs[0]}")
         if errs or router.offhost:
             print("  errors:", errs[:3], sorted(set(router.offhost))[:5], flush=True)
         if args.unmatched and router.unmatched:
@@ -510,8 +567,12 @@ def screens(d) -> dict[str, list]:
 
     def go(path, wait):
         def step(page, app):
-            page.goto(app + path, wait_until="domcontentloaded", timeout=90_000)
+            r = page.goto(app + path, wait_until="domcontentloaded", timeout=90_000)
+            if r and r.status >= 400:
+                raise RuntimeError(f"HTTP {r.status} on {path}")
             wait(page)
+            if urlsplit(page.url).path == "/login":
+                raise RuntimeError(f"{path} landed on /login")
         return step
 
     def blank(page, app):

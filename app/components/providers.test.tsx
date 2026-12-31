@@ -259,6 +259,48 @@ describe("createAppQueryClient per-family gcTime", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a late remove of a replaced query does not stop the live one from expiring", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    const cache = qc.getQueryCache();
+    const key = ["of-user", "a1", 1];
+    qc.setQueryData(key, { id: 1 });
+    const gone = cache.find({ queryKey: key })!;
+    cache.remove(gone);
+    qc.setQueryData(key, { id: 2 });
+    cache.remove(gone);
+    expect(qc.getQueryData(key)).toEqual({ id: 2 });
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect(qc.getQueryData(key)).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("late events of a replaced query neither shorten nor lengthen the live one's TTL", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    const cache = qc.getQueryCache();
+    const long = ["of-user", "a1", 1];
+    const short = ["of-user", "a1", 2];
+    const read = (queryKey: (string | number)[], id: number, gcTime: number) =>
+      qc.prefetchQuery({ queryKey, queryFn: () => ({ id }), gcTime });
+    await read(long, 1, 15 * 60_000);
+    await read(short, 1, 60 * 60_000);
+    const [goneShort, goneLong] = [long, short].map((queryKey) => cache.find({ queryKey })!);
+    cache.remove(goneShort);
+    cache.remove(goneLong);
+    await read(long, 2, 60 * 60_000);
+    await read(short, 2, 15 * 60_000);
+    cache.remove(goneShort);
+    goneLong.setData({ id: 1 });
+
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect(qc.getQueryData(long)).toEqual({ id: 2 });
+    expect(qc.getQueryData(short)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(45 * 60_000);
+    expect(qc.getQueryData(long)).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("chats and messages keep their retry rules beside the longer gcTime", () => {
     const qc = createAppQueryClient();
     expect(qc.defaultQueryOptions({ queryKey: ["chats", "all"] }).retry).toBe(chatListRetry);

@@ -104,6 +104,14 @@ def _users(h, method, u, uid, name, _raw) -> bool:
 
 
 async def run(ctx) -> None:
+    p = ctx.param
+    cfg = {"cycles": int(p("cycles", 60)), "warm": int(p("warm", 6)), "every": int(p("every", 18)), "keys": int(p("keys", 12)),
+           "gap_s": float(p("gap_ms", 25)) / 1000, "vault": bool(int(p("vault", 1))), "settle_s": float(p("settle_s", 2)),
+           "idle_s": float(p("idle_s", 20)), "detail": bool(int(p("detail", 0))), "heap": bool(int(p("heap", 0))), "lines": int(p("lines", 3)),
+           "photos": bool(int(p("photos", 0))), "upload_s": float(p("upload_s", 0.6)), "reps": int(p("reps", 1)),
+           "wins": [int(x) for x in str(p("wins", "1+3")).split("+")]}
+    wb.check_cfg(cfg)
+    others = wb.builds(str(p("other", "")))
     w, fake = ctx.world, ctx.of_wire
     await agency.seed(w)
     cs, people, world, vault, assets = _world(w, int(ctx.param("creators", 5)), _n_fans(ctx.param), int(ctx.param("vault_items", 120)))
@@ -139,25 +147,19 @@ async def run(ctx) -> None:
             raise RuntimeError("three windows bench: the Creator's WS pump is not connected")
         return mid
 
-    p = ctx.param
-    cfg = {"cycles": int(p("cycles", 60)), "warm": int(p("warm", 6)), "every": int(p("every", 18)), "keys": int(p("keys", 12)),
-           "gap_s": float(p("gap_ms", 25)) / 1000, "vault": bool(int(p("vault", 1))), "settle_s": float(p("settle_s", 2)),
-           "idle_s": float(p("idle_s", 20)), "detail": bool(int(p("detail", 0))), "heap": bool(int(p("heap", 0))), "lines": int(p("lines", 3)),
-           "photos": bool(int(p("photos", 0))), "upload_s": float(p("upload_s", 0.6))}
     cookies = [{"name": c.name, "value": c.value, "url": ctx.app, "expires": time.time() + 86400} for c in ctx.owner.c.cookies.jar]
     async with async_playwright() as pw:
         exe = pw.chromium.executable_path
     apps = {"this": (ctx.stack.app_env_of(), None)}
-    for path in [Path(x).expanduser() for x in str(p("other", "")).split("+") if x]:
-        name = path.resolve().parent.name if path.name == "app" else path.name
+    for name, path in others.items():
         apps[name] = (ctx.stack.build_next_app(name, cwd=path), path)
     if len(apps) > 1:
         ctx.stack.stop_app()
         ctx.stack.start_app(apps["this"][0])
-    order = [*apps, *reversed(apps)] if len(apps) > 1 else ["this"] * int(p("reps", 1))
+    order = [*apps, *reversed(apps)] if len(apps) > 1 else ["this"] * cfg["reps"]
     if picked := str(p("order", "")):
         order = [[*apps][int(x)] for x in picked]
-    legs, chats_seen, live, lines = [], [], "this", []
+    legs, chats_seen, extras, live, lines = [], [], [], "this", []
     for i, name in enumerate(order):
         env, cwd = apps[name]
         if name != live:
@@ -167,6 +169,7 @@ async def run(ctx) -> None:
         if k := next((k for k in EXTRA if int(p(k, 0))), None):
             n = int(p(k, 0))
             res = await EXTRA[k].leg(exe, LAUNCH_ARGS, ctx.app, cookies, {**world, "run": f"{world['run']}{i}"}, push, cfg, n, i, ctx.out / f"{i}-{name}-{k}")
+            extras.append((k, res))
             lines.append(f"== {i} {name} {k}: {json.dumps(res)}")
             (ctx.out / "bench-summary.txt").write_text("\n".join(lines))
             continue
@@ -178,7 +181,7 @@ async def run(ctx) -> None:
                 lines.append(f"== {i} {name} one chat, {'phone' if phone else 'desktop'}: {json.dumps(res)}")
                 (ctx.out / "bench-summary.txt").write_text("\n".join(lines))
             continue
-        for wins in [int(x) for x in str(p("wins", "1+3")).split("+")]:
+        for wins in cfg["wins"]:
             run_id = f"{world['run']}{i}{wins}"
             res = await wb.leg(exe, LAUNCH_ARGS, ctx.app, cookies, {**world, "run": run_id}, push, cfg, wins, ctx.out / f"{i}-{name}-{wins}win")
             legs.append({"app": name, "load": round(os.getloadavg()[0], 1), "run": run_id, **res})
@@ -189,10 +192,14 @@ async def run(ctx) -> None:
                                                       "actions": wb.action_stats(x, cfg["warm"])} for x in legs]})
     sent = [json.dumps(s) for s in fake.sends.get(str(acct), [])]
     want = sum(x["cycles"] for x in legs)
-    ctx.check("every cycle's action reached its painted end state", not any(x["missed"] for x in legs), missed=[m for x in legs for m in x["missed"]][:10])
-    ctx.check("each send reached OF once", len(sent) == want and all(sum(f"s{x['run']}n{i}x" in s for s in sent) == 1 for x in legs for i in range(x["cycles"])),
+    ctx.check("every cycle's action reached its painted end state", not any(x["missed"] for x in legs) if legs else None, missed=[m for x in legs for m in x["missed"]][:10])
+    ctx.check("each send reached OF once", len(sent) == want and all(sum(f"s{x['run']}n{i}x" in s for s in sent) == 1 for x in legs for i in range(x["cycles"])) if legs else None,
               sent=len(sent), want=want)
+    lost = [b for x in legs for b in wb.blind(x["marks"])]
+    ctx.check("every window's React Query client was found at every mark", not lost if legs else None, lost=lost[:10])
+    if extras:
+        ctx.check("every extra leg measured", all(EXTRA[k].ok(r) for k, r in extras), legs=extras)
     if chats_seen:
         ctx.check("one chat: the first line is found again, no row moves, a quote jump lands", all(wb.one_chat_ok(r) for r in chats_seen),
                   legs=[{k: r[k] for k in ("phone", "first_line_found", "row_shift_px", "quote_jump")} for r in chats_seen])
-    ctx.check("no blob: URL left behind", not any(x["marks"][-1]["blobs_leaked"] for x in legs), leaked=[x["marks"][-1]["blobs_leaked"] for x in legs])
+    ctx.check("no blob: URL left behind", not any(x["marks"][-1]["blobs_leaked"] for x in legs) if legs else None, leaked=[x["marks"][-1]["blobs_leaked"] for x in legs])

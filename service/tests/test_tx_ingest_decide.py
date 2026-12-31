@@ -654,4 +654,43 @@ async def case_an_after_commit_failure_spares_the_other_rows():
     assert await _lifetime(aid) == 1000
 
 
+async def case_an_announcing_page_drops_the_cached_payouts_page_once():
+    import events
+    import relay_cache
+    import transaction_ingest as ti
+    aid, page, other = "tx_decide_5", ("page",), {"list": ["other"]}
+    await _account(aid)
+    steps = []
+
+    async def announce(*_a, **_kw):
+        steps.append(("announce", relay_cache.peek_fresh("payouts", aid, page)))
+
+    def invalidate(namespace, account_id, **kw):
+        steps.append(("drop", namespace, account_id))
+        return real_drop(namespace, account_id, **kw)
+
+    def cache():
+        steps.clear()
+        relay_cache.put("payouts", aid, page, {"list": ["before"]}, 900.0)
+
+    real, real_drop = events.announce_transaction, relay_cache.invalidate
+    events.announce_transaction, relay_cache.invalidate = announce, invalidate
+    try:
+        relay_cache.put("notifications", aid, page, other, 900.0)
+        rows = [row("c1"), row("c2", at=NOW - timedelta(minutes=1)), row("c3", at=NOW - timedelta(minutes=2))]
+        cache()
+        assert await ti.write_page(aid, rows) == (3, 0)
+        assert steps == [("drop", "payouts", aid)] + [("announce", None)] * 3, steps
+        assert relay_cache.peek_fresh("notifications", aid, page) == other
+
+        cache()
+        assert await ti.write_page(aid, rows) == (0, 3)
+        assert steps == [] and relay_cache.peek_fresh("payouts", aid, page), ("quiet re-poll", steps)
+
+        assert await ti.write_page(aid, [row("c4")], capped=True) == (1, 0)
+        assert steps == [("announce", {"list": ["before"]})], ("capped page", steps)
+    finally:
+        events.announce_transaction, relay_cache.invalidate = real, real_drop
+
+
 _harness.run()

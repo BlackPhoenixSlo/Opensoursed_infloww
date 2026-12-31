@@ -20,8 +20,10 @@ import events  # noqa: E402
 import messages  # noqa: E402
 import open_catchup as oc  # noqa: E402
 import open_catchup_decide as d  # noqa: E402
+import relay_cache  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Chat, Message, ScheduledJob  # noqa: E402
+from unread_total_decide import WINDOW_KEY  # noqa: E402
 
 ANCHOR = datetime(2026, 12, 6, 12, 0)
 
@@ -72,6 +74,10 @@ def caught(watchers=frozenset()):
 
 def _ids(frames: list[dict]) -> list[tuple[str, str]]:
     return [(f["chat_bumped"]["fan_id"], f["chat_bumped"]["message_id"]) for f in frames if "chat_bumped" in f]
+
+
+def _gap_signals(frames: list[dict]) -> list[int]:
+    return [f["chat_gap_filled"]["fan_id"] for f in frames if "chat_gap_filled" in f]
 
 
 async def _account(aid: str) -> None:
@@ -181,6 +187,7 @@ async def case_gap_dm_saved_and_bumped_once_then_late_ws_frame_silent():
         assert of.calls == [(d.ROWS, 0, "recent")], of.calls
         assert {k: res[k] for k in ("rows", "saved", "bumped")} == {"rows": 4, "saved": 3, "bumped": 1}, res
         assert _ids(frames) == [("2", "200")], frames
+        assert _gap_signals(frames) == [2, 3, 4], frames
         events.bump_inbound(aid, ws_dm(aid, 2, 200), None)
         assert _ids(frames) == [("2", "200")], "catch-up first, late WS frame: still one bump"
     assert {100, 200, 50, 60} <= await _saved(aid)
@@ -210,7 +217,7 @@ async def case_watcher_saves_without_bump():
     opened = datetime.utcnow()
     with caught(watchers=frozenset({aid})) as frames:
         res = await oc.run(aid, ListOF([chat(7, 700, _ago(3))]), opened)
-    assert (res["saved"], res["bumped"], frames) == (1, 0, []), (res, frames)
+    assert (res["saved"], res["bumped"], _ids(frames), _gap_signals(frames)) == (1, 0, [], [7]), (res, frames)
     assert 700 in await _saved(aid)
 
 
@@ -273,6 +280,70 @@ async def case_already_queued_scrape_is_not_counted_as_saved():
     assert result["saved"] == 0, result
     assert 1001 in await _saved(aid)
     assert await _scrapes(aid) == [fan]
+
+
+async def case_open_chats_hear_of_every_gap_and_of_nothing_else():
+    aid, fan = "oc_signal", 11
+    await _store_in(aid, fan, 1000, _ago(20))
+    answered = chat(fan, 1002, _ago(3), sender=aid, unread=0)
+    second = chat(fan, 1005, _ago(1), sender=aid, unread=0)
+    got = []
+    for page in (answered, answered, second):
+        with caught() as frames:
+            await oc.run(aid, ListOF([page]), datetime.utcnow())
+        got.append(frames)
+    assert [[(events.ed.first_key(f), f["__account_id"], f["chat_gap_filled"]) for f in frames] for frames in got] == [
+        [("chat_gap_filled", aid, {"fan_id": fan})], [], [("chat_gap_filled", aid, {"fan_id": fan})]], got
+
+
+async def _cached_gap(aid: str, held: list[dict], page: list[dict]) -> tuple[list[dict], dict[int, dict]]:
+    await _store_in(aid, 90, 1, _ago(20))
+    for row in held:
+        await _store_in(aid, row["withUser"]["id"], row["lastMessage"]["id"], _ago(30))
+    relay_cache.put("list_chats", aid, WINDOW_KEY, {"list": held}, 600.0)
+    with caught() as frames:
+        await oc.run(aid, ListOF(page), datetime.utcnow())
+    return frames, _window(aid)
+
+
+def _window(aid: str) -> dict[int, dict]:
+    value = relay_cache.peek_fresh("list_chats", aid, WINDOW_KEY) or {"list": []}
+    return {r["withUser"]["id"]: r for r in value["list"]}
+
+
+def _was(frames: list[dict]) -> dict[str, bool | None]:
+    return {f["chat_bumped"]["fan_id"]: f["chat_bumped"]["was_unread"] for f in frames if "chat_bumped" in f}
+
+
+async def case_gap_dms_bump_from_the_cached_rows_and_count_once():
+    held = [chat(21, 2100, _ago(30)), chat(22, 2200, _ago(30)) | {"canSendMessage": False}, chat(23, 2300, _ago(30), unread=0)]
+    page = [chat(21, 2101, _ago(3), unread=2), chat(22, 2201, _ago(3), unread=2) | {"canSendMessage": False}, chat(23, 2301, _ago(3))]
+    frames, window = await _cached_gap("oc_prior", held, page)
+    assert _was(frames) == {"21": True, "23": False}, frames
+    assert _gap_signals(frames) == [21, 22, 23], frames
+    assert {fan: (r["lastMessage"]["id"], r["unreadMessagesCount"]) for fan, r in window.items()} == {
+        21: (2101, 2), 22: (2201, 2), 23: (2301, 1)}, window
+
+
+async def case_next_live_dm_after_a_gap_still_knows_the_cached_rows():
+    aid = "oc_next"
+    held = [chat(21, 2100, _ago(30)), chat(22, 2200, _ago(30)) | {"canSendMessage": False}, chat(24, 2400, _ago(30), unread=0)]
+    await _cached_gap(aid, held, [chat(24, 2401, _ago(3))])
+    with caught() as frames:
+        for fan, mid in ((21, 2102), (22, 2202)):
+            event = ws_dm(aid, fan, mid)
+            events.bump_inbound(aid, event, events.event_transcoder.patch_inbox_at_receipt(aid, event))
+    assert _was(frames) == {"21": True}, frames
+
+
+async def case_gap_answered_on_of_updates_the_cached_row_and_keeps_its_unread():
+    aid = "oc_answered"
+    held = [chat(31, 3100, _ago(30)), chat(32, 3200, _ago(30), unread=0)]
+    page = [chat(33, 3301, _ago(1), sender=aid, unread=0), chat(31, 3101, _ago(3), sender=aid, unread=0)]
+    frames, window = await _cached_gap(aid, held, page)
+    assert (_was(frames), _gap_signals(frames)) == ({}, [33, 31]), frames
+    assert {fan: (r["lastMessage"]["id"], r["unreadMessagesCount"]) for fan, r in window.items()} == {
+        31: (3101, 1), 32: (3200, 0)}, window
 
 
 async def case_open_storm_coalesces_while_the_first_read_is_blocked():

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { EMPTY_BUMPS, rosterBumpsReducer, type Action, type RosterBumps } from "@/hooks/rosterBumps";
@@ -17,12 +17,13 @@ export function dispatchRosterBumps(qc: QueryClient, action: Action): void {
   qc.setQueryData(ROSTER_BUMPS_KEY, next);
 }
 
-export function useRosterBumps(): RosterBumps {
+export function useRosterBumps(): Pick<RosterBumps, "pending"> {
   const qc = useQueryClient();
   const subscribe = useCallback((onChange: () => void) =>
     qc.getQueryCache().subscribe((ev) => {
       if (ev.query.queryHash === HASH) scheduleStoreNotify(onChange);
     }), [qc]);
-  const snapshot = () => qc.getQueryCache().get<RosterBumps>(HASH)?.state.data ?? EMPTY_BUMPS;
-  return useSyncExternalStore(subscribe, snapshot, () => EMPTY_BUMPS);
+  const snapshot = () => (qc.getQueryCache().get<RosterBumps>(HASH)?.state.data ?? EMPTY_BUMPS).pending;
+  const pending = useSyncExternalStore(subscribe, snapshot, () => EMPTY_BUMPS.pending);
+  return useMemo(() => ({ pending }), [pending]);
 }

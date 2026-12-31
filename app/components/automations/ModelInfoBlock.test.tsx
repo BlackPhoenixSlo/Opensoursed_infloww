@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
@@ -7,6 +7,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 });
 
 import { ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
+import { confirmModalMod } from "@/components/shell/shellChunks";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
@@ -24,6 +25,7 @@ const resp = (over: Record<string, unknown> = {}) => ({
   need_describe: false, notes: [], ...over,
 });
 
+beforeAll(async () => { await confirmModalMod.preload(); });
 beforeEach(() => {
   relayGet.mockReset();
   relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Wren.", model_notes: null }, model_notes_template: TEMPLATE });

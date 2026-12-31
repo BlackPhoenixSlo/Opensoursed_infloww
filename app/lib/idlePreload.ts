@@ -358,7 +358,7 @@ export function createIdlePreloadScheduler(deps: IdlePreloadDeps = {}): IdlePrel
       };
     },
     poke() {
-      if (!running && pending.size > 0) schedule();
+      if (wasBusy && !running && pending.size > 0) schedule();
     },
     hasPending() {
       return pending.size > 0;

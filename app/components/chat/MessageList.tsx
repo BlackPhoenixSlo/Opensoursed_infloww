@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import * as ageClock from "@/lib/ageClock";
 
@@ -18,7 +18,7 @@ import { accountPlatform, platformRow } from "@/lib/platform";
 import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
-import { useMediaViews } from "./MessageMedia";
+import { useMediaViews, type RowChoices } from "./MessageMedia";
 import { automationLabel } from "@/lib/automationLabel";
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
 import { withdrawnLines, type WithdrawnLine } from "@/lib/withdrawnLines";
@@ -160,6 +160,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
     () => [preview, ...shown].some((m) => !!m?.media?.length && resolveSide(m, ownerUserId) === "right"),
     [shown, preview, ownerUserId],
   );
+  const [rowChoices] = useState<RowChoices>(() => new Map());
   const mediaViews = useMediaViews(accountId, fanId ?? null, hasOutgoingMedia);
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
@@ -418,6 +419,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
             textLock={textLock}
             controlMarks={controlMarks}
             mediaView={m.media?.length ? mediaViews.media : mediaViews.plain}
+            rowChoices={rowChoices}
           />
         );
         if (!showDateSep) return [...lines.nodes, bubble];

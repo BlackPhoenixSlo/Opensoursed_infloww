@@ -233,6 +233,7 @@ SSE_TYPES = frozenset({
     "chat_restrict_changed",
     "notif_counts_changed",
     "chat_message_deleted",
+    "chat_gap_filled",
     "chat_bumped",
     "resync",
 }) | STATE_TYPES | BROADCAST_TYPES

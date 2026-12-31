@@ -16,7 +16,8 @@ CHROME_ARGS = ["--headless=new", "--remote-debugging-port=0", "--no-first-run", 
                "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-sandbox", "--window-size=1440,900"]
 BOOT_TRIES = 200
 WORDS = "hey babe thinking about you all day "
-LINES = ("heap_mb", "rss_mb", "nodes", "detached", "listeners", "timers", "observers", "rq", "rq_observers", "storage_keys", "storage_kb",
+WINDOW_S = 30
+LINES = ("heap_mb", "pss_mb", "nodes", "detached", "listeners", "timers", "observers", "rq", "rq_observers", "storage_keys", "storage_kb",
          "idb", "blobs", "blobs_cached", "blobs_leaked", "channels", "streams")
 ACTIONS = ("type_key", "send", "open_chat", "vault_open", "vault_close", "live_bubble", "live_row")
 
@@ -27,6 +28,24 @@ CENTER_JS = """((sel, text) => {
   const r = el.getBoundingClientRect();
   return [r.left + Math.min(r.width / 2, 90), r.top + r.height / 2];
 })"""
+
+
+def check_cfg(cfg: dict) -> None:
+    bad = [f"{k}={cfg[k]}" for k in ("reps", "warm", "every", "keys") if cfg[k] < 1] + [f"wins={n}" for n in cfg["wins"] if n < 1]
+    if cfg["cycles"] <= cfg["warm"]:
+        bad.append(f"cycles={cfg['cycles']}")
+    if bad:
+        raise ValueError(f"windows bench: {', '.join(bad)}; reps, wins, warm, every and keys >= 1, cycles > warm")
+
+
+def builds(other: str) -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for path in (Path(x).expanduser() for x in other.split("+") if x):
+        name = path.resolve().parent.name if path.name == "app" else path.name
+        if name in ("this", *out):
+            raise ValueError(f"other={path}: a second build named {name!r} would replace the first; rename its folder")
+        out[name] = path
+    return out
 
 
 def pct(xs: list[float], q: float) -> float | None:
@@ -124,6 +143,8 @@ class Chrome:
                 self.chunks.append(m["params"]["chunk"])
             elif m.get("method") == "Target.attachedToTarget":
                 asyncio.create_task(self._attached(m["params"]))
+            elif m.get("method") == "Target.detachedFromTarget":
+                self.tabs[:] = [t for t in self.tabs if t.sid != m["params"]["sessionId"]]
 
     async def _attached(self, p: dict) -> None:
         sid, info = p["sessionId"], p["targetInfo"]
@@ -156,7 +177,7 @@ class Chrome:
                 continue
         return out
 
-    def rss(self) -> dict[str, float]:
+    def pss(self) -> dict[str, float]:
         out: dict[str, float] = {}
         for pid, kind in self.pids().items():
             try:
@@ -188,12 +209,19 @@ class Shift:
         for i in range(1, wins):
             url = f"/messages-pro/{w['account']}/{w['fans'][i]}" if i % 2 else "/messages-pro"
             await first.js(f"void window.open({json.dumps(url)}, '_blank'{', ' + json.dumps('popup') if i % 2 else ''})")
+            end = time.monotonic() + WINDOW_S
             while len(self.c.tabs) <= i:
+                if time.monotonic() > end:
+                    raise RuntimeError(f"windows bench: window {i + 1} of {wins} never opened")
                 await asyncio.sleep(0.05)
             t = self.c.tabs[i]
             await t.until("!!window.__wb && document.querySelectorAll('[data-chat-row],[data-msg-id]').length > 5", 60)
             self.wins.append(t)
         await asyncio.sleep(2.5)
+
+    def same_windows(self) -> None:
+        if len(self.c.tabs) != len(self.wins):
+            raise RuntimeError(f"windows bench: {len(self.c.tabs)} tabs at the end, {len(self.wins)} opened")
 
     async def focus(self, t: Tab) -> None:
         if self.at is not t:
@@ -284,10 +312,10 @@ class Shift:
         live_nodes = 0
         for t in self.wins:
             live_nodes += await t.js("(() => { let n = 0; const w = document.createTreeWalker(document, NodeFilter.SHOW_ALL); while (w.nextNode()) n++; return n; })()")
-        rss = self.c.rss()
+        pss = self.c.pss()
         add = lambda k: sum(s[k] for s in states)  # noqa: E731
         return {
-            "cycle": self.n, "heap_mb": round(max(m["JSHeapUsedSize"] for m in met) / 1e6, 2), "rss_mb": round(sum(rss.values()), 1), "rss": rss,
+            "cycle": self.n, "heap_mb": round(max(m["JSHeapUsedSize"] for m in met) / 1e6, 2), "pss_mb": round(sum(pss.values()), 1), "pss": pss,
             "nodes": dom["nodes"], "detached": dom["nodes"] - live_nodes, "listeners": dom["jsEventListeners"], "documents": dom["documents"],
             "timers": add("timers"), "observers": sum(sum(s["observers"].values()) for s in states), "rq": add("rq"), "rq_observers": add("rqObservers"),
             "storage_keys": states[0]["storageKeys"], "storage_kb": round(states[0]["storageBytes"] / 1000, 1), "idb": sum(states[0]["idb"].values()),
@@ -363,6 +391,7 @@ async def leg(exe: str, launch: list[str], base: str, cookies: list[dict], world
                     c0 = c0 or [await t.js("window.__wb.take()") for t in s.wins]
             c1 = [await t.js("window.__wb.take()") for t in s.wins]
             took = round(time.monotonic() - t0, 1)
+            s.same_windows()
             idle = await s.idle(cfg["idle_s"]) if cfg["idle_s"] else None
             for i, t in enumerate(s.wins):
                 await s.focus(t)
@@ -385,6 +414,10 @@ def growth(marks: list[dict]) -> dict[str, dict]:
     n = max(1, last["cycle"] - warm["cycle"])
     return {k: {"warm": warm[k], "mid": marks[len(marks) // 2][k], "final": last[k], "x": round(last[k] / warm[k], 2) if warm[k] else None,
                 "per_cycle": round((last[k] - warm[k]) / n, 3)} for k in LINES}
+
+
+def blind(marks: list[dict]) -> list[str]:
+    return [f"cycle {m['cycle']} window {i + 1}" for m in marks for i, s in enumerate(m["wins"]) if not s["rq"]]
 
 
 def action_stats(res: dict, warm: int) -> dict[str, dict]:

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,7 +16,7 @@ import { usePopover } from "@/components/chat/ComposerToolbar";
 import { ScriptHoverPreview } from "@/components/chat/ScriptsPopoverPreview";
 import { DateRangePill } from "@/components/home/ReportsControls";
 import DateRangePicker from "@/components/stats/DateRangePicker";
-import { IfDateInput } from "@/components/ui/ifDateInput";
+import { IfDateInput, ifDatePopoverMod } from "@/components/ui/ifDateInput";
 import { IfModal, useModalFocus } from "@/components/ui/ifModal";
 import { IfSelect } from "@/components/ui/ifSelect";
 import { InfoTip } from "@/components/ui/InfoTip";
@@ -34,6 +34,7 @@ const OPTS_B = [
   { value: "b2", label: "Beta 2" },
 ];
 
+beforeAll(async () => { await ifDatePopoverMod.preload(); });
 beforeEach(() => {
   mockPathname = "/growth/messages";
 });

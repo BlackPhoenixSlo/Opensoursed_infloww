@@ -11,6 +11,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
   return { ...(await orig<typeof import("@/contexts/ChatterContext")>()), useChatter: value, useOptionalChatter: value };
 });
 
+import { perModelKey, prefetchPerModelCards } from "@/hooks/useStats";
 import PerModelKpiGrid, { countsAsOf, ofReadState } from "@/components/stats/PerModelKpiGrid";
 import type { AccountMeta } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
@@ -446,5 +447,66 @@ describe("PerModelKpiGrid T6/T8 snapshot rendering and manual refresh", () => {
     renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />);
     expect(await screen.findByText(/Partial data · s03 unavailable/)).toBeInTheDocument();
     expect(screen.getByText("No model activity in this window.")).toBeInTheDocument();
+  });
+
+  it("reuses fresh prefetched per-model card data on mount without a duplicate request", async () => {
+    let perModelCalls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = new URL(String(url), "http://localhost");
+      if (u.pathname === "/admin/accounts") return accounts();
+      if (u.pathname === "/admin/stats/per-model") {
+        perModelCalls += 1;
+        return jsonRes({
+          per_model: [{
+            ...row("live", 5000),
+            card: {
+              profile: { id: "live", name: "Live Snap", username: "livesnap", subscribePrice: 0 },
+              active_fans: 100, new_fans: 10,
+              profile_at: "2026-12-17T10:00:00Z", active_at: "2026-12-17T10:00:00Z", new_fans_at: "2026-12-17T10:00:00Z",
+              coverage: "complete", refreshing: false,
+            },
+          }],
+        });
+      }
+      return jsonRes({ detail: "unmocked" }, 404);
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    prefetchPerModelCards(qc, FROM, TO);
+    await waitFor(() => expect(qc.getQueryData(perModelKey(FROM, TO, { cards: true }))).toBeDefined());
+
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />, qc);
+    expect(await screen.findByText("Live Snap")).toBeInTheDocument();
+    expect(perModelCalls).toBe(1);
+  });
+
+  it.each([["recovers", true], ["stays partial", false]])("re-reads a partial prefetched answer once on mount: the failed Cell %s", async (_name, recovers) => {
+    let perModelCalls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = new URL(String(url), "http://localhost");
+      if (u.pathname === "/admin/accounts") return accounts();
+      if (u.pathname === "/admin/stats/per-model") {
+        perModelCalls += 1;
+        return perModelCalls > 1 && recovers
+          ? jsonRes({ per_model: [row("nosession", 3400), row("dead", 5600)] })
+          : jsonRes({ per_model: [row("nosession", 3400)], failedCells: ["s03"] });
+      }
+      return jsonRes({ detail: "unmocked" }, 404);
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    prefetchPerModelCards(qc, FROM, TO);
+    await waitFor(() => expect(qc.getQueryData(perModelKey(FROM, TO, { cards: true }))).toBeDefined());
+    expect(perModelCalls).toBe(1);
+
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />, qc);
+    await waitFor(() => expect(perModelCalls).toBe(2));
+    if (recovers) {
+      expect(await screen.findByText("Creator dead")).toBeInTheDocument();
+      expect(screen.queryByText(/Partial data/)).toBeNull();
+    }
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(perModelCalls).toBe(2);
+    if (!recovers) expect(screen.getByText(/Partial data · s03 unavailable/)).toBeInTheDocument();
   });
 });

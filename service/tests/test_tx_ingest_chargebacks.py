@@ -13,6 +13,7 @@ from sqlalchemy import func, select  # noqa: E402
 
 import of_client  # noqa: E402
 import of_pacing  # noqa: E402
+import relay_cache  # noqa: E402
 import transaction_chargebacks as cb  # noqa: E402
 import transaction_ingest as ti  # noqa: E402
 from db import write_telemetry  # noqa: E402
@@ -293,6 +294,30 @@ async def case_applied_broadcasts_a_status_flip():
     finally:
         events.announce_transaction = real
     assert seen == [(aid, FAN_B, "status_flip", "chargedback", False, "ppv_message")], seen
+
+
+async def case_a_written_dispute_drops_the_cached_payouts_page_before_its_announce():
+    import events
+    aid = "cb_payouts"
+    await _account(aid)
+    await ti.write_page(aid, [LEDGER_B | {"status": "done"}])
+    cached = []
+
+    async def announce(*_a, **_kw):
+        cached.append(relay_cache.peek_fresh("payouts", aid, ("page",)))
+
+    real = events.announce_transaction
+    events.announce_transaction = announce
+    try:
+        relay_cache.put("payouts", aid, ("page",), {"list": ["before"]}, 900.0)
+        await cb.apply_chargebacks(aid, [DISPUTE_B])
+        assert cached == [None], cached
+        relay_cache.put("payouts", aid, ("page",), {"list": ["after"]}, 900.0)
+        await cb.apply_chargebacks(aid, [DISPUTE_B])
+    finally:
+        events.announce_transaction = real
+    assert relay_cache.peek_fresh("payouts", aid, ("page",)) == {"list": ["after"]}, "a re-poll writes nothing"
+    assert len(cached) == 1, cached
 
 
 class _Fake:

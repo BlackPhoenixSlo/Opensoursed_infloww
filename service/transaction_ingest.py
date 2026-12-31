@@ -80,6 +80,7 @@ from of_client import OFClient, proxy_refused
 import ownership
 import purchase_notifications
 import read_cache_load
+import relay_cache
 import transaction_backfill
 from tip_ledger import TIP_LEDGER_PREFIX
 
@@ -922,6 +923,8 @@ async def _after_commit(account_id: str, ops: list[RowOp], stamps: dict[int, tup
     Each op's are isolated: one that raises is logged and the rest still run
     (the rows are committed; the tick is no failure). `capped`: every announce
     under the 48 h news cap (a backfill's page, see _after_commit_op)."""
+    if not capped and any(op.broadcast is not None and op.parsed["fan_id"] for op in ops):
+        relay_cache.invalidate("payouts", account_id)
     for i, op in enumerate(ops):
         try:
             await _after_commit_op(account_id, op, stamps.get(i), capped=capped)

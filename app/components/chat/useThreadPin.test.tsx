@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { OFMessage } from "@/lib/relay";
 
@@ -381,4 +381,35 @@ describe("useThreadPin event-driven pin (no polling)", () => {
     act(() => { c.querySelector("img")!.dispatchEvent(new Event(ev)); });
     expect(c.dataset.pinned).toBe("false");
   });
+});
+
+it("NRT2: a scroll that leaves the Latest button as it is renders nothing", async () => {
+  let renders = 0;
+  let touch = (_n: number) => {};
+  function Counted({ messages }: { messages: OFMessage[] }) {
+    renders += 1;
+    touch = useState(0)[1];
+    const { containerRef, showJumpLatest } = useThreadPin({ messages, hasOlder: false, loadingOlder: false, onLoadOlder: () => {} });
+    return <div ref={containerRef} data-jump={String(showJumpLatest)} />;
+  }
+  const { container } = render(<Counted messages={rows(2)} />);
+  const c = container.firstElementChild as HTMLElement;
+  let top = 0;
+  Object.defineProperties(c, {
+    scrollHeight: { configurable: true, value: 5000 }, clientHeight: { configurable: true, value: 500 },
+    scrollTop: { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, 4500); } },
+  });
+  await advance(AUTO_PIN_BACKSTOP_MS);
+  const scrollTo = async (to: number) => { await act(async () => { top = to; fireEvent.scroll(c); }); };
+  await scrollTo(100);
+  expect(c.dataset.jump).toBe("true");
+  await scrollTo(4500);
+  expect(c.dataset.jump).toBe("false");
+
+  for (const n of [1, 2, 3]) {
+    await act(async () => touch(n));
+    const settled = renders;
+    await scrollTo(4500);
+    expect(renders).toBe(settled);
+  }
 });

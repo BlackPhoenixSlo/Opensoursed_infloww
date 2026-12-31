@@ -30,6 +30,13 @@ export interface MediaView {
   fanVaultReady: boolean;
 }
 
+type RowChoice = { translate?: boolean; expanded?: boolean };
+export type RowChoices = Map<string, RowChoice>;
+
+export function keepChoice(choices: RowChoices | undefined, id: OFMessage["id"], choice: RowChoice) {
+  choices?.set(String(id), { ...choices.get(String(id)), ...choice });
+}
+
 export function useMediaViews(accountId: string | null, fanId: FanId | null, wantVault: boolean) {
   const [blurMode] = useBlurMode();
   const [compactMedia] = useCompactMedia();
@@ -45,13 +52,14 @@ export function useMediaViews(accountId: string | null, fanId: FanId | null, wan
   return { plain, media };
 }
 
-export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, view }: {
+export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, view, rowChoices }: {
   msg: OFMessage;
   locked: boolean;
   accountId: string | null;
   isOutgoing: boolean;
   eagerMediaIds: Set<string>;
   view: MediaView;
+  rowChoices?: RowChoices;
 }) {
   const platform = usePricePlatform(accountId);
   const items = msg.media ?? [];
@@ -74,7 +82,11 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
   const cap = locked ? LOCKED_CAP : IMAGE_CAP;
   const isRefused = (m: OFMedia) => refusedIds.some((r) => sameUserId(r, m.id));
   const refusedHere = items.filter(isRefused);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => rowChoices?.get(String(msg.id))?.expanded ?? false);
+  function toggleExpanded(next: boolean) {
+    keepChoice(rowChoices, msg.id, { expanded: next });
+    setExpanded(next);
+  }
   const isLocked = (m: OFMedia) => locked || (m.canView === false && !isOutgoing);
   const indexed = items.map((m, i) => [m, i] as const);
   const visible = expanded
@@ -217,7 +229,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
         {hiddenCount > 0 && (
           <button
             type="button"
-            onClick={() => setExpanded(true)}
+            onClick={() => toggleExpanded(true)}
             title={`Show ${hiddenCount} more`}
             style={{ width: fallbackBox.w, height: fallbackBox.h }}
             className="flex-none rounded-md border border-border bg-bg-elev-1 hover:bg-bg-elev-2 text-xs text-fg-dim flex items-center justify-center gap-1"
@@ -237,7 +249,7 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
       {expanded && items.length > cap && (
         <button
           type="button"
-          onClick={() => setExpanded(false)}
+          onClick={() => toggleExpanded(false)}
           className={cn(MP.ours.MessageList.showLess, "w-full border-border bg-bg-elev-1 hover:bg-bg-elev-2 text-fg-dim")}
         >
           show less

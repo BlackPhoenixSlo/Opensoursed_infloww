@@ -1,5 +1,5 @@
 import { parseJSON } from "@/lib/persist";
-import { createStoredValue, readStored } from "@/lib/storageSync";
+import { createStoredValue } from "@/lib/storageSync";
 import { QUICK_EMOJIS } from "./emojiData";
 
 const LS_RECENTS_KEY = "chatterly:emoji_recents";
@@ -16,7 +16,7 @@ const { read: loadRecents } = stored;
 const useRecents = () => stored.use()[0];
 
 function pushRecent(emoji: string) {
-  stored.set([emoji, ...decodeRecents(readStored(LS_RECENTS_KEY)).filter((e) => e !== emoji)].slice(0, MAX_RECENTS));
+  stored.update((cur) => [emoji, ...cur.filter((e) => e !== emoji)].slice(0, MAX_RECENTS));
 }
 
 function buildQuickRow(recents: string[], slots: number): string[] {

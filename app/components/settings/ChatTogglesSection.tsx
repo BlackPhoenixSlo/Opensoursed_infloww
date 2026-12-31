@@ -6,7 +6,7 @@ import { SURFACE_LABELS } from "@/components/MoneyRailSettings";
 import { Field, FieldSelect, Section, ToggleRow } from "@/components/settings/SettingsPanel";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { chatTogglesInSettings } from "@/lib/chatToggles";
-import { SURFACE_VALUES, railVisibleOn, useRailSettings, withRailOn } from "@/lib/moneyRailStorage";
+import { SURFACE_VALUES, railVisibleOn, setRailOn, useRailSettings } from "@/lib/moneyRailStorage";
 import { NOTIF_TYPES, PRO_KEYS } from "@/lib/notifSettings";
 
 const SORT_OPTIONS = (Object.keys(CREATOR_SORT_LABEL) as CreatorSort[]).map((value) => ({ value, label: CREATOR_SORT_LABEL[value] }));
@@ -14,7 +14,7 @@ const PRO_LABEL = new Map(NOTIF_TYPES.map((t) => [t.key, t.label]));
 
 export default function ChatTogglesSection() {
   const { sort, setSort, ready } = useCreatorSort();
-  const [rail, setRail] = useRailSettings();
+  const [rail] = useRailSettings();
   const { settings, setPro } = useNotificationSettings();
   if (!chatTogglesInSettings()) return null;
   return (
@@ -28,7 +28,7 @@ export default function ChatTogglesSection() {
             key={s}
             title={SURFACE_LABELS[s]}
             checked={rail === null || railVisibleOn(rail, s)}
-            onChange={(on) => { if (rail) setRail(withRailOn(rail, s, on)); }}
+            onChange={(on) => setRailOn(s, on)}
           />
         ))}
       </Field>

@@ -197,14 +197,15 @@ const CHAT_MEDIA_CSS_PX = 280;
 const mediaRatio = (m: OFMedia) => (m.width && m.height ? m.height / m.width : 1);
 const boxRatio = (m: OFMedia) => Math.min(1.5, Math.max(0.5, mediaRatio(m)));
 
-export function chatMedia(tpl: HTMLElement, media: OFMedia, src: string, backdrop = src): HTMLElement {
+export function chatMedia(tpl: HTMLElement, media: OFMedia, src: string): HTMLElement {
   const el = tpl.cloneNode(true) as HTMLElement;
   const box = el.querySelector<HTMLElement>(".b-chat__message__media");
   if (box) box.style.width = `min(100%, ${CHAT_MEDIA_CSS_PX}px)`;
   const area = el.querySelector<HTMLElement>(".b-post-media-size-area");
   if (area) area.style.paddingTop = `${(boxRatio(media) * 100).toFixed(3)}%`;
   for (const pic of el.querySelectorAll("img")) {
-    pic.setAttribute("src", pic.closest(".b-post__media-bg") ? backdrop : src);
+    pic.setAttribute("loading", "lazy");
+    pic.setAttribute("src", src);
     pic.removeAttribute("width");
     pic.removeAttribute("height");
   }
@@ -215,7 +216,8 @@ function sizePhotos(photos: { el: HTMLElement; media: OFMedia; url: string }[], 
   const widths = photos.map((p) => p.el.querySelector(".b-chat__message__media")?.clientWidth || CHAT_MEDIA_CSS_PX);
   photos.forEach(({ el, media, url }, i) => {
     const drawn = widths[i] * Math.min(1, boxRatio(media) / mediaRatio(media));
-    el.querySelector("img.b-post__media__img")?.setAttribute("src", img(url, drawn));
+    const src = img(url, drawn);
+    for (const pic of el.querySelector(".b-chat__message__media")?.querySelectorAll("img") ?? []) pic.setAttribute("src", src);
   });
 }
 
@@ -278,7 +280,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     const body = el.querySelector(".b-chat__message__body");
     if (body && (stills.length || purchase)) {
       const shown = stills.map((s) => {
-        const box = chatMedia(mediaTpl, s.x, MEDIA_PLACEHOLDER, img(s.url!, 48, "cover"));
+        const box = chatMedia(mediaTpl, s.x, MEDIA_PLACEHOLDER);
         photos.push({ el: box, media: s.x, url: s.url! });
         return box;
       });
@@ -297,7 +299,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     }
     const avatar = el.querySelector(".b-chat__message__content > .g-avatar");
     if (fromMe) avatar?.remove();
-    else if (fan) setAvatar(avatar, fan, img, 36);
+    else if (fan) setAvatar(avatar, fan, img);
     const holder = el.querySelector(".b-chat__message__text-holder");
     if (holder) {
       if (text) setOfText(holder, m.text ?? "");

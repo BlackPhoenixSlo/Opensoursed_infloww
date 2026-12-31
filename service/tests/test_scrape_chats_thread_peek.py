@@ -12,6 +12,7 @@ from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
 
 import automation_executor as ax  # noqa: E402
+import events  # noqa: E402
 import messages as msg_routes  # noqa: E402
 import platforms  # noqa: E402
 from automations import scrape_chats  # noqa: E402
@@ -340,6 +341,39 @@ async def case_onlyfans_sweep_skips_unchanged_and_heals_edited_or_stale():
     async with get_session() as s:
         f5 = await s.get(Fan, (aid, 81005))
     assert f5 is not None and f5.is_muted is True, f5
+
+
+async def case_catch_up_scrape_never_replays_a_message_as_live():
+    async def replayed(aid: str, fan: int, thread: list[dict], *, held: int, last_seen: int | None = None) -> list[dict]:
+        await _seed(aid)
+        async with get_session() as s:
+            s.add(Message(account_id=aid, fan_id=fan, message_id=held, direction="in", body="held", created_at=datetime(2026, 11, 30)))
+            if last_seen is not None:
+                s.add(ScrapeHistory(account_id=aid, fan_id=fan, last_message_id=last_seen, last_scrape_at=datetime(2026, 11, 30)))
+
+        class _Thread(_RoomsOnlyClient):
+            def get_messages(self, chat_id, **kw) -> dict:
+                return {"list": thread, "hasMore": False}
+
+        sent: list[dict] = []
+        real, events._fanout = events._fanout, lambda f, **_kw: sent.append(f) or 1
+        try:
+            with _on(platforms.ONLYFANS, _Thread([], thread_reads=True)):
+                await scrape_chats._automation_scrape_chats(
+                    aid, {"fan_ids": [fan], "source": "open_catchup", "peek_only": True}, run_id=1)
+        finally:
+            events._fanout = real
+        async with get_session() as s:
+            saved = set((await s.execute(select(Message.message_id).where(Message.account_id == aid))).scalars())
+        assert {m["id"] for m in thread} <= saved, saved
+        return [f for f in sent if "api2_chat_message" in f]
+
+    answered = [_last(12, OWN_ID, "answered on OF"), _last(11, 82001, "missed"), _last(10, 82001, "held")]
+    assert await replayed("acc_gap_answered", 82001, answered, held=10, last_seen=10) == []
+    history = [_last(i, 82002, f"old {i}") for i in range(30, 9, -1)]
+    assert await replayed("acc_gap_history", 82002, history, held=10) == []
+    mass = [{**_last(11, OWN_ID, "mass copy"), "isFromQueue": True}, _last(10, 82003, "held")]
+    assert await replayed("acc_gap_mass", 82003, mass, held=10, last_seen=10) == []
 
 
 def case_unchanged_heal_knob_falls_back_to_default_on_a_bad_value():

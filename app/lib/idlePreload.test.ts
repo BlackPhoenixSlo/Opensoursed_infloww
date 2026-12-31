@@ -210,6 +210,16 @@ describe("createIdlePreloadScheduler", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it("pokes while a task waits for idle do not push it back", async () => {
+    const h = createHarness();
+    const run = vi.fn();
+    h.scheduler.enqueue([{ key: "a", run }]);
+    const pokes = setInterval(() => h.scheduler.poke(), 100);
+    await vi.advanceTimersByTimeAsync(32 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS);
+    clearInterval(pokes);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("pauses when tab is hidden and resumes when visible", async () => {
     const h = createHarness({ hidden: true });
     const run = vi.fn();

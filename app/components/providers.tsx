@@ -86,7 +86,9 @@ function attachGcSweep(qc: QueryClient): SweepCtrl {
   };
   cache.subscribe((ev) => {
     const hash = ev.query.queryHash;
+    const live = cache.get(hash);
     if (ev.type === "removed") {
+      if (live) return;
       lastUsed.delete(hash);
       ttlByHash.delete(hash);
       addedAt.delete(hash);
@@ -94,11 +96,12 @@ function attachGcSweep(qc: QueryClient): SweepCtrl {
       if (finite.size === 0) disarm();
       return;
     }
+    if (live !== ev.query) return;
     if (ev.type === "added") addedAt.set(hash, Date.now());
     const next = (ev.query.options as SweptOpt<typeof ev.query.options>)[SWEEP_TTL];
     if (typeof next === "number" && next > (ttlByHash.get(hash) ?? -1)) ttlByHash.set(hash, next);
     if (ttlByHash.get(hash) === Infinity) finite.delete(hash);
-    else if (cache.get(hash) === ev.query) finite.add(hash);
+    else finite.add(hash);
     if (ev.type === "observerAdded" || ev.type === "observerRemoved" || ev.type === "updated"
       || (ev.type === "added" && ev.query.state.dataUpdatedAt === 0)) lastUsed.set(hash, Date.now());
     if (finite.size === 0) disarm();

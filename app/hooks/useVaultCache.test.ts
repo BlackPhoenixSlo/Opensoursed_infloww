@@ -24,14 +24,14 @@ beforeEach(() => {
 });
 afterEach(() => window.localStorage.clear());
 
-describe("sortOfFolders saves the sort label and returns it", () => {
+describe("sortOfFolders saves the sort label", () => {
   it.each([
     ["a sort and order (OF-mirror, new-post dialog)", { sort: "name", order: "desc" }, { sort: "name", order: "desc" }],
     ["a custom order (the rail's Done) keeps the order", { customOrder: [3, 1, 2] }, { sort: "custom", order: "asc" }],
   ] as const)("%s", async (_, opts, want) => {
     h.post.mockResolvedValue({});
     saveFolderSort(AID, { sort: "recent", order: "asc" });
-    expect(await sortOfFolders(AID, opts)).toEqual(want);
+    await sortOfFolders(AID, opts);
     expect(loadFolderSort(AID)).toEqual(want);
   });
 

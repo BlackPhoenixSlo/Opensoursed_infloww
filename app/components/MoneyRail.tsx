@@ -6,25 +6,18 @@ import { usePathname } from "next/navigation";
 import { BELOW_LG, PHONE } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { onMessagesProSurface, parseSurfaces, railVisibleOn, surfaceOf, useRailSettings } from "@/lib/moneyRailStorage";
+import { onMessagesProSurface, railVisibleOn, setRailOn, surfaceOf, useRailSettings } from "@/lib/moneyRailStorage";
 
 const railPanel = lazyModule(() => import("./MoneyRailPanel"));
 
 export function MoneyRailRestoreButton() {
   const surface = surfaceOf(usePathname());
-  const [settings, commit] = useRailSettings();
-  const showHere = () => {
-    if (!settings) return;
-    commit({
-      ...settings,
-      surfaces: parseSurfaces([...(settings.surfaces ?? []), surface]),
-    });
-  };
+  const [settings] = useRailSettings();
   if (!settings || railVisibleOn(settings, surface)) return null;
   return (
     <button
       type="button"
-      onClick={showHere}
+      onClick={() => setRailOn(surface, true)}
       className="w-full text-left px-3 py-1.5 text-[11px] border-b border-border text-fg-dim hover:text-fg hover:bg-bg-elev-1 flex items-center gap-1.5"
       title="The Buys & tips rail is hidden on this page — bring it back"
     >

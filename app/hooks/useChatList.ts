@@ -593,17 +593,21 @@ export async function spliceCellHeads(
   await Promise.allSettled(qc.getQueryCache().findAll({ queryKey: ["chats", "all"] }).map(async (query) => {
     const k = decodeChatsKey(query.queryKey);
     const unknown = unknownIds();
-    const ids = k.accountKey.split(",").filter((id) => accounts.has(id) && !unknown.has(id));
+    const platformOf = (id: string) => {
+      const row = cachedAccountRow(qc, typeof roster === "function" ? roster() : roster, id);
+      return row ? accountPlatform(row) : null;
+    };
+    const ids = readFromIds({ kind: "all" }, k.accountKey.split(",").filter((id) => accounts.has(id)), platformOf, k.filter, k.listId, unknown);
     if (resyncAction(query.queryKey, accounts, placed) === "skip") return;
     await untilIdle(qc, query.queryHash);
     const data = query.state.data as InfiniteData<StampedPage> | undefined;
     const tail = data && data.pages.length > 1 ? data.pages.at(-1) : undefined;
     const missing = tail?.missing?.filter((id) => accounts.has(id) && !unknown.has(id) && tail.cellCursors?.[id] !== undefined) ?? [];
     const action = resyncAction(query.queryKey, accounts, placed, missing.length > 0);
-    if ((placed && action === "invalidate") || !k.unfiltered || !query.getObserversCount() || !data?.pages.length) {
+    if ((placed && (action === "invalidate" || !k.unfiltered)) || !query.getObserversCount() || !data?.pages.length) {
       return invalidateVaultQueries(qc, { queryKey: query.queryKey, exact: true });
     }
-    const head = fetchPage({ kind: "all" }, ids, 0, null, null, null, k.limit, qc,
+    const head = fetchPage({ kind: "all" }, ids, 0, k.filter, k.listId, k.query, k.limit, qc,
       { roster, priority: "background", order: k.order, caller: "warmup", intent: placed ? undefined : "explicit", queryKey: query.queryKey }).then((page) =>
       qc.setQueryData<InfiniteData<StampedPage>>(query.queryKey, spliceInto(ids, page, k.order)));
     if (action === "retryTail" && tail) {

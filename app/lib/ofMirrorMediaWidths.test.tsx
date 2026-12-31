@@ -5,11 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import { thumbWidth } from "@/lib/mediaUrl";
 import { avatarOf, mirrorImg as makeMirrorImg } from "@/lib/ofMirrorAvatar";
-import { applyThread } from "@/lib/ofMirrorDataChats";
+import { applyChats, applyThread } from "@/lib/ofMirrorDataChats";
 import { applyVaultLists, applyVaultMedia } from "@/lib/ofMirrorDataVault";
 import { setAvatar } from "@/lib/ofMirrorDom";
 import { applyPosts } from "@/lib/ofMirrorFeedsPosts";
 import { applyPastStreams } from "@/lib/ofMirrorFeedsStatements";
+import { applyIdentity } from "@/lib/ofMirrorIdentity";
 import { viewerItems } from "@/lib/ofMirrorPostCard";
 import { highlightItems } from "@/lib/ofMirrorStory";
 
@@ -86,7 +87,7 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     expect(q.get("fit")).toBe("cover");
   });
 
-  it("applyThread asks for each chat photo at the width its bubble gives it, never by srcset (Chromium keeps a removed srcset <img> alive), and blurs a 48px copy behind it", () => {
+  it("applyThread asks for each chat photo at the width its bubble gives it, never by srcset (Chromium keeps a removed srcset <img> alive), and blurs that same picture behind it, lazily", () => {
     const doc = loadPage("messages/chat");
     const photo = (id: number, height: number) => ({
       id, text: "", createdAt: `2026-10-01T10:0${id}:00Z`, fromUser: { id: id === 3 ? "99" : "1" },
@@ -106,9 +107,40 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     expect(main.map((q) => q.get("w"))).toEqual([175, 280, 140].map((css) => String(thumbWidth(css))));
     expect(main.map((q) => q.get("fit"))).toEqual([null, null, null]);
     expect(doc.querySelectorAll("img[srcset]")).toHaveLength(0);
-    const bg = srcOf(1, ".b-post__media-bg img");
-    expect([bg.get("w"), bg.get("fit")]).toEqual([String(thumbWidth(48)), "cover"]);
-    expect(srcOf(3, ".b-chat__message__content > .g-avatar img").get("w")).toBe(String(thumbWidth(36)));
+    for (const id of [1, 2, 3]) {
+      const pics = [...doc.querySelectorAll(`[data-oi-msg='${id}'] .b-chat__message__media img`)];
+      expect(pics.map((p) => !!p.closest(".b-post__media-bg")).sort()).toEqual([false, true]);
+      expect(new Set(pics.map((p) => p.getAttribute("src"))).size).toBe(1);
+      expect(pics.map((p) => p.getAttribute("loading"))).toEqual(["lazy", "lazy"]);
+    }
+    expect(srcOf(3, ".b-chat__message__content > .g-avatar img").get("w")).toBe(String(thumbWidth(50)));
+  });
+
+  const PHOTO = "https://cdn.onlyfans.com/a.jpg";
+  const rowAvatar = (page: string, avatar?: string) => {
+    const doc = loadPage(page);
+    applyChats(doc, [{ withUser: { id: "99", name: "Eve Fox", avatar } }] as never, null, mirrorImg);
+    return [doc, "[data-oi-chat='99'] .b-available-users__round-img .g-avatar"] as const;
+  };
+  const bubbleAvatar = (page: string, avatar?: string) => {
+    const doc = loadPage(page);
+    applyThread(doc, page, "99", { fan: { id: "99", name: "Eve Fox", avatar }, messages: [{ id: 1, text: "hi", createdAt: "2026-10-01T10:00:00Z", fromUser: { id: "99" } }] } as never, mirrorImg);
+    return [doc, "[data-oi-msg='1'] .b-chat__message__content > .g-avatar"] as const;
+  };
+  it.each([
+    ["chat list row, messages/index", "messages/index", rowAvatar],
+    ["chat list row, messages/chat", "messages/chat", rowAvatar],
+    ["thread bubble, messages/chat", "messages/chat", bubbleAvatar],
+  ] as const)("a fan's avatar over the example picture (%s): their photo, or initials the Creator's own avatar never covers", (_, page, draw) => {
+    for (const avatar of [PHOTO, undefined]) {
+      const [doc, css] = draw(page, avatar);
+      applyIdentity(doc, { name: "Live Model", username: "livemodel", avatar: "https://cdn.onlyfans.com/me.jpg" });
+      const el = doc.querySelector(css)!;
+      expect([...el.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(avatar ? [mirrorImg(avatar, 50, "cover")] : []);
+      const ph = el.querySelector(".g-avatar__placeholder");
+      expect(ph?.textContent).toBe(avatar ? undefined : " EF ");
+      if (ph) expect([...ph.attributes].map((a) => a.name)).toEqual(expect.arrayContaining(["data-v-8dd7beb8", "data-v-710dd05d"]));
+    }
   });
 
   it("applyPastStreams sizes past-stream preview thumbs to thumbWidth(220) with fit=cover", () => {

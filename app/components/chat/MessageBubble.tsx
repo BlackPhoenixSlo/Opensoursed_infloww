@@ -22,7 +22,7 @@ import { useAccountPlatform } from "@/hooks/useCan";
 import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { copyPlatformName } from "@/lib/platform";
 import { ChatGif } from "./ChatGif";
-import { MediaStrip, type MediaView } from "./MessageMedia";
+import { keepChoice, MediaStrip, type MediaView, type RowChoices } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
 import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
 import { QuoteCard, TranslatableText } from "./messageListParts";
@@ -35,7 +35,7 @@ export const Bubble = memo(function Bubble({
   highlighted, isRealOutgoing, seenByPeer,
   target, hideOriginal, fanLanguage,
   eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
-  controlMarks, textLock = true, preview = false, mediaView,
+  controlMarks, textLock = true, preview = false, mediaView, rowChoices,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -75,11 +75,12 @@ export const Bubble = memo(function Bubble({
   textLock?: boolean;
   preview?: boolean;
   mediaView: MediaView;
+  rowChoices?: RowChoices;
 }) {
   const pricePlatform = usePricePlatform(accountId);
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
+  const [ownTranslate, setOwnTranslate] = useState<boolean | null>(() => rowChoices?.get(String(msg.id))?.translate ?? null);
   const strippedText = msg.text && (translateAllowed || threadTranslate) ? ofPlainText(msg.text) : "";
   const own = translateAllowed ? ownTranslate : null;
   const ownTexts = useMemo(() => (own && strippedText ? [strippedText] : []), [own, strippedText]);
@@ -90,6 +91,7 @@ export const Bubble = memo(function Bubble({
   const translation = bubbleTranslationView(requested, strippedText, entry, target);
   function toggleTranslate(next: boolean) {
     if (next) retryTranslation(strippedText, accountId, hint, fanId, target, true);
+    keepChoice(rowChoices, msg.id, { translate: next });
     setOwnTranslate(next);
   }
   useEffect(() => {
@@ -236,7 +238,7 @@ export const Bubble = memo(function Bubble({
             />
           )}
           {msg.isTip && !msg.text && <span>{tipLabel(msg.tipAmount, pricePlatform, msg)}</span>}
-          {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} view={mediaView} /> : null}
+          {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} view={mediaView} rowChoices={rowChoices} /> : null}
           {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} platform={pricePlatform} row={msg} />}
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}
           {msg.releaseForms?.length ? <ReleaseFormTags forms={msg.releaseForms} accountId={accountId} /> : null}

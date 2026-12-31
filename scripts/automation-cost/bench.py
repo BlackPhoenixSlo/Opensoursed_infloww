@@ -550,6 +550,17 @@ async def run(a, tmp: Path) -> dict:
     return report
 
 
+def problems(r: dict) -> list[str]:
+    chat, want = r["chat"], r["args"]["creators"]
+    out = [f"no {k} by the chat probe" for k in ("open", "send") if k not in chat] + [f"chat probe {b}" for b in chat["bad"]]
+    out += [f"config refused {f}" for f in r["config_failures"]]
+    if not any(v["status"]["ok"] for v in r["runs"].values()):
+        out.append("no automation finished a run ok")
+    if len(r["ws_live"]) < want:
+        out.append(f"{len(r['ws_live'])} of {want} Creator sockets live")
+    return out
+
+
 def on_term(*_) -> None:
     global termed
     termed = True
@@ -586,6 +597,8 @@ if __name__ == "__main__":
     p.add_argument("--out", default="automation-cost.json")
     p.add_argument("--top", type=int, default=45)
     a = p.parse_args()
+    if a.seconds <= 0 or a.creators < 1:
+        p.error("--seconds must be > 0 and --creators >= 1")
     termed = False
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, on_term)
@@ -596,3 +609,7 @@ if __name__ == "__main__":
         sys.exit(143 if termed else 130)
     Path(a.out).write_text(json.dumps(rep, default=str))
     show(rep, a.top)
+    bad = problems(rep)
+    for b in bad:
+        print("!!", b)
+    sys.exit(bool(bad))

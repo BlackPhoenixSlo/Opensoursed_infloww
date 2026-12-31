@@ -217,9 +217,13 @@ async def case_ws_follow_up_does_not_hide_an_earlier_gap_dm():
     rows = [chat(5, 502, _ago(0.1)), chat(6, 602, _ago(0.1)), blast(8, 802, _ago(0.1)),
             chat(7, 702, _ago(30)), chat(2, 900, _ago(60))]
     of = PagedOF(rows)
+    frames: list[dict] = []
     with caught():
+        events._fanout = lambda f, **_kw: frames.append(f) or 1
         res = await oc.run(aid, of, opened)
     assert await _scrapes(aid) == [5, 8], await _scrapes(aid)
+    signalled = [f["chat_gap_filled"]["fan_id"] for f in frames if "chat_gap_filled" in f]
+    assert signalled == [5, 8], frames
     assert res["bumped"] == 0, res
 
 

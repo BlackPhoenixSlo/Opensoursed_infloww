@@ -29,6 +29,7 @@ vi.mock("@/lib/relay", () => ({
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => accounts,
 }));
+vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "emp-1" }));
 vi.mock("@/hooks/useDeferredMount", () => ({
   useDeferredMount: () => true,
 }));
@@ -46,7 +47,10 @@ import { holdLease } from "@/lib/viewLease";
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { APP_OPEN_WARM_FALLBACK_MS } from "@/lib/viewLease";
 import { SELECTED_SOURCE } from "@/lib/viewLeaseState";
+import { RailSwitch } from "./chat/WindowHeader";
 import { MoneyRail, MoneyRailRestoreButton } from "./MoneyRail";
+import { SURFACE_LABELS } from "./MoneyRailSettings";
+import ChatTogglesSection from "./settings/ChatTogglesSection";
 
 const OF_NOTIFICATIONS = "/api/of/v2/users/notifications";
 const OF_MONEY = "/api/of/v2/users/notifications/money";
@@ -239,6 +243,22 @@ describe("MoneyRailRestoreButton", () => {
     });
 
     expect(await screen.findByText(LABEL)).toBeInTheDocument();
+  });
+});
+
+describe("showing the rail on this page", () => {
+  it.each([
+    ["Settings", <ChatTogglesSection key="s" />, "switch", SURFACE_LABELS.inbox],
+    ["the header switch", <RailSwitch key="h" />, "switch", "Box notifications"],
+    ["the restore button", <MoneyRailRestoreButton key="r" />, "button", /show it on this page/i],
+  ] as const)("%s keeps a pick another window stored whose storage event is still on its way", async (_, ui, role, name) => {
+    route.pathname = "/messages-pro";
+    writeSettings({ ...DEFAULT_SETTINGS, surfaces: ["group"] });
+    renderWithProviders(ui);
+    await flush();
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, smallRows: 4, surfaces: ["popup"] }));
+    fireEvent.click(screen.getByRole(role, { name }));
+    expect(JSON.parse(window.localStorage.getItem(SETTINGS_KEY)!)).toMatchObject({ smallRows: 4, surfaces: ["inbox", "popup"] });
   });
 });
 

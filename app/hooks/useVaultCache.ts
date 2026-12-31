@@ -6,7 +6,7 @@ import {
 } from "@tanstack/react-query";
 
 import type { TagFolderPayload } from "@/components/vault/tagFolderForm";
-import { folderSortAfter, loadFolderSort, saveFolderSort, type FolderSortState } from "@/components/vault/vaultFolderSort";
+import { folderSortAfter, loadFolderSort, saveFolderSort } from "@/components/vault/vaultFolderSort";
 import type { PlanChanges } from "@/components/vault/vaultAiFoldersForm";
 import { useSweepStatus } from "@/hooks/useVaultSweep";
 import {
@@ -150,15 +150,13 @@ export async function deleteOfFolder(accountId: string, listId: FanId) {
 export async function sortOfFolders(
   accountId: string,
   opts: { sort?: string; order?: string; customOrder?: readonly FanId[] },
-): Promise<FolderSortState> {
+): Promise<void> {
   await relay.post(
     `/admin/vault-ai/of-folders/sort`,
     { account_id: accountId, sort: opts.sort, order: opts.order, custom_order: opts.customOrder },
     { accountId },
   );
-  const saved = folderSortAfter(loadFolderSort(accountId), opts);
-  saveFolderSort(accountId, saved);
-  return saved;
+  saveFolderSort(accountId, folderSortAfter(loadFolderSort(accountId), opts));
 }
 
 export interface DescribeResult extends Record<string, unknown> {

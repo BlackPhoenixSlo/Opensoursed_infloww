@@ -36,17 +36,19 @@ export function useInboxGroup(accountIds: readonly string[]) {
     };
   }, [scope, single]);
   const { models } = scope;
+  const setGroup = useCallback((group: number | null) => {
+    writePick((cur) => withInboxGroups(cur, pickEveryModel(models, group)));
+  }, [writePick, models]);
+  const setModelGroup = useCallback((accountId: string, group: number | null) => {
+    writePick((cur) => withInboxGroups(cur, { [accountId]: group }));
+  }, [writePick]);
   return {
     groupCount: scope.groupCount,
     group: inGroup ? scope.group : null,
     custom: inGroup ? scope.custom : false,
     models,
-    setGroup: (group: number | null) => {
-      writePick((cur) => withInboxGroups(cur, pickEveryModel(models, group)));
-    },
-    setModelGroup: (accountId: string, group: number | null) => {
-      writePick((cur) => withInboxGroups(cur, { [accountId]: group }));
-    },
+    setGroup,
+    setModelGroup,
     inGroup,
     locked: scope.locked,
     pending: scope.pending,

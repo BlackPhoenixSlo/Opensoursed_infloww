@@ -101,7 +101,7 @@ async def run_pass(account_id: str) -> dict | None:
     claimed = await full_ai_owner_io.claimed_ids(aid, [c["withUser"]["id"] for c in picks], client=client)
     picks = [c for c in picks if int(c["withUser"]["id"]) in claimed]
     picks.sort(key=lambda c: int(c["withUser"]["id"]))
-    _, missing, _ = await open_catchup.sync(aid, picks, SOURCE, fence=fence)
+    _, missing, _, _ = await open_catchup.sync(aid, picks, SOURCE, fence=fence)
     res = await full_ai_live.catchup_queue(
         aid, [int(c["withUser"]["id"]) for c in picks], max_age_s=MAX_AGE_S, cap=CHATS,
         late=set(missing), not_before=datetime.utcnow() + timedelta(seconds=SCRAPE_GRACE_S))

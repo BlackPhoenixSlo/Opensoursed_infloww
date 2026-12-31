@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { QueryCache, QueryClient, type QueryFilters } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +20,11 @@ const CASES: [string, QueryFilters & { queryKey: readonly unknown[] }][] = [
   ["a prefix is not an exact key", { queryKey: ["of-user", "acct"], exact: true }],
   ["prefix", { queryKey: ["of-user", "acct"], exact: false }],
   ["other filters still apply", { queryKey: ["of-user", "acct", 7], exact: true, type: "active" }],
+  ["explicit exact: undefined matches by prefix", { queryKey: ["of-user", "acct"], exact: undefined }],
+  ["stale: true", { queryKey: ["of-user", "acct", 7], exact: true, stale: true }],
+  ["stale: false", { queryKey: ["of-user", "acct", 7], exact: true, stale: false }],
+  ["fetchStatus: idle", { queryKey: ["of-user", "acct", 7], exact: true, fetchStatus: "idle" }],
+  ["fetchStatus: fetching", { queryKey: ["of-user", "acct", 7], exact: true, fetchStatus: "fetching" }],
   ["predicate still applies", { queryKey: ["of-user", "acct", 7], exact: true, predicate: () => false }],
 ];
 
@@ -54,7 +59,8 @@ describe("KeyedQueryCache", () => {
   });
 
   it("every query is stored under hashKey(queryKey): no source sets queryKeyHashFn", () => {
-    const setters = ["app", "components", "contexts", "hooks", "lib", "plugins"].flatMap((r) => sources(join(APP, r)))
+    const setters = ["app", "components", "contexts", "hooks", "lib", "plugins"].map((r) => join(APP, r))
+      .filter((d) => !d.endsWith("plugins") || existsSync(d)).flatMap(sources)
       .filter((f) => readFileSync(f, "utf8").includes("queryKeyHashFn")).map((f) => relative(APP, f));
     expect(setters).toEqual([]);
   });

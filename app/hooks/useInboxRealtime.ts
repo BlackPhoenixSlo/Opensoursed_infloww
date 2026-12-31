@@ -14,13 +14,14 @@ import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { notifyWarmer } from "@/hooks/notifyWarmer";
+import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { ofUserFullKey } from "@/hooks/useOFUser";
 import { useRosterRef } from "@/hooks/useAccountRow";
 import { fanNameBatcher } from "@/hooks/fanNames";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
-import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
+import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import {
   applyReply, bumpChatPages, fanRowMatcher, keyHoldsAccount, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, pendingChatPages, rowNewerThan,
   type ChatPages,
@@ -175,6 +176,23 @@ export function applyCachedReply(qc: QueryClient, accountId: string, reply: Repl
 
 export { insertByCreatedAt, toUtcIso };
 
+function relistSoon(flush: (accountIds: ReadonlySet<string>) => void) {
+  let due = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    call: (accountId: string) => {
+      due.add(accountId);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const ids = due;
+        due = new Set();
+        flush(ids);
+      }, RELIST_MS);
+    },
+    cancel: () => clearTimeout(timer),
+  };
+}
+
 export function useInboxRealtime() {
   const qc = useQueryClient();
   const roster = useRosterRef();
@@ -187,24 +205,23 @@ export function useInboxRealtime() {
   );
   const allowedRef = useRef(allowedAccountIds);
   allowedRef.current = allowedAccountIds;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
 
   useEffect(() => {
     const badgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const relistAccounts = new Set<string>();
-    let relistTimer: ReturnType<typeof setTimeout> | undefined;
     // A mass unsend fires one delete per fan: coalesce into one list refetch so rows get OF's real last message.
-    const refetchListsSoon = (accountId: string) => {
-      relistAccounts.add(accountId);
-      clearTimeout(relistTimer);
-      relistTimer = setTimeout(() => {
-        const ids = [...relistAccounts];
-        relistAccounts.clear();
-        void qc.invalidateQueries({
-          queryKey: ["chats"],
-          predicate: (q) => ids.some((a) => keyHoldsAccount(decodeChatsKey(q.queryKey), a)),
-        });
-      }, RELIST_MS);
-    };
+    const refetchLists = relistSoon((ids) => void qc.invalidateQueries({
+      queryKey: ["chats"],
+      predicate: (q) => [...ids].some((a) => keyHoldsAccount(decodeChatsKey(q.queryKey), a)),
+    }));
+    const rereadHeads = relistSoon((ids) => {
+      const models = accountsRef.current.filter((a) => ids.has(a.id));
+      void import("@/hooks/useChatList").then((m) => Promise.all([
+        m.spliceCellHeads(qc, roster, ids, null),
+        ...models.map((a) => m.refreshChatHead(qc, roster, { kind: "model", accountId: a.id }, [a])),
+      ])).catch(() => {});
+    });
     const offRead = eventBus.on("chat_read_changed", (env: EventEnvelope) => {
       const accountId = env.__account_id;
       const flip = parseReadFlip(env.chat_read_changed);
@@ -422,7 +439,9 @@ export function useInboxRealtime() {
       patchChatCaches(qc, accountId, (data, { key, observed, replay }) => {
         const view = decodeChatsKey(key);
         const pages = bumpChatPages(data.pages, isFanRow, (existing) => {
-          if (existing) return replay && rowNewerThan(existing, evtMs) ? null : bumpRow(existing);
+          const held = replay && (rowNewerThan(existing, evtMs)
+            || (rowNewerThan(existing, evtMs - 1) && compareFanIds(candidate.id, existing?.lastMessage?.id) <= 0));
+          if (existing) return held ? null : bumpRow(existing);
           if (replay || (isOutbound && view.filter === "unread")) return null;
           const inserted = bumpRow(priorRow) ?? priorRow;
           return inserted && viewAdmits(view, inserted) ? inserted : null;
@@ -468,6 +487,20 @@ export function useInboxRealtime() {
       void qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
     });
 
+    const offGap = eventBus.on("chat_gap_filled", (env: EventEnvelope) => {
+      const accountId = env.__account_id ?? null;
+      const fanId = (env.chat_gap_filled as { fan_id?: FanId } | undefined)?.fan_id ?? null;
+      if (!accountId || !isValidFanId(fanId)) return;
+      const allowed = allowedRef.current;
+      if (allowed.size > 0 && !allowed.has(accountId)) return;
+      rereadHeads.call(accountId);
+      const queryKey = ["messages", accountId, fanId];
+      void qc.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+      if (qc.getQueryCache().find({ queryKey, exact: true })?.isActive()) {
+        void prefetchChatMessages(qc, accountId, fanId, { yieldOnOpen: false, user: true, staleTime: 0 });
+      }
+    });
+
     const offDeleted = eventBus.on("chat_message_deleted", (env: EventEnvelope) => {
       const accountId = env.__account_id ?? null;
       const del = env.chat_message_deleted as { id?: FanId; fan_id?: FanId } | undefined;
@@ -496,7 +529,7 @@ export function useInboxRealtime() {
         if (changed && !replay) hit = true;
         return changed ? { ...data, pages } : data;
       });
-      if (hit) refetchListsSoon(accountId);
+      if (hit) refetchLists.call(accountId);
       threads.forEach((q) => patchQueryData<OFMessage[]>(qc, q.queryKey, (prev) => prev && evictMessage(prev, id)));
     });
 
@@ -504,7 +537,8 @@ export function useInboxRealtime() {
       names.clear();
       dm.stop();
       badgeTimers.forEach((timer) => clearTimeout(timer));
-      clearTimeout(relistTimer);
+      refetchLists.cancel();
+      rereadHeads.cancel();
       clearTimeout(sharedTxTimer);
       if (pendingSharedTx.size) {
         const stale = [...pendingSharedTx.entries()];
@@ -512,7 +546,7 @@ export function useInboxRealtime() {
         for (const [aid, { fans }] of stale) invalidateAccountSpendRevenue(qc, aid, fans, "none");
       }
       offBatch?.();
-      offRead(); offMsg(); offReply(); offTx(); offVault(); offDeleted();
+      offRead(); offMsg(); offReply(); offTx(); offVault(); offGap(); offDeleted();
     };
   }, [qc, roster, refreshOne]);
 }

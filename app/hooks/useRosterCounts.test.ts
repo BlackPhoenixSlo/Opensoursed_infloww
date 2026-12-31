@@ -187,6 +187,21 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     expect(renders).toBe(1);
   });
 
+  it("more messages from a fan already counted leave every badge reader alone", async () => {
+    const qc = qcOf();
+    let renders = 0;
+    renderHook(() => { renders += 1; return useRosterBumps(); }, { wrapper: wrap(qc) });
+    const dm = (fan: string, id: number, unread = false) =>
+      act(() => dispatchRosterBumps(qc, parseBump({ fan_id: fan, message_id: String(id), was_unread: unread }, "a", id)!));
+    dm("7", 1);
+    renders = 0;
+    for (let id = 2; id <= 40; id++) dm("7", id);
+    dm("8", 41, true);
+    expect(renders).toBe(0);
+    dm("9", 42);
+    expect(renders).toBe(1);
+  });
+
   it("a bust's count covers the +1s received before it started, in the same paint", async () => {
     const qc = qcOf();
     vi.spyOn(eventBus, "isConnected").mockReturnValue(true);

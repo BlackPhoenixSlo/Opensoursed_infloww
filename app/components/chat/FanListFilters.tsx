@@ -1,7 +1,8 @@
 "use client";
 
 
-import { Fragment, useCallback, useState, useTransition, type CSSProperties } from "react";
+import { Fragment, memo, useCallback, useState, useTransition, type CSSProperties } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from "lucide-react";
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
@@ -84,7 +85,7 @@ type GearSettings = {
   onPreloadSelectChats?: () => void;
 };
 
-export function FanListFilters({
+export const FanListFilters = memo(function FanListFilters({
   active, onActiveChange, unreadCount, unreadAge, unreadAgeSources, deadCreators, activeCount, tabCounts, oweReplyCount, elsewhereUnread = 0,
   pinnedFolders, onOpenFolderPicker,
   showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
@@ -233,11 +234,16 @@ export function FanListFilters({
       )}
     </>
   );
+}, sameFilters);
+
+function sameFilters<P extends object>(prev: P, next: P): boolean {
+  const keys = Object.keys(next) as (keyof P)[];
+  return keys.length === Object.keys(prev).length && keys.every((k) => replaceEqualDeep(prev[k], next[k]) === prev[k]);
 }
 
 export type InboxPickRow = InboxModel & { name: string };
 
-function InboxSelector({
+const InboxSelector = memo(function InboxSelector({
   groupCount, group, custom, locked, onGroupChange, models, onModelGroupChange, onOpenSettings,
 }: {
   groupCount: number;
@@ -279,7 +285,7 @@ function InboxSelector({
       )}
     </div>
   );
-}
+});
 
 function InboxMenu({
   menuProps, groupCount, custom, models, close, onGroupChange, onModelGroupChange, onOpenSettings,
@@ -353,7 +359,7 @@ function InboxMenu({
   );
 }
 
-function GearMenu({
+const GearMenu = memo(function GearMenu({
   markingAll, hasUnread, onMarkAllRead,
   keepDrawerOpen, onKeepDrawerOpenChange, blurMode, onBlurModeChange,
   compactMedia, onCompactMediaChange, onSelectChats, onPreloadSelectChats,
@@ -438,9 +444,9 @@ function GearMenu({
       )}
     </div>
   );
-}
+});
 
-function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) {
+const SortControl = memo(function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   const label = `Sort: ${SORT_ORDERS[sortMode].label}`;
   const extra = sortMode !== NEWEST_FIRST && sortMode !== "oldest";
@@ -504,7 +510,7 @@ function SortControl({ sortMode, onSortModeChange, oldestAllowed }: SortChoice) 
       )}
     </div>
   );
-}
+});
 
 function UnreadChipWithAge({
   active, pending, onActiveChange, count, sources, deadCreators,
@@ -520,7 +526,7 @@ function UnreadChipWithAge({
   return <BuiltinChip filter="unread" active={active} pending={pending} onActiveChange={onActiveChange} count={count} age={age}>Unread</BuiltinChip>;
 }
 
-function BuiltinChip({
+const BuiltinChip = memo(function BuiltinChip({
   filter, active, pending, onActiveChange, count, short, activeCount, title, amber, age, children,
 }: {
   filter: BuiltinFilter;
@@ -548,7 +554,7 @@ function BuiltinChip({
       age={age}
     >{children}</FilterChip>
   );
-}
+});
 
 type ChipAge = { text: string; title: string };
 

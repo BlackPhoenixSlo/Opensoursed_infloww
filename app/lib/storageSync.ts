@@ -204,6 +204,7 @@ export function createStoredValue<T>(
 ): {
   read: () => T;
   set: (next: T) => void;
+  update: (fn: (cur: T) => T) => void;
   use: () => [T, (next: T) => void];
 } {
   let cache: { v: T } | null = null;
@@ -245,6 +246,8 @@ export function createStoredValue<T>(
     writeStored(key, encode(next), event);
   }
 
+  const update = (fn: (cur: T) => T): void => set(fn(load()));
+
   function subscribe(onChange: () => void): () => void {
     if (mounted++ === 0) {
       cache = null;
@@ -266,7 +269,7 @@ export function createStoredValue<T>(
     return [useSyncExternalStore(subscribe, snapshot, server), set];
   }
 
-  return { read, set, use: useStoredValue };
+  return { read, set, update, use: useStoredValue };
 }
 
 export function createStoredFlag(key: string, event: string, def: boolean) {
