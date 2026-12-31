@@ -57,7 +57,7 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { FilterId } from "@/lib/notifSettings";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { TestPushResult } from "@/lib/webPush";
-import { mirrorNotification, pingNotification, purchaseArrival } from "./toastStore";
+import { dmArrival, mirrorNotification, oneTip, pingNotification, purchaseArrival, toastArrival } from "./toastStore";
 import {
   DEFAULT_NOTIF_SETTINGS, NOTIF_CLEARED_EVENT, appendNotifHistory, clearNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
 } from "@/lib/notifSettings";
@@ -1090,6 +1090,47 @@ describe("NotificationBell (each Creator's box is its own)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findAllByText(/Unlocked your PPV/)).toHaveLength(2);
     expect(screen.getByText("Creator Two")).toBeInTheDocument();
+  });
+});
+
+describe("NotificationBell (one tip, one row)", () => {
+  const at = new Date().toISOString();
+  const feedRow = { type: "tip", createdAt: at, text: "sent you a $10.00 tip", user: { id: 42, name: "Fan X" } };
+  const openTips = async () => {
+    writeNotifFilterId("tip", "topbar");
+    const { queryClient } = renderBell(<NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    return queryClient;
+  };
+
+  it.each([["before the panel opens", 5700, 8700], ["while the panel is open", 5701, 8701]])(
+    "a chat tip paired with OF's toast %s is not listed again beside OF's own row", async (when, mid, id) => {
+    relayGet.mockResolvedValue({ list: [{ ...feedRow, id }] });
+    const chat = dmArrival({ accountId: "acc-1", fanId: 42, fromId: 42, msg: { id: mid, isTip: true, tipAmount: 10, createdAt: at } }, "onlyfans");
+    const toast = toastArrival("acc-1", {
+      id, type: "tip", text: 'sent you a <a href="https://onlyfans.com/my/chats/chat/42/">$10.00 tip</a>', data: { relatedUser: { id: 42 } },
+    })!;
+    mirrorNotification(oneTip(chat, Date.now()));
+    const pair = () => expect(oneTip(toast, Date.now()).id).toBe(`m${mid}`);
+    if (when === "before the panel opens") pair();
+    await openTips();
+    if (when === "while the panel is open") {
+      await screen.findByText(/sent you a/);
+      expect(screen.getByText(/Tipped you/)).toBeInTheDocument();
+      await act(async () => pair());
+    }
+    expect(await screen.findAllByText(/sent you a/)).toHaveLength(1);
+    expect(screen.queryByText(/Tipped you/)).toBeNull();
+  });
+
+  it("a history row known by a list row's other id is not listed again", async () => {
+    relayGet.mockResolvedValue({ list: [] });
+    appendNotifHistory({ id: "9001", accountId: "acc-1", type: "tip", typeKey: "tip", user: {}, text: "Tipped you $10", createdAt: at });
+    const client = await openTips();
+    await screen.findByText(/Tipped you/);
+    act(() => { client.setQueryData(["notif-list", "acc-1", "tip"], [{ ...feedRow, id: "m555", alsoIds: ["9001"] }]); });
+    expect(await screen.findAllByText(/sent you a/)).toHaveLength(1);
+    expect(screen.queryByText(/Tipped you/)).toBeNull();
   });
 });
 

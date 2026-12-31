@@ -39,7 +39,7 @@ function setCovers(set: HTMLElement, medias: VaultList["medias"], img: MirrorImg
   if (!tpl) return 0;
   const covers = (medias ?? []).filter((m) => m?.url).slice(0, 3).map((m) => {
     const it = tpl.cloneNode(true) as HTMLElement;
-    it.querySelector("img")?.setAttribute("src", img(m.url!, 180, "cover"));
+    it.querySelector("img")?.setAttribute("src", img(m.url!, 48, "cover"));
     return it;
   });
   if (!covers.length) return 0;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 
@@ -24,10 +24,23 @@ describe("PlatformSwitches", () => {
     expect(readNotifSettings().osPing).toBe(false);
   });
 
-  it("server-renders the defaults whatever is stored, so hydration matches", () => {
+  it("server-renders the defaults whatever is stored, so hydration matches, then shows what is stored", () => {
+    document.documentElement.setAttribute("data-theme", "light");
     localStorage.setItem("chatterly:notif-settings:v1", JSON.stringify({ platforms: { onlyfans: false, fansly: false } }));
     const html = renderToString(<PlatformSwitches />);
     expect(html).not.toContain('aria-checked="false"');
+
+    const container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = html;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(<PlatformSwitches />, { container, hydrate: true });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(sw("Appearance", "Dark mode").getAttribute("aria-checked")).toBe("false");
+    expect(sw("Platform notifications", "Fansly").getAttribute("aria-checked")).toBe("false");
   });
 
   it("stores each switch at once", () => {

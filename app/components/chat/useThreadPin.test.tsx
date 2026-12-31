@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 import type { OFMessage } from "@/lib/relay";
 
-import { AUTO_PIN_BACKSTOP_MS, MAX_FILL_PAGES } from "./threadPin";
+import { AUTO_PIN_BACKSTOP_MS, MAX_FILL_PAGES, rowsAboveInUse } from "./threadPin";
 import { useThreadPin } from "./useThreadPin";
 
 let sentinelVisible = true;
@@ -22,11 +22,11 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1, te
 
 interface Props {
   messages: OFMessage[]; hasOlder?: boolean; loadingOlder?: boolean; olderFailed?: boolean; headSettled?: boolean;
-  onLoadOlder: () => void; children?: ReactNode;
+  onLoadOlder: () => void; onBottom?: () => void; children?: ReactNode;
 }
-function Thread({ messages, hasOlder = true, loadingOlder = false, olderFailed = false, headSettled, onLoadOlder, children }: Props) {
+function Thread({ messages, hasOlder = true, loadingOlder = false, olderFailed = false, headSettled, onLoadOlder, onBottom, children }: Props) {
   const { containerRef, topSentinelRef, autoPinActive } =
-    useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder });
+    useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder, onBottom });
   return (
     <div ref={containerRef} data-pinned={String(autoPinActive)}>
       <div ref={topSentinelRef} />
@@ -172,19 +172,116 @@ describe("useThreadPin short-chat fill", () => {
   });
 });
 
-describe("useThreadPin load-older anchor (pre-commit snapshot)", () => {
-  const fakeGeometry = (el: HTMLElement) => {
-    let top = 0;
-    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
-    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => (el.childElementCount - 1) * 100 });
-    Object.defineProperty(el, "scrollTop", {
-      configurable: true, get: () => top, set: (v: number) => { top = Math.max(0, Math.min(v, el.scrollHeight - 400)); },
-    });
+describe("rowsAboveInUse", () => {
+  const thread = (playing?: string) => {
+    document.body.innerHTML = `<p id="out">out</p><div id="c">${["old", "first", "last"].map((id) =>
+      `<div id="${id}">text<audio></audio><video></video></div>`).join("")}</div>`;
+    const el = (id: string) => document.getElementById(id)!;
+    const media = playing && el(playing.split(" ")[0]).querySelector(playing.split(" ")[1]);
+    if (media) Object.defineProperty(media, "paused", { get: () => false });
     return el;
   };
-  const range = (from: number, to: number) =>
-    Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i, text: "", media: [] }) as unknown as OFMessage);
+  const select = (el: (id: string) => HTMLElement, from: string, to: string, offset = 2) => {
+    const s = document.getSelection()!;
+    s.removeAllRanges();
+    s.setBaseAndExtent(el(from).firstChild!, 1, el(to).firstChild!, offset);
+    return s;
+  };
 
+  it.each([
+    [undefined, false], ["old audio", true], ["old video", true], ["first audio", false], ["last video", false],
+  ])("playing %s → %s", (playing, want) => {
+    const el = thread(playing);
+    expect(rowsAboveInUse(el("first"), el("c"), null)).toBe(want);
+  });
+
+  it("a voice note that failed to load does not count as playing", () => {
+    const el = thread("old audio");
+    Object.defineProperty(el("old").querySelector("audio"), "error", { get: () => ({ code: 4 }) });
+    expect(rowsAboveInUse(el("first"), el("c"), null)).toBe(false);
+  });
+
+  it.each([
+    ["old", "old", 2, true], ["old", "last", 2, true], ["last", "old", 2, true], ["old", "old", 1, false],
+    ["first", "last", 2, false], ["out", "last", 2, false], ["out", "old", 2, true],
+  ] as const)("selected %s → %s (to offset %s): %s", (from, to, offset, want) => {
+    const el = thread();
+    expect(rowsAboveInUse(el("first"), el("c"), select(el, from, to, offset))).toBe(want);
+  });
+});
+
+const fakeGeometry = (el: HTMLElement, view = { height: 400 }) => {
+  let top = 0;
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => view.height });
+  Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => (el.childElementCount - 1) * 100 });
+  Object.defineProperty(el, "scrollTop", {
+    configurable: true, get: () => top, set: (v: number) => { top = Math.max(0, Math.min(v, el.scrollHeight - view.height)); },
+  });
+  return el;
+};
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i, text: "", media: [] }) as unknown as OFMessage);
+
+describe("useThreadPin onBottom", () => {
+  async function pinned() {
+    let resized: ResizeObserverCallback = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: ResizeObserverCallback) { resized = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    sentinelVisible = false;
+    const onBottom = vi.fn(), view = { height: 400 };
+    const ui = (messages: OFMessage[]) => <Thread messages={messages} headSettled onLoadOlder={() => {}} onBottom={onBottom} />;
+    const { container, rerender } = render(ui(range(31, 60)));
+    const c = fakeGeometry(container.firstElementChild as HTMLElement, view);
+    const scrollUp = (px: number) => { c.scrollTop = c.scrollHeight - view.height - px; fireEvent.scroll(c); };
+    const resize = (height: number) => {
+      view.height = height;
+      act(() => { resized([{ contentRect: { height } } as ResizeObserverEntry], {} as ResizeObserver); });
+    };
+    resize(400);
+    scrollUp(0);
+    rerender(ui(range(31, 61)));
+    expect(onBottom).not.toHaveBeenCalled();
+    await advance(AUTO_PIN_BACKSTOP_MS);
+    expect(onBottom).not.toHaveBeenCalled();
+    return { onBottom, scrollUp, resize, show: (from: number, to: number) => rerender(ui(range(from, to))) };
+  }
+
+  it("fires once per arrival at the bottom, not for scrolls that stay there", async () => {
+    const { onBottom, scrollUp } = await pinned();
+    for (const px of [0, 60, 0]) scrollUp(px);
+    expect(onBottom).not.toHaveBeenCalled();
+    scrollUp(500);
+    expect(onBottom).not.toHaveBeenCalled();
+    for (const px of [60, 20, 0]) scrollUp(px);
+    expect(onBottom).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires for a pinned append, not for older rows, a same-length render or an append while scrolled up", async () => {
+    const { onBottom, scrollUp, show } = await pinned();
+    show(31, 62);
+    expect(onBottom).toHaveBeenCalledTimes(1);
+    show(1, 62);
+    show(1, 62);
+    expect(onBottom).toHaveBeenCalledTimes(1);
+    scrollUp(500);
+    show(1, 63);
+    expect(onBottom).toHaveBeenCalledTimes(1);
+  });
+
+  it("a phone keyboard closing over the bottom does not fire; the next append does", async () => {
+    const { onBottom, resize, show } = await pinned();
+    resize(200);
+    resize(400);
+    expect(onBottom).not.toHaveBeenCalled();
+    show(31, 62);
+    expect(onBottom).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useThreadPin load-older anchor (pre-commit snapshot)", () => {
   it("an older page while at the top keeps the old top row in place; appends never move a scrolled-up view", async () => {
     sentinelVisible = false;
     const load = vi.fn();

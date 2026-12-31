@@ -6,20 +6,9 @@ import {
 } from "./emojiPickerReducer";
 
 const first = CATEGORIES[0].items.map(([e]) => e);
-const S = (p: Partial<PickerState>): PickerState => ({ ...init, ...p });
 
 describe("emojiPickerReducer", () => {
   it.each<[string, PickerState, Parameters<typeof reduce>[1], Partial<PickerState>]>([
-    ["opened resets search, loads recents",
-      S({ search: "cat", tab: "food" }), { type: "opened", recents: ["🐶"], favourites: [] },
-      { search: "", recents: ["🐶"], tab: "food", favourites: [] }],
-    ["opened with favourites selects the Favourites tab",
-      S({ tab: "food" }), { type: "opened", recents: [], favourites: ["⭐", "💋"] },
-      { favourites: ["⭐", "💋"], tab: "favourites" }],
-    ["opened with no favourites keeps the tab",
-      S({ tab: "food", favourites: ["⭐"] }), { type: "opened", recents: [], favourites: [] },
-      { favourites: [], tab: "food" }],
-    ["recentsRefreshed", S({ recents: ["a"] }), { type: "recentsRefreshed", recents: ["b", "a"] }, { recents: ["b", "a"] }],
     ["tabSet", init, { type: "tabSet", tab: "recents" }, { tab: "recents" }],
     ["searchSet", init, { type: "searchSet", search: " Hea" }, { search: " Hea" }],
   ])("%s", (_, state, action, want) => {
@@ -27,20 +16,20 @@ describe("emojiPickerReducer", () => {
   });
 
   it("starts on the first category", () => {
-    expect(init).toEqual({ tab: CATEGORIES[0].id, search: "", recents: [], favourites: [] });
+    expect(init).toEqual({ tab: CATEGORIES[0].id, search: "" });
   });
 });
 
 describe("tabEmojis", () => {
-  it.each<[string, Partial<PickerState>, readonly string[]]>([
-    ["a category", { tab: "food" }, CATEGORIES.find((c) => c.id === "food")!.items.map(([e]) => e)],
-    ["favourites", { tab: "favourites", favourites: ["⭐"] }, ["⭐"]],
-    ["empty favourites -> first category", { tab: "favourites", recents: ["🐶"] }, first],
-    ["recents", { tab: "recents", recents: ["🐶", "🐱"] }, ["🐶", "🐱"]],
-    ["empty recents -> first category", { tab: "recents", favourites: ["⭐"] }, first],
-    ["unknown id -> first category", { tab: "nope" }, first],
-  ])("%s", (_, p, want) => {
-    expect(tabEmojis(S(p))).toEqual(want);
+  it.each<[string, string, string[], string[], readonly string[]]>([
+    ["a category", "food", [], [], CATEGORIES.find((c) => c.id === "food")!.items.map(([e]) => e)],
+    ["favourites", "favourites", [], ["⭐"], ["⭐"]],
+    ["empty favourites -> first category", "favourites", ["🐶"], [], first],
+    ["recents", "recents", ["🐶", "🐱"], [], ["🐶", "🐱"]],
+    ["empty recents -> first category", "recents", [], ["⭐"], first],
+    ["unknown id -> first category", "nope", [], [], first],
+  ])("%s", (_, tab, recents, favourites, want) => {
+    expect(tabEmojis(tab, recents, favourites)).toEqual(want);
   });
 });
 

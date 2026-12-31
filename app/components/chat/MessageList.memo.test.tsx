@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -123,6 +123,38 @@ describe("MessageList window", () => {
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["failed", { olderFailed: true }],
+    ["is still running", { loadingOlder: true }],
+  ])("rows in memory come back while an older read %s", (_, older) => {
+    const onLoadOlder = vi.fn();
+    renderWithProviders(<MessageList {...baseProps} {...older} messages={rows(N)} ownerUserId={7} hasOlder headSettled onLoadOlder={onLoadOlder} />);
+    const button = loadOlder() as HTMLButtonElement;
+    expect([button.textContent, button.title, button.disabled]).toEqual(["↑ Load older messages", "Load older messages", false]);
+    fireEvent.click(button);
+    expect(document.querySelector(`[data-msg-id="${N - THREAD_WINDOW - THREAD_WINDOW_STEP + 1}"]`)).toBeTruthy();
+    fireEvent.click(loadOlder());
+    expect(document.querySelector('[data-msg-id="1"]')).toBeTruthy();
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "↑ Load older messages" })).toBeNull();
+  });
+
+  it("the sentinel brings rows back from memory after a failed older read, then leaves Retry", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      private live = true;
+      constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+      observe() { void Promise.resolve().then(() => { if (this.live) act(() => this.cb([{ isIntersecting: true }])); }); }
+      disconnect() { this.live = false; }
+    });
+    const onLoadOlder = vi.fn();
+    renderWithProviders(<MessageList {...baseProps} olderFailed messages={rows(N)} ownerUserId={7} hasOlder headSettled onLoadOlder={onLoadOlder} />);
+    await waitFor(() => expect(document.querySelector('[data-msg-id="1"]')).toBeTruthy());
+    const retry = screen.getByRole("button", { name: /Retry/ });
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
   it("an arriving message keeps the oldest rendered row", () => {
     const base = rows(N + 1);
     const { container, rerender } = renderWithProviders(list(base.slice(0, N)));
@@ -198,6 +230,39 @@ describe("MessageList mounted rows over a long chat", () => {
     expect(mounted().at(-1)!.dataset.msgId).toBe(String(N + 200));
   });
 
+  it("up to THREAD_ROWS_MAX rows none are dropped", () => {
+    const { until } = chat(VIEW);
+    const top = mounted()[0].dataset.msgId;
+    until(N + THREAD_ROWS_MAX - THREAD_WINDOW);
+    expect(mounted().length).toBeGreaterThan(THREAD_ROWS_MAX - STEP);
+    expect(mounted()[0].dataset.msgId).toBe(top);
+  });
+
+  it("a playing voice note holds its row until it pauses", () => {
+    const { until } = chat(VIEW);
+    const row = mounted()[0];
+    let paused = false;
+    const note = row.appendChild(document.createElement("audio"));
+    Object.defineProperty(note, "paused", { get: () => paused });
+    until(N + 100);
+    expect(row.isConnected).toBe(true);
+    paused = true;
+    until(N + 105);
+    expect(row.isConnected).toBe(false);
+    expect(mounted().length).toBe(THREAD_ROWS_KEEP);
+  });
+
+  it("selected text holds its row until the selection is gone", () => {
+    const { until } = chat(VIEW);
+    const row = mounted()[0];
+    document.getSelection()!.selectAllChildren(row);
+    until(N + 100);
+    expect(row.isConnected).toBe(true);
+    document.getSelection()!.removeAllRanges();
+    until(N + 105);
+    expect(row.isConnected).toBe(false);
+  });
+
   it("a reader scrolled up keeps every row under their eyes", () => {
     const { until, scrollTo } = chat(VIEW);
     until(N + 20);
@@ -227,6 +292,15 @@ describe("MessageList mounted rows over a long chat", () => {
       }
       scrollTo(end());
       expect(mounted().length).toBe(THREAD_ROWS_KEEP);
+    });
+
+    it("a message arriving before the scroll left the bottom does not hold the rows for good", () => {
+      const { until, scrollTo } = chat(VIEW, quoting(100, 3));
+      until(100);
+      jump();
+      scrollTo(end() - 40);
+      expect(mounted()[0].dataset.msgId).toBe("1");
+      expect(until(300)).toBeLessThanOrEqual(THREAD_ROWS_MAX + STEP);
     });
 
     it("a target already on screen does not hold the rows", () => {

@@ -2016,6 +2016,8 @@ describe("PopNotif on Messages Pro / Focus", () => {
       async (_label, steps, want) => {
         const { container, qc, bell } = await once(() => { for (const s of steps) s(); });
         expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual(want);
+        qc.setQueryData(TIP_LIST, [ofFeedRow(8700)]);
+        expect(await railRows(qc)).toHaveLength(1);
       });
 
     const atPush = (tag: string) => () => tipPush(tag, Date.now());
@@ -2128,6 +2130,8 @@ describe("PopNotif on Messages Pro / Focus", () => {
     ])("two different tips from one fan within a second, %s → two of each", async (_label, send) => {
       const { container, qc, bell } = await once(send);
       expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual([2, 2, 2, 2, 2]);
+      qc.setQueryData(TIP_LIST, [ofFeedRow(8600), ofFeedRow(8601)]);
+      expect(await railRows(qc)).toHaveLength(2);
     });
   });
 

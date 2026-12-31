@@ -232,6 +232,33 @@ describe("createAppQueryClient per-family gcTime", () => {
     qc.clear();
   });
 
+  it("does not copy the query cache on a cache event, only once per sweep", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    for (let i = 0; i < 100; i += 1) qc.setQueryData(["of-user", "a1", i], { id: i });
+    const getAll = vi.spyOn(qc.getQueryCache(), "getAll");
+    for (let i = 0; i < 50; i += 1) {
+      const off = new QueryObserver(qc, { queryKey: ["of-user", "a1", i], enabled: false }).subscribe(() => {});
+      qc.setQueryData(["of-user", "a1", i], { id: -i });
+      off();
+    }
+    expect(getAll).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getAll).toHaveBeenCalledTimes(1);
+    qc.clear();
+  });
+
+  it("an event from a query already removed does not re-arm the sweep", () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    qc.setQueryData(["of-user", "a1", 1], { id: 1 });
+    const gone = qc.getQueryCache().find({ queryKey: ["of-user", "a1", 1] })!;
+    qc.getQueryCache().remove(gone);
+    expect(vi.getTimerCount()).toBe(0);
+    gone.setData({ id: 2 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("chats and messages keep their retry rules beside the longer gcTime", () => {
     const qc = createAppQueryClient();
     expect(qc.defaultQueryOptions({ queryKey: ["chats", "all"] }).retry).toBe(chatListRetry);

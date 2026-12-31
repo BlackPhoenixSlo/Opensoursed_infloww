@@ -284,12 +284,55 @@ def case_every_upstream_code_carries_a_plain_message():
 
 
 def case_an_accepted_post_with_no_id_answers_502_uncertain_with_no_retry_after():
-    for path, code in (("/v1/chats/{user_uuid}/message", "no_message_uuid"), ("/v1/chats/mass-messages", "no_mass_uuid")):
+    for path, code in ((fanvue_backend.DM_PATH, "no_message_uuid"), (fanvue_backend.MASS_PATH, "no_mass_uuid")):
         status, body, headers = fanvue_backend.http_error(fanvue_backend.FanvueUnavailable("POST", path, 201, code))
         detail = body["detail"]
         assert (status, headers, detail["upstream_status"], detail["upstream_body"], detail["op_state"]) == \
             (502, {}, 201, code, "uncertain"), (code, status, body, headers)
         assert "may have sent" in detail["message"] and "try again" not in detail["message"].lower(), detail
+
+
+def _unreachable(method: str, path: str, cause: Exception):
+    exc = fanvue_backend.FanvueUnreachable(method, path, None, "fanvue_unreachable")
+    exc.__cause__ = cause
+    return exc
+
+
+def case_a_fan_send_with_an_unknown_outcome_reads_uncertain_and_only_a_fan_send_does():
+    b, dm, mass = fanvue_backend, fanvue_backend.DM_PATH, fanvue_backend.MASS_PATH
+    read_timeout, connect_timeout = requests.ReadTimeout("x"), requests.ConnectTimeout("x")
+    for path, place in ((dm, "Check the chat"), (mass, "Check sent mass messages")):
+        for exc, upstream, said in (
+                (b.APIError("POST", path, 500, None), 500, "upstream_error"),
+                (b.APIError("POST", path, 503, "invalid_body"), 503, "invalid_body"),
+                (b.FanvueUnavailable("POST", path, 503, None, retry_after="9"), 503, "upstream_error"),
+                (b.FanvueInProgress("POST", path, 409, None), 409, "upstream_error"),
+                (_unreachable("POST", path, read_timeout), None, "fanvue_unreachable"),
+                (_unreachable("POST", path, requests.ConnectionError("reset")), None, "fanvue_unreachable")):
+            assert b.http_error(exc) == (502, {"detail": {
+                "upstream_status": upstream, "upstream_body": said, "op_state": "uncertain",
+                "message": f"Fanvue may have sent this. {place} before sending again."}}, {}), (exc, b.http_error(exc))
+        assert b.http_error(_unreachable("POST", path, connect_timeout)) == (502, {"detail": {
+            "error": "fanvue_unreachable", "message": "Can't reach Fanvue right now",
+            "upstream_status": "proxy_unreachable"}}, {}), path
+        for status in (400, 403, 409, 422):
+            got = b.http_error(b.APIError("POST", path, status, None))
+            assert got == (502, {"detail": {"upstream_status": status, "upstream_body": "upstream_error",
+                                            "message": "Fanvue returned an error"}}, {}), got
+        for code in ("preparation_failed", "op_body_mismatch"):
+            assert "op_state" not in b.http_error(b.APIError("POST", path, None, code))[1]["detail"], (path, code)
+        assert b.http_error(b.FanvueAuthDead("POST", path, 401))[1] == {"detail": b.REAUTH_REQUIRED}
+    for code in ("admission", "admission_shed"):
+        for method, path, upstream in (("POST", dm, 429), ("POST", mass, None), ("GET", dm, None)):
+            status, body, headers = b.http_error(b.FanvueRateLimited(method, path, None, code, retry_after="1"))
+            assert (status, body["detail"]["upstream_status"], headers) == (503, upstream, {"Retry-After": "1"}), \
+                (method, path, body)
+    for method, path in (("GET", dm), ("GET", mass), ("DELETE", mass), ("POST", "/v1/chats/{user_uuid}/typing"),
+                         ("POST", "/v1/posts"), ("POST", "/oauth2/token")):
+        assert b.http_error(b.APIError(method, path, 500, None)) == (502, {"detail": {
+            "upstream_status": 500, "upstream_body": "upstream_error", "message": "Fanvue returned an error"}}, {})
+        for cause in (read_timeout, connect_timeout):
+            assert b.http_error(_unreachable(method, path, cause)) == (502, {"detail": b.UNREACHABLE}, {}), path
 
 
 def case_a_transport_error_answers_502_fanvue_unreachable_and_flags_nothing():

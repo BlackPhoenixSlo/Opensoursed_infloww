@@ -111,6 +111,11 @@ def _users(names: dict[int, str]):
 
 
 async def run(ctx) -> None:
+    cfg = {"keys": int(ctx.param("keys", 200)), "gap_s": float(ctx.param("gap_ms", 30)) / 1000, "n": int(ctx.param("n", 10)),
+           "cpu": float(ctx.param("cpu", 4)), "rows": int(ctx.param("rows", ROWS)), "msgs": int(ctx.param("msgs", MSGS)),
+           "reps": 1, "counts": bool(int(ctx.param("counts", 1))), "vps": str(ctx.param("vps", "desktop+phone")).split("+"),
+           "only": str(ctx.param("only", "all")).split("+"), "keep_trace": bool(int(ctx.param("keep_trace", 0)))}
+    tb.check_cfg(cfg)
     w = ctx.world
     await agency.seed(w)
     cs, _by, world, vault, assets = _world(w, int(ctx.param("vault", 200)))
@@ -129,10 +134,6 @@ async def run(ctx) -> None:
     await arm_run(ctx.owner, ctx.stack.tmp, assets, 0.0)
     await manager.quiesce(ctx.owner)
 
-    cfg = {"keys": int(ctx.param("keys", 200)), "gap_s": float(ctx.param("gap_ms", 30)) / 1000, "n": int(ctx.param("n", 10)),
-           "cpu": float(ctx.param("cpu", 4)), "rows": int(ctx.param("rows", ROWS)), "msgs": int(ctx.param("msgs", MSGS)),
-           "reps": 1, "counts": bool(int(ctx.param("counts", 1))), "vps": str(ctx.param("vps", "desktop+phone")).split("+"),
-           "only": str(ctx.param("only", "all")).split("+"), "keep_trace": bool(int(ctx.param("keep_trace", 0)))}
     cookies = [{"name": c.name, "value": c.value, "url": ctx.app, "expires": time.time() + 86400} for c in ctx.owner.c.cookies.jar]
     if hold := float(ctx.param("hold_s", 0)):
         (ctx.out / "world.json").write_text(json.dumps({"base": ctx.app, "cookies": cookies, "world": world, "cfg": cfg}))
@@ -177,13 +178,10 @@ async def run(ctx) -> None:
     (ctx.out / "bench-summary.txt").write_text("\n".join(lines))
     ctx.note(*lines)
 
-    flows = [(vp, f) for r in runs for vp, v in r["res"].items() for f in [*v["timing"], *([v["counts"]] if "counts" in v else [])]]
-    ctx.check("every flow measured", bool(flows) and all(f["acts"] for _, f in flows), flows=len(flows))
-    ctx.check(f"{cfg['rows']} rows and {cfg['msgs']} bubbles mounted", all(f["world"]["rows"] >= cfg["rows"] and f["world"]["msgs"] >= cfg["msgs"] for _, f in flows),
-              worlds=[f["world"] for _, f in flows])
-    ctx.check("no page error", not [e for _, f in flows for e in f["errors"]], errors=[e for _, f in flows for e in f["errors"]][:5])
-    ctx.check("every click reached its painted end state", not [1 for _, f in flows for a in f["acts"].values() if a["not_ready"]],
-              late=[(vp, n, a["not_ready"]) for vp, f in flows for n, a in f["acts"].items() if a["not_ready"]])
+    flows = [x for r in runs for x in tb.flows(r["res"])]
+    bad = [f"{vp}: {p}" for vp, f in flows for p in tb.problems(cfg, f)]
+    ctx.check(f"every flow measured with {cfg['rows']} rows and {cfg['msgs']} bubbles loaded, no page error, every click at its painted end state",
+              bool(flows) and not bad, flows=len(flows), problems=bad, worlds=[f["world"] for _, f in flows])
     sent = [str(s.get("body") or s) for s in fake.sends.get(world["account"], [])]
     want = sum(f["acts"].get("send", {}).get("n", 0) for _, f in flows)
     ctx.check("each send reached OF once", len(sent) == want and len(set(sent)) == want, sent=len(sent), unique=len(set(sent)), want=want)

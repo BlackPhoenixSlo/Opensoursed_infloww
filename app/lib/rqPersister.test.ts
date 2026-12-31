@@ -16,6 +16,7 @@ const data = new Map<string, unknown>();
 const puts: unknown[] = [];
 const commits: IDBTransactionMode[] = [];
 let holdComplete = false;
+let failPuts = 0;
 
 function stubIndexedDB() {
   type Handler = (() => void) | null;
@@ -35,7 +36,12 @@ function stubIndexedDB() {
         error: null,
         commit: () => { commits.push(mode); },
         objectStore: () => ({
-          put: (v: unknown, k: string) => request(() => { puts.push(v); data.set(k, v); }),
+          put: (v: unknown, k: string) => {
+            if (failPuts === 0) return request(() => { puts.push(v); data.set(k, v); });
+            failPuts -= 1;
+            queueMicrotask(() => tx.onerror?.());
+            return { result: undefined, error: new Error("quota") };
+          },
           get: (k: string) => request(() => data.get(k)),
           delete: (k: string) => request(() => { data.delete(k); }),
         }),
@@ -60,7 +66,7 @@ const snapshot = (n: number): PersistedClient => ({
 
 beforeAll(() => { stubIndexedDB(); vi.useFakeTimers(); });
 afterAll(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-beforeEach(() => { vi.mocked(notePersisted).mockClear(); data.clear(); puts.length = 0; commits.length = 0; holdComplete = false; window.localStorage.removeItem(HAS_CACHE_KEY); });
+beforeEach(() => { vi.mocked(notePersisted).mockClear(); data.clear(); puts.length = 0; commits.length = 0; holdComplete = false; failPuts = 0; window.localStorage.removeItem(HAS_CACHE_KEY); });
 
 const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
@@ -120,6 +126,60 @@ describe("rqPersister", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(puts).toHaveLength(2);
     expect(savedKeys()).toEqual(["a", "b"]);
+    setVisibility("visible");
+    unsubscribe();
+  });
+
+  it("a failed save is retried on a hide after a minute, not on every hide", async () => {
+    const { queryClient, dehydrateOptions, unsubscribe } = await lazilyPersisted();
+    queryClient.setQueryData(["a"], 1);
+    failPuts = 1;
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(59_000);
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dehydrateOptions).toHaveBeenCalledTimes(1);
+    expect(puts).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(1);
+    expect(savedKeys()).toEqual(["a"]);
+    setVisibility("visible");
+    unsubscribe();
+  });
+
+  it("pagehide right after a failed save saves", async () => {
+    const { queryClient, unsubscribe } = await lazilyPersisted();
+    queryClient.setQueryData(["a"], 1);
+    failPuts = 1;
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toEqual([]);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(savedKeys()).toEqual(["a"]);
+    setVisibility("visible");
+    unsubscribe();
+  });
+
+  it("a save that fails after a clear leaves nothing to write and no wait", async () => {
+    const { queryClient, unsubscribe } = await lazilyPersisted();
+    queryClient.setQueryData(["a"], 1);
+    failPuts = 1;
+    window.dispatchEvent(new Event("pagehide"));
+    await clearPersistedCache();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failPuts).toBe(0);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toEqual([]);
+
+    queryClient.setQueryData(["b"], 2);
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(1);
     setVisibility("visible");
     unsubscribe();
   });

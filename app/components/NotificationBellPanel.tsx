@@ -25,7 +25,6 @@ import { NotifSettingsPane } from "./NotifSettingsPane";
 import {
   ALL_FILTER,
   mapOfTypeToKey,
-  historyIds,
   readNotifHistory,
   readNotifResponded,
   respondedAfter,
@@ -39,6 +38,8 @@ import {
   FILTERS, FeedStatus, NOTIF_ALL_CAP, NoFeedNote, PRO_FILTERS, Row, useAccountLabelMap, useFeedName, useNotificationFeed,
   type Filter, type MergedItem, type NotificationItem,
 } from "./NotificationFeed";
+import { rowIds } from "@/lib/moneyRailStorage";
+import { historyShown } from "./toastStore";
 import type { BellAgencyTab, NotificationBellClassNames, OpenNotificationFan } from "./NotificationBell";
 
 const PRO_ICON = "size-8 shrink-0 grid place-items-center rounded-md text-fg-dim hover:text-fg";
@@ -147,7 +148,7 @@ export function NotificationBellPanel({
     if (!open) return { merged: [], hasHistory: false };
     const acc: MergedItem[] = [...feed.rows];
     const seenIds = new Set<string>();
-    for (const m of acc) if (m.n.id != null) seenIds.add(`${m.accountId}:${m.n.id}`);
+    for (const m of acc) for (const id of rowIds(m.n)) seenIds.add(`${m.accountId}:${id}`);
     const history = readNotifHistory();
     const wantKey = filter.id === ALL_FILTER ? null : filter.id;
     let hasHistory = false;
@@ -155,7 +156,7 @@ export function NotificationBellPanel({
       const items: CachedNotification[] = history[aid] ?? [];
       hasHistory ||= items.length > 0;
       for (const c of items) {
-        if (historyIds(c).some((id) => seenIds.has(`${aid}:${id}`))) continue;
+        if (historyShown(c, (id) => seenIds.has(`${aid}:${id}`))) continue;
         const key = c.typeKey ?? mapOfTypeToKey(c.type);
         if (wantKey && key !== wantKey) continue;
         const ts = c.createdAt ? Date.parse(c.createdAt) || 0 : 0;

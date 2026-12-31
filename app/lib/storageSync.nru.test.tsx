@@ -3,7 +3,7 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickEmojiRow } from "@/components/chat/EmojiFavourites";
-import { LS_RECENTS_KEY, subscribeRecents } from "@/components/chat/emojiRecents";
+import { LS_RECENTS_KEY, useRecents } from "@/components/chat/emojiRecents";
 import { useCaptionOverlay } from "@/components/chat/vaultAiCaption";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { LS_FAVOURITES_KEY } from "@/lib/emojiFavourites";
@@ -52,10 +52,9 @@ describe("cross-window storage event key filtering (NRU)", () => {
     expect(h2.result.current).toBe("world");
   });
 
-  it("ignores unrelated storage keys in QuickEmojiRow, subscribeRecents, useCaptionOverlay, and useAllModelsInclude", () => {
+  it("ignores unrelated storage keys in QuickEmojiRow, useRecents, useCaptionOverlay, and useAllModelsInclude", () => {
     let emojiRenders = 0;
-    const recentCb = vi.fn();
-    const offRecents = subscribeRecents(recentCb);
+    const recents = renderHook(() => useRecents());
 
     render(
       <Profiler id="emoji" onRender={() => { emojiRenders += 1; }}>
@@ -73,11 +72,12 @@ describe("cross-window storage event key filtering (NRU)", () => {
     });
 
     expect(emojiRenders).toBe(emojiBefore);
-    expect(recentCb).not.toHaveBeenCalled();
+    expect(recents.result.current).toEqual([]);
     expect(include.result.current.excluded).toBe(excludedBefore);
     expect(getItemSpy).not.toHaveBeenCalled();
 
     localStorage.setItem(LS_FAVOURITES_KEY, JSON.stringify(["🔥"]));
+    localStorage.setItem(LS_RECENTS_KEY, JSON.stringify(["🐶"]));
     localStorage.setItem("chatterly:vault-ai-caption:picker", "1");
     localStorage.setItem("chatterly:allModelsExclude", JSON.stringify(["m1"]));
     act(() => {
@@ -88,10 +88,9 @@ describe("cross-window storage event key filtering (NRU)", () => {
     });
 
     expect(emojiRenders).toBeGreaterThan(emojiBefore);
-    expect(recentCb).toHaveBeenCalledTimes(1);
+    expect(recents.result.current).toEqual(["🐶"]);
     expect(caption.result.current[0]).toBe(true);
     expect(include.result.current.excluded.has("m1")).toBe(true);
-    offRecents();
   });
 
   it("still broadcasts synthetic Event('storage') without key or storageArea", () => {

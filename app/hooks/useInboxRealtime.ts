@@ -119,15 +119,16 @@ function invalidateAccountSpendRevenue(
   fanIds: ReadonlySet<string>,
   refetchType: "active" | "none" = "active",
 ) {
-  void qc.invalidateQueries({ queryKey: ["last-purchases", accountId], refetchType });
+  const purchases = ["last-purchases", accountId];
+  void qc.invalidateQueries({ queryKey: purchases, refetchType });
   const queryKey = ["fan-spend", accountId];
   const holdsFan = (q: Query) => String(q.queryKey[2] ?? "").split(",").some((id) => fanIds.has(id));
   void qc.invalidateQueries({ queryKey, predicate: holdsFan, refetchType });
   // TanStack keeps a first read running through an invalidate, so the pre-sale amount would land as fresh.
-  const firstReads = new Set(qc.getQueryCache().findAll({
-    queryKey, fetchStatus: "fetching", predicate: (q) => q.state.data === undefined && holdsFan(q),
-  }));
-  if (firstReads.size) void qc.resetQueries({ queryKey, predicate: (q) => firstReads.has(q) });
+  const firstReads = new Set([{ queryKey: purchases }, { queryKey, predicate: holdsFan }]
+    .flatMap((f) => qc.getQueryCache().findAll({ ...f, fetchStatus: "fetching" }))
+    .filter((q) => q.state.data === undefined));
+  if (firstReads.size) void qc.resetQueries({ predicate: (q) => firstReads.has(q) });
 }
 
 type DmKind = "dm.row" | "dm.bubble";

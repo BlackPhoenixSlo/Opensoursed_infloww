@@ -12,6 +12,9 @@ vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
 import { appendNotifHistory, clearNotifHistory } from "@/lib/notifSettings";
 import { patchQueryData } from "@/lib/cacheWrite";
+import { installFrameNotify } from "@/lib/frameNotify";
+import { SEEN_KEY } from "@/lib/moneyRailStorage";
+import { dmArrival, mirrorNotification, oneTip, toastArrival } from "./toastStore";
 import { useMoneyRailFeed } from "./useMoneyRailFeed";
 
 const SETTINGS = { smallRows: 2, bigRows: 6, accounts: null, surfaces: null };
@@ -268,5 +271,73 @@ describe("useMoneyRailFeed scoped subscriptions (NRT)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("useMoneyRailFeed: a toast that pairs with a listed chat tip", () => {
+  let offFrames: (() => void) | undefined;
+  afterEach(() => {
+    offFrames?.();
+    offFrames = undefined;
+    cleanup();
+    clearNotifHistory();
+    window.localStorage.clear();
+  });
+
+  const at = new Date().toISOString();
+  const link = (fan: number) => `sent you a <a href="https://onlyfans.com/my/chats/chat/${fan}/">$10.00 tip</a>`;
+  const see = (a: Parameters<typeof oneTip>[0]) => {
+    const seen = oneTip(a, Date.now(), mirrorNotification);
+    if (seen.id === a.id) mirrorNotification(seen);
+  };
+  const chat = (id: number, fan: number) =>
+    see(dmArrival({ accountId: "a0", fanId: fan, fromId: fan, msg: { id, isTip: true, tipAmount: 10, createdAt: at } }, "onlyfans"));
+  const toast = (id: number, fan: number, messageId?: number) =>
+    see(toastArrival("a0", { id, type: "tip", text: link(fan), messageId, data: { relatedUser: { id: fan } } })!);
+
+  async function rail(tips: readonly { mid: number; id: number; fan: number }[]) {
+    window.localStorage.setItem(SEEN_KEY, JSON.stringify(Date.parse(at) - 60_000));
+    for (const t of tips) chat(t.mid, t.fan);
+    readMoneyList.mockImplementation(async (aid: string, type: string) => aid === "a0" && type === "tip"
+      ? tips.map((t) => ({ id: t.id, type: "tip", text: link(t.fan), createdAt: at, user: { id: t.fan } })) : []);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const lists = new Set<unknown>();
+    const { result } = renderHook(() => {
+      const feed = useMoneyRailFeed({ settings: { ...SETTINGS, smallRows: 0 }, activeAccounts: ACCOUNTS, open: false });
+      lists.add(feed.merged);
+      return feed;
+    }, { wrapper });
+    await waitFor(() => expect([result.current.merged.length, result.current.unseen]).toEqual([tips.length * 2, tips.length * 2]));
+    return { result, lists };
+  }
+
+  it("leaves one row and one unseen; a frame that splits the pair brings the second back", async () => {
+    const { result } = await rail([{ mid: 5700, id: 8700, fan: 777 }]);
+    await act(async () => toast(8700, 777));
+    expect([result.current.merged.length, result.current.unseen]).toEqual([1, 1]);
+    await act(async () => toast(8701, 777, 5700));
+    expect(result.current.merged.map((m) => String(m.n.id)).sort()).toEqual(["8700", "m5700"]);
+    expect(result.current.unseen).toBe(2);
+  });
+
+  it("a burst in one frame is one event and one new list", async () => {
+    offFrames = installFrameNotify();
+    const tips = [1, 2, 3, 4, 5].map((i) => ({ mid: 5800 + i, id: 8800 + i, fan: 800 + i }));
+    const { result, lists } = await rail(tips);
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+    lists.clear();
+    lists.add(result.current.merged);
+    const told = vi.fn();
+    window.addEventListener("chatterly:notif-history", told);
+    try {
+      await act(async () => {
+        for (const t of tips) { toast(t.id, t.fan); await Promise.resolve(); }
+        await new Promise((r) => setTimeout(r, 120));
+      });
+    } finally { window.removeEventListener("chatterly:notif-history", told); }
+    expect(result.current.merged).toHaveLength(5);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(lists.size).toBe(2);
   });
 });

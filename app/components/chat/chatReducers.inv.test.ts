@@ -166,7 +166,6 @@ describe("chat reducers invariants (fast-check)", () => {
             }),
             fc.constant({ op: "grow" as const }),
             fc.constant({ op: "shrink" as const }),
-            fc.constant({ op: "landed" as const }),
             fc.record({ op: fc.constant("jump" as const), id: fc.integer({ min: 1, max: 60 }) }),
           ),
           { maxLength: 15 },
@@ -188,10 +187,7 @@ describe("chat reducers invariants (fast-check)", () => {
             } else if (op.op === "shrink") {
               st = threadWindowReducer(st, { type: "shrink", messages });
               expect(windowStart(messages, st.anchor)).toBeGreaterThanOrEqual(before);
-              if (!st.jump) expect(messages.length - windowStart(messages, st.anchor)).toBeLessThanOrEqual(THREAD_ROWS_MAX);
-            } else if (op.op === "landed") {
-              st = threadWindowReducer(st, { type: "landed" });
-              expect(windowStart(messages, st.anchor)).toBe(before);
+              expect(messages.length - windowStart(messages, st.anchor)).toBeLessThanOrEqual(THREAD_ROWS_MAX);
             } else {
               st = threadWindowReducer(st, { type: "jump", id: String(op.id) });
             }

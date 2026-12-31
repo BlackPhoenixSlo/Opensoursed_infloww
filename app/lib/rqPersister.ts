@@ -74,6 +74,7 @@ export function createIdbPersister(): Persister {
   return {
     async persistClient(client) {
       syncGen();
+      const gen = clearGen;
       let body: string;
       try { body = persistBody(client); } catch { return; }
       const key = stripTimestamp(body);
@@ -83,7 +84,11 @@ export function createIdbPersister(): Persister {
         await run("readwrite", (s) => s.put(body, KEY));
         lastSavedKey = key;
         notePersisted();
-      } catch { }
+      } catch {
+        if (gen !== clearGen) return;
+        dirty = true;
+        lastSaveAt = Date.now() - HIDDEN_SAVE_GAP_MS + FAILED_SAVE_GAP_MS;
+      }
     },
     async restoreClient() {
       syncGen();
@@ -104,6 +109,7 @@ export function createIdbPersister(): Persister {
 }
 
 const HIDDEN_SAVE_GAP_MS = 600_000;
+const FAILED_SAVE_GAP_MS = 60_000;
 
 let dirty = false;
 let flushNow: (() => void) | null = null;

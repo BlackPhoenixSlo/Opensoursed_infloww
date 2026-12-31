@@ -17,7 +17,6 @@ import { BURST_IDLE, burstSettled, burstStep, burstWait } from "@/lib/burstSettl
 import {
   amountOf,
   mapOfTypeToKey,
-  historyIds,
   readNotifHistory,
   type CachedNotification,
   type NotifTypeKey,
@@ -26,9 +25,12 @@ import { MONEY_ROWS_CAP, MONEY_TYPES, isMoney, type MoneyTypeKey } from "@/lib/n
 import { readMoneyList } from "@/lib/moneyLists";
 import { chatDetailQuery } from "@/lib/chatDetailQuery";
 import { createStoredValue, readStored } from "@/lib/storageSync";
+import { relayNow } from "@/lib/ageClock";
+import { historyShown } from "./toastStore";
 import {
   SEEN_KEY,
   resolveRailAccounts,
+  rowIds,
   unseenCountOf,
   type NotificationItem,
   type NotificationUser,
@@ -159,7 +161,7 @@ export function mergeMoneyRows(
   for (const { aid, type, rows } of lists) {
     for (const n of rows ?? []) {
       const ts = n.createdAt ? Date.parse(n.createdAt) || 0 : 0;
-      if (n.id != null) seenIds.add(`${aid}:${n.id}`);
+      for (const id of rowIds(n)) seenIds.add(`${aid}:${id}`);
       acc.push({ n, accountId: aid, typeKey: type, ts });
     }
   }
@@ -167,7 +169,7 @@ export function mergeMoneyRows(
     for (const c of history[aid] ?? []) {
       const key = c.typeKey ?? mapOfTypeToKey(c.type);
       if (!isMoney(key)) continue;
-      if (historyIds(c).some((id) => seenIds.has(`${aid}:${id}`))) continue;
+      if (historyShown(c, (id) => seenIds.has(`${aid}:${id}`))) continue;
       const ts = c.createdAt ? Date.parse(c.createdAt) || 0 : 0;
       acc.push({
         n: {
@@ -259,7 +261,6 @@ export function useMoneyRailFeed({
 }) {
   // No useScope() on purpose: the rail watches every active model so money on another model is never missed.
   const [seenTs, writeSeenTs] = seenStore.use();
-  const hydrated = seenTs !== null;
 
   const targetAccountIds = useMemo<string[]>(
     () => resolveRailAccounts(settings, railCandidates(activeAccounts)),
@@ -291,7 +292,7 @@ export function useMoneyRailFeed({
     queries: queryDefs.map(({ aid, type }) => ({
       queryKey: ["notif-list", aid, type] as const,
       queryFn: ({ signal }) => readMoneyList(aid, type, signal),
-      enabled: hydrated && feedReady,
+      enabled: feedReady,
       staleTime: LIST_STALE_MS,
       refetchOnWindowFocus: false,
       // eslint-disable-next-line local/no-fixed-polling -- safety re-read of OF's feed for rows SSE missed
@@ -323,14 +324,14 @@ export function useMoneyRailFeed({
     return next;
   }, [listDatas, queryDefs, targetAccountIds, historyTick]);
 
-  const showingRows = hydrated && visible && (open ? settings.bigRows : settings.smallRows) > 0;
+  const showingRows = visible && (open ? settings.bigRows : settings.smallRows) > 0;
   const newestTs = merged[0]?.ts ?? 0;
   const unseen = seenTs === null ? 0 : unseenCountOf(merged, Math.max(seenTs, showingRows ? newestTs : 0));
   useEffect(() => {
     if (seenTs !== null && !(showingRows && newestTs > seenTs)) return;
     const uncached = parseSeenTs(readStored(SEEN_KEY));
     if (seenTs !== null) writeSeenTs(Math.max(newestTs, uncached ?? 0));
-    else if (uncached === null) writeSeenTs(Math.max(newestTs, Date.now()));
+    else if (uncached === null) writeSeenTs(Math.max(newestTs, relayNow()));
     else window.dispatchEvent(new Event(SEEN_EVENT));
   }, [showingRows, newestTs, seenTs, writeSeenTs]);
 
@@ -516,9 +517,9 @@ export function useMoneyRailFeed({
   const chatQueryDefs = useMemo(
     () => detailTargets.map(({ aid, fanId }) => ({
       ...chatDetailQuery(aid, fanId),
-      enabled: hydrated && !cachedChats.freshKeys.has(`${aid}:${fanId}`),
+      enabled: !cachedChats.freshKeys.has(`${aid}:${fanId}`),
     })),
-    [detailTargets, hydrated, cachedChats.freshKeys],
+    [detailTargets, cachedChats.freshKeys],
   );
   const chatQueries = useQueries({ queries: chatQueryDefs });
 
@@ -528,11 +529,10 @@ export function useMoneyRailFeed({
       queryFn: () => relay.get<AttributionResponse>(
         `/admin/messages/${encodeURIComponent(aid)}/${fanId}/attribution?limit=1`,
       ),
-      enabled: hydrated,
       staleTime: 30_000,
       refetchOnWindowFocus: false,
     })),
-    [detailTargets, hydrated],
+    [detailTargets],
   );
   const attribQueries = useQueries({ queries: attribQueryDefs });
 

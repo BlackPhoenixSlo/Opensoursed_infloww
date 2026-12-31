@@ -29,7 +29,7 @@ import { accountPlatform } from "@/lib/platform";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
-import { readSettings as readRailSettings, railVisibleOn, surfaceOf, type NotificationItem, type NotificationUser } from "@/lib/moneyRailStorage";
+import { readSettings as readRailSettings, railVisibleOn, rowIds, surfaceOf, type LiveRow, type NotificationItem, type NotificationUser } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey, noteMoneyArrival } from "@/lib/notifText";
 import {
   amountOf,
@@ -75,18 +75,22 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
   }
 }
 
-type LiveRow = NotificationItem & { alsoIds?: readonly string[] };
-
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const key = moneyListKey(n.accountId, n.typeKey);
   if (!key) return;
   const prev = qc.getQueryData<LiveRow[]>(key);
   const ids = idsOf(n);
-  if (prev?.some((r) => ids.includes(String(r.id)) || r.alsoIds?.some((id) => ids.includes(id)))) return;
+  const own = n.ownIds ?? ids;
+  const hit = prev?.find((r) => rowIds(r).some((id) => ids.includes(id)));
+  if (prev && hit) {
+    const learnt = own.filter((id) => !rowIds(hit).includes(id));
+    if (learnt.length) qc.setQueryData(key, prev.map((r) => (r === hit ? { ...r, alsoIds: [...(r.alsoIds ?? []), ...learnt] } : r)));
+    return;
+  }
   noteMoneyArrival(n.accountId, n.id);
   if (!prev) return;
-  const alsoIds = (n.ownIds ?? ids).filter((id) => id !== n.id);
+  const alsoIds = own.filter((id) => id !== n.id);
   const row: LiveRow = {
     id: n.id,
     ...(alsoIds.length > 0 && { alsoIds }),

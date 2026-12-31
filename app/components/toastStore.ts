@@ -5,7 +5,7 @@ import { notifyManager, type QueryClient } from "@tanstack/react-query";
 import { relay } from "@/lib/relay";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { eventBus } from "@/lib/events";
-import { scheduleStoreNotify } from "@/lib/frameNotify";
+import { scheduleDeferredNotify, scheduleStoreNotify } from "@/lib/frameNotify";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
@@ -19,12 +19,14 @@ import { priceText } from "@/lib/platformCurrency";
 import type { AccountPlatform } from "@/lib/platformTable";
 import { isMoney, renderText } from "@/lib/notifText";
 import { BRAND_NAME } from "@/lib/brand";
-import { isChatId, lookTip, seeTip, tipCents, type TipEntry } from "@/lib/tipIdentity";
+import { isChatId, lookTip, seeTip, tipCents, tipIdsOf, type TipEntry } from "@/lib/tipIdentity";
 import {
   amountOf,
   appendNotifHistory,
   dispatchNotifArrived,
+  historyIds,
   mapOfTypeToKey,
+  type CachedNotification,
   type EventAmount,
   type NotifSettings,
   type NotifTypeKey,
@@ -74,6 +76,13 @@ export function readTip(a: Arrival, at?: number): Arrival {
   return { ...a, id: ids[0], ids };
 }
 
+export function historyShown(c: CachedNotification, shown: (id: string) => boolean): boolean {
+  const ids = historyIds(c);
+  return ids.some(shown) || (c.typeKey === "tip" && !!tipIdsOf(tipEntries, c.accountId, ids)?.some(shown));
+}
+
+const tellPaired = () => { window.dispatchEvent(new CustomEvent("chatterly:notif-history", { detail: { money: true } })); };
+
 export function oneTip(a: Arrival, st: number | undefined, onFreed?: (held: Arrival) => void): Arrival {
   if (!isTipOf(a)) return a;
   const aid = a.accountId;
@@ -81,6 +90,7 @@ export function oneTip(a: Arrival, st: number | undefined, onFreed?: (held: Arri
   tipEntries = r.entries;
   const out = { ...a, id: r.ids[0], ids: r.ids, ownIds: idsOf(a) };
   if (out.id !== a.id) {
+    scheduleDeferredNotify(tellPaired);
     heldTips.set(`${aid}:${a.id}`, a);
     if (heldTips.size > HELD_TIPS_MAX) heldTips.delete(heldTips.keys().next().value as string);
   }

@@ -8,7 +8,7 @@ export const MEDIA_PLACEHOLDER = `data:image/svg+xml,${encodeURIComponent(
 
 export type ImageFit = "contain" | "cover";
 
-const THUMB_BUCKETS = [48, 64, 96, 120, 160, 240, 320, 360, 480, 720, 960] as const;
+const THUMB_BUCKETS = [48, 64, 96, 120, 160, 240, 320, 360, 480, 600, 720, 960] as const;
 
 export function thumbWidth(cssPx: number, dpr?: number): number {
   const rawScale = dpr ?? (typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 2);

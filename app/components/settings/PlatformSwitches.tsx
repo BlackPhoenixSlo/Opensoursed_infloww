@@ -1,22 +1,16 @@
 "use client";
 
 
-import { useSyncExternalStore } from "react";
-
 import { useTheme } from "@/hooks/useTheme";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { PLATFORM_NAME, PLATFORMS } from "@/lib/platform";
 import { useOfDisplaySync, writeOfDisplaySync } from "@/lib/ofMirrorTheme";
 import { Section, ToggleRow } from "@/components/settings/SettingsPanel";
 
-const noSubscribe = () => () => {};
-
 export default function PlatformSwitches() {
   const sync = useOfDisplaySync();
   const { theme, setTheme } = useTheme();
   const { settings, setPlatform } = useNotificationSettings();
-  // localStorage is read in the first render: server markup and hydration show defaults, stored switches right after.
-  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
   return (
     <>
       <p className="mb-4 text-[length:var(--if-fs-sm)] text-[var(--if-fg-3)]">
@@ -26,7 +20,7 @@ export default function PlatformSwitches() {
         <ToggleRow
           title="Dark mode"
           description="This app's theme; off = light"
-          checked={hydrated ? theme === "dark" : true}
+          checked={theme === "dark"}
           onChange={(dark) => setTheme(dark ? "dark" : "light")}
         />
       </Section>

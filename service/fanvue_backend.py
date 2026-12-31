@@ -36,7 +36,8 @@ from fanvue_ids import UnknownAlias  # noqa: E402
 from fanvue_promos import promo_body  # noqa: E402
 from fanvue_grant import GrantStore, fence, grant_lock, superseded, token_key_configured  # noqa: E402,F401
 from fanvue_poll import CURSOR_FILENAME, FanvuePoller  # noqa: E402
-from fanvue_dm import FanvueMediaNotReady  # noqa: E402,F401
+from fanvue_dm import DM_PATH, FanvueMediaNotReady  # noqa: E402,F401
+from fanvue_mass import MASS_PATH  # noqa: E402
 from fanvue_shim import FanvueShimClient  # noqa: E402,F401
 from fanvue_subscribers import renewal_withheld, shown_subscribers  # noqa: E402,F401
 
@@ -343,7 +344,7 @@ _MESSAGES = {
     "preparation_failed": _NOT_PREPARED,
     "op_body_mismatch": _NOT_PREPARED,
 }
-_ACCEPTED_NO_ID = frozenset({"no_message_uuid", "no_mass_uuid"})
+_MAY_HAVE_SENT = {DM_PATH: "no_message_uuid", MASS_PATH: "no_mass_uuid"}
 
 
 def _upstream(status: int | None, code: str | None, fallback: str) -> dict[str, Any]:
@@ -353,6 +354,20 @@ def _upstream(status: int | None, code: str | None, fallback: str) -> dict[str, 
 
 def retry_after_s(raw: object) -> int:
     return max(1, min(_RETRY_AFTER_MAX_S, int(retry_after(raw))))
+
+
+def _send_error(exc: Any, code: str | None) -> dict[str, Any] | None:
+    accepted = _MAY_HAVE_SENT.get(exc.path_template) if exc.method == "POST" else None
+    if accepted is None:
+        return None
+    unreachable = isinstance(exc, FanvueUnreachable)
+    if unreachable and pre_send_refused(exc):
+        return {**UNREACHABLE, "upstream_status": "proxy_unreachable"}
+    if unreachable or isinstance(exc, FanvueInProgress) or code == accepted or (
+            isinstance(exc.status, int) and exc.status >= 500):
+        return {**_upstream(exc.status, code, "upstream_error"), "message": _MESSAGES[accepted],
+                "op_state": "uncertain"}
+    return None
 
 
 def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
@@ -367,14 +382,15 @@ def http_error(exc: Exception) -> tuple[int, dict[str, Any], dict[str, str]]:
     if isinstance(exc, FanvueAppConfigError):
         return 503, {"detail": {"error": "fanvue_app_not_configured",
                                 "message": "The Fanvue app is not configured on this Relay"}}, {}
+    code = safe_code(getattr(exc, "code", None))
+    if (detail := _send_error(exc, code)) is not None:
+        return 502, {"detail": detail}, {}
     if isinstance(exc, FanvueUnreachable):
         return 502, {"detail": UNREACHABLE}, {}
-    code = safe_code(getattr(exc, "code", None))
-    if isinstance(exc, FanvueUnavailable) and code in _ACCEPTED_NO_ID:
-        return 502, {"detail": {**_upstream(exc.status, code, "unavailable"), "op_state": "uncertain"}}, {}
     if isinstance(exc, (FanvueRateLimited, FanvueUnavailable)):
         fallback = "rate_limited" if isinstance(exc, FanvueRateLimited) else "unavailable"
-        return 503, {"detail": _upstream(exc.status, code, fallback)}, \
+        dm_not_sent = (exc.method, exc.path_template) == ("POST", DM_PATH) and pre_send_refused(exc)
+        return 503, {"detail": _upstream(429 if dm_not_sent else exc.status, code, fallback)}, \
             {"Retry-After": str(retry_after_s(exc.retry_after))}
     if isinstance(exc, FanvueNotFound):
         return 404, {"detail": _upstream(404, code, "not_found")}, {}

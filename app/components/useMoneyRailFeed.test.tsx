@@ -11,6 +11,7 @@ const relayGet = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({})));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
 import { wipeIdentityStorage } from "@/contexts/UserContext";
+import { setRelayOffset } from "@/lib/ageClock";
 import { eventBus } from "@/lib/events";
 import { SEEN_KEY } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP } from "@/lib/notifText";
@@ -171,6 +172,22 @@ describe("useMoneyRailFeed storage", () => {
       [{ id: `${aid}-${type}-later`, type, text: "tipped $5", createdAt: new Date(later).toISOString(), user: { id: 1 } }]);
     await act(async () => { await qc.refetchQueries({ queryKey: ["notif-list"] }); });
     await waitFor(() => expect(result.current.unseen).toBe(4));
+  });
+
+  it("a laptop clock 15 min fast: the first sale after the seed still counts", async () => {
+    const relayAt = Date.now() - 15 * 60_000;
+    setRelayOffset(15 * 60_000);
+    try {
+      const { result, qc } = railOver(relayAt - 1_000, 0);
+      await waitFor(() => expect(result.current.merged).toHaveLength(4));
+      expect(result.current.unseen).toBe(0);
+      readMoneyList.mockImplementation(async (aid: string, type: string) =>
+        [{ id: `${aid}-${type}-later`, type, text: "tipped $5", createdAt: new Date(relayAt + 60_000).toISOString(), user: { id: 1 } }]);
+      await act(async () => { await qc.refetchQueries({ queryKey: ["notif-list"] }); });
+      await waitFor(() => expect(result.current.unseen).toBe(4));
+    } finally {
+      setRelayOffset(0);
+    }
   });
 
   it("a reseed after an identity wipe keeps the mark another tab stored before its event arrived", async () => {

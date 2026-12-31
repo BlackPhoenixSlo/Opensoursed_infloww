@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import { Settings } from "lucide-react";
 
-import { FAVOURITES_EVENT, LS_FAVOURITES_KEY, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
+import { loadFavourites, useFavourites } from "@/lib/emojiFavourites";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -12,25 +12,8 @@ import { QUICK_EMOJIS } from "./quickEmojis";
 
 const favPopoverMod = lazyModule(() => import("./EmojiFavouritesPopover"));
 
-function loadQuickEmojis(): string[] {
-  return hasSavedFavourites() ? loadFavourites() : [...QUICK_EMOJIS];
-}
-
 export function QuickEmojiRow({ onInsert, disabled }: { onInsert: (emoji: string) => void; disabled?: boolean }) {
-  const [emojis, setEmojis] = useState<string[]>([...QUICK_EMOJIS]);
-  useEffect(() => {
-    const refresh = () => setEmojis(loadQuickEmojis());
-    const onStorage = (e: StorageEvent) => {
-      if (e.key == null || e.key === LS_FAVOURITES_KEY) refresh();
-    };
-    refresh();
-    window.addEventListener(FAVOURITES_EVENT, refresh);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(FAVOURITES_EVENT, refresh);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const emojis = useFavourites() ?? QUICK_EMOJIS;
   return (
     <div role="group" aria-label="Quick emojis" className="flex items-center min-w-0 overflow-x-auto">
       {emojis.map((e) => (
@@ -71,7 +54,7 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
         onPointerEnter={() => preloadQuietly(favPopoverMod)}
         onFocus={() => preloadQuietly(favPopoverMod)}
         onClick={() => {
-          if (!open) setDraft(loadQuickEmojis());
+          if (!open) setDraft(loadFavourites() ?? [...QUICK_EMOJIS]);
           setOpen(!open);
         }}
         disabled={disabled}

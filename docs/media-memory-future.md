@@ -7,6 +7,14 @@ Follow-up notes from the NMP pass (`#2525`–`#2528` + council tests on founder,
 - Remaining ~240 / ~222 MB `Private_Dirty`: `~57 MB` empty Chromium (`about:blank` floor), `~93 MB` app shell + settled chat (`8.8 MB` decoded images), `~90 MB` VaultPicker jump (**measured**).
 - Cold-cache load at 15 Mbps / 60 ms RTT: Vault Picker `2,249 → 1,017 ms` (`4,897 → 1,183 KB`), Vault Pro `2,132 → 1,430 ms` (`2,136 → 342 KB`), total wire `-77%` (**measured**).
 
+## Re-measured 2026-12-30 (main `faa34b829f`, `scripts/media-memory-bench`, founder, production build)
+- **`Private_Dirty` misses decoded images.** Chromium keeps them in shared memory: `cc/image_memory` held 202.8 MB on a deep-scrolled desktop Vault Pro (software raster) that only PSS shows (**measured**). Read PSS or RSS.
+- **That cache is Chromium's own and empties by itself:** 202.8 → 6.9 MB under memory pressure; 2.6 MB desktop / 1.2 MB phone after 45 s idle with a real GPU (**measured**).
+- **Unloading off-screen tiles frees nothing:** dropping `src`, `display:none` and `content-visibility:auto` left it at 202.8 / 203.5 / 204.9 MB (**measured**). So row virtualization (item 1) would save DOM, not image RAM (**inferred**).
+- **Floor:** settled 32 s on a real GPU, one browser at a time (`--jobs 1`), a blank tab is 225–250 MB PSS on desktop and 239–243 MB on phone (`Private_Dirty` 66–73 / 64–69 MB); the 15 media screens sit at 292–377 / 289–371 MB PSS (`Private_Dirty` 102–177 / 100–176 MB) (**measured**, 68 readings). The blank tab alone is at least 59% of every reading, and removing every image saved at most ~26% (**measured** by a second checker), so 60% less than today is out of reach (**inferred**).
+- **Read PSS with one browser open:** it splits shared Chromium and GPU driver pages over every open browser; six at once read the same blank tab as 116.5 MB (**measured**). Repeats of one screen still differ by up to 58 MB PSS on desktop and 36 MB on phone (`Private_Dirty` 24 / 38 MB) on this shared machine (**measured**), so claim counts, not MB.
+- **Never use `srcset` in lists that re-render:** Chromium never frees a removed `<img srcset>`: 6 → ~2,606 nodes after a churn loop, plain `src` 6 → 6 (**measured**).
+
 ## Worth building later (ranked, with gates)
 
 ### 1. True fixed-row virtualization on Vault Pro + Vault Picker

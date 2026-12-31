@@ -58,7 +58,7 @@ FAKE = FakeFanvue.seeded()
 A = _uuid(0xA, 1)
 FAN1, FAN2 = _uuid(0xF, 1), _uuid(0xF, 2)
 FAN_400, FAN_429, FAN_LOST, FAN_OK, FAN_REPLAY, FAN_TIE, FAN_ORDER = (_uuid(0xF, n) for n in range(0x40, 0x47))
-FAN_PPV, FAN_EDGE, FAN_PROC, FAN_BLANK = (_uuid(0xF, n) for n in range(0x47, 0x4B))
+FAN_PPV, FAN_EDGE, FAN_PROC, FAN_BLANK, FAN_5XX = (_uuid(0xF, n) for n in range(0x47, 0x4C))
 _REDIRECT = "https://relay.example.invalid/api/fanvue/callback"
 _BASIC = "Basic " + base64.b64encode(f"{FAKE.client_id}:{FAKE.client_secret}".encode()).decode()
 _CELL = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"fanvue:{A}", "OI_EPOCH": "1"}
@@ -77,7 +77,7 @@ CLOCK = SkippedSleep()
 fanvue_backend.clock, fanvue_backend.sleep = CLOCK.now, CLOCK.sleep
 send_ops.install(f"sqlite:///{_harness.DB_PATH}")
 for _n, _f in enumerate((FAN_400, FAN_429, FAN_LOST, FAN_OK, FAN_REPLAY, FAN_TIE, FAN_ORDER, FAN_PPV, FAN_EDGE, FAN_PROC,
-                         FAN_BLANK)):
+                         FAN_BLANK, FAN_5XX)):
     FAKE.add_fan(A, _f, f"fan_{_n}", f"Fan {_n}")
 
 
@@ -378,6 +378,48 @@ async def case_an_accepted_send_with_no_message_id_reads_may_have_sent_not_try_a
         (201, "no_message_uuid", "uncertain"), detail
     assert "try again" not in detail["message"].lower(), detail
     assert _stored(FAN_BLANK) == ["accepted blank"], _stored(FAN_BLANK)
+
+
+class _StoredThenFailed(_Lost):
+    def __init__(self, real, status: int) -> None:
+        super().__init__(real)
+        self.status = status
+
+    def request(self, method: str, url: str, **kw):
+        r = self.real.request(method, url, **kw)
+        return _Response(self.status, {"error": "boom"}) if method == "POST" and url.endswith("/message") else r
+
+
+def case_an_unclaimed_dm_with_an_unknown_outcome_reads_uncertain_and_one_that_never_left_does_not():
+    client = fanvue_backend.get_client(A)
+    real = client.api.transport
+    for n, (wire, upstream) in enumerate(((_StoredThenFailed(real, 500), 500), (_StoredThenFailed(real, 503), 503),
+                                          (_Lost(real), None))):
+        start, before = len(FAKE.calls), _stored(FAN_5XX)
+        with patch.object(client.api, "transport", wire):
+            r = _send(FAN_5XX, f"stored then failed {n}")
+        detail = r.json()["detail"]
+        assert (r.status_code, detail["upstream_status"], detail.get("op_state")) == (502, upstream, "uncertain"), r.text
+        assert "retry-after" not in r.headers and "may have sent" in detail["message"], (r.headers, detail)
+        assert len(_sends(start)) == 1 and _stored(FAN_5XX) == [*before, f"stored then failed {n}"], _sends(start)
+    stored = _stored(FAN_5XX)
+    FAKE.fail(requests.ConnectTimeout("connect timed out"), path=f"/v1/chats/{FAN_5XX}/message")
+    r = _send(FAN_5XX, "never left")
+    assert (r.status_code, r.json()) == (502, {"detail": {
+        "error": "fanvue_unreachable", "message": "Can't reach Fanvue right now",
+        "upstream_status": "proxy_unreachable"}}), r.text
+
+    def spent(*_a, **_k):
+        raise fanvue_backend.FanvueRateLimited("POST", "/v1/chats/{user_uuid}/message", None, "admission")
+    start = len(FAKE.calls)
+    with patch.object(client.api.admission(), "admit", spent):
+        r = _send(FAN_5XX, "never admitted")
+    assert (r.status_code, r.json()["detail"]["upstream_status"]) == (503, 429), r.text
+    assert "op_state" not in r.json()["detail"] and _sends(start) == [] and _stored(FAN_5XX) == stored
+    FAKE.fail(500, {"error": "boom"}, path=f"/v1/chats/{FAN_5XX}/messages")
+    r = _http.get(f"/api/of/v2/chats/{_fan(FAN_5XX)}/messages", headers={"X-Account-Id": A}, params={"limit": 10})
+    assert (r.status_code, r.json()) == (502, {"detail": {
+        "upstream_status": 500, "upstream_body": "upstream_error", "message": "Fanvue returned an error"}}), r.text
 
 
 def case_cell_broadcast_passes_the_cell_guard_and_still_refuses_a_fan_set_before_upstream():

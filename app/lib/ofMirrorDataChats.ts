@@ -1,6 +1,7 @@
 "use client";
 
 
+import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
 import type { OFChatItem, OFMedia, OFMessage } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
 import { chatRowHref, fanInfoHref } from "@/lib/ofMirrorChrome";
@@ -192,19 +193,30 @@ export function chatMediaTemplate(doc: Document, wrapper: Element | null): HTMLE
   return tpl;
 }
 
-export function chatMedia(tpl: HTMLElement, media: OFMedia, src: string): HTMLElement {
+const CHAT_MEDIA_CSS_PX = 280;
+const mediaRatio = (m: OFMedia) => (m.width && m.height ? m.height / m.width : 1);
+const boxRatio = (m: OFMedia) => Math.min(1.5, Math.max(0.5, mediaRatio(m)));
+
+export function chatMedia(tpl: HTMLElement, media: OFMedia, src: string, backdrop = src): HTMLElement {
   const el = tpl.cloneNode(true) as HTMLElement;
-  const ratio = media.width && media.height ? Math.min(1.5, Math.max(0.5, media.height / media.width)) : 1;
   const box = el.querySelector<HTMLElement>(".b-chat__message__media");
-  if (box) box.style.width = "min(100%, 280px)";
+  if (box) box.style.width = `min(100%, ${CHAT_MEDIA_CSS_PX}px)`;
   const area = el.querySelector<HTMLElement>(".b-post-media-size-area");
-  if (area) area.style.paddingTop = `${(ratio * 100).toFixed(3)}%`;
+  if (area) area.style.paddingTop = `${(boxRatio(media) * 100).toFixed(3)}%`;
   for (const pic of el.querySelectorAll("img")) {
-    pic.setAttribute("src", src);
+    pic.setAttribute("src", pic.closest(".b-post__media-bg") ? backdrop : src);
     pic.removeAttribute("width");
     pic.removeAttribute("height");
   }
   return el;
+}
+
+function sizePhotos(photos: { el: HTMLElement; media: OFMedia; url: string }[], img: MirrorImg) {
+  const widths = photos.map((p) => p.el.querySelector(".b-chat__message__media")?.clientWidth || CHAT_MEDIA_CSS_PX);
+  photos.forEach(({ el, media, url }, i) => {
+    const drawn = widths[i] * Math.min(1, boxRatio(media) / mediaRatio(media));
+    el.querySelector("img.b-post__media__img")?.setAttribute("src", img(url, drawn));
+  });
 }
 
 export const bubbleClass = (b: { media: boolean; photo: boolean; text: boolean; fromMe: boolean; tip?: boolean }) =>
@@ -235,6 +247,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
 
   const sorted = [...messages].sort((a, b) => (valid(a.createdAt)?.getTime() ?? 0) - (valid(b.createdAt)?.getTime() ?? 0) || Number(a.id) - Number(b.id));
   const clones: HTMLElement[] = [];
+  const photos: { el: HTMLElement; media: OFMedia; url: string }[] = [];
   let day = "";
   for (const m of sorted) {
     const at = valid(m.createdAt);
@@ -264,7 +277,11 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     for (const x of el.querySelectorAll(".b-chat__message__media-wrapper, .m-purchase-chat, .b-chat__message__payment-state")) x.remove();
     const body = el.querySelector(".b-chat__message__body");
     if (body && (stills.length || purchase)) {
-      const shown = stills.map((s) => chatMedia(mediaTpl, s.x, img(s.url!, 280)));
+      const shown = stills.map((s) => {
+        const box = chatMedia(mediaTpl, s.x, MEDIA_PLACEHOLDER, img(s.url!, 48, "cover"));
+        photos.push({ el: box, media: s.x, url: s.url! });
+        return box;
+      });
       if (purchase) {
         const box = shown.at(-1) ?? doc.createElement("div");
         box.classList.add("b-chat__message__media-wrapper");
@@ -280,7 +297,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     }
     const avatar = el.querySelector(".b-chat__message__content > .g-avatar");
     if (fromMe) avatar?.remove();
-    else if (fan) setAvatar(avatar, fan, img);
+    else if (fan) setAvatar(avatar, fan, img, 36);
     const holder = el.querySelector(".b-chat__message__text-holder");
     if (holder) {
       if (text) setOfText(holder, m.text ?? "");
@@ -304,6 +321,7 @@ export function applyThread(doc: Document, page: string, chat: string, thread: N
     clones[clones.length - 1].appendChild(el);
   }
   fill(doc, groups, clones);
+  sizePhotos(photos, img);
   if (!clones.length && wrapper!.classList.contains("m-pinned")) {
     const empty = doc.createElement("div");
     empty.className = "text-center m-mall-auto g-sides-gaps";

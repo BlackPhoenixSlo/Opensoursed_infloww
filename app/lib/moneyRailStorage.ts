@@ -151,6 +151,9 @@ export interface NotificationItem {
   currency?: string | null;
   [k: string]: unknown;
 }
+export type LiveRow = NotificationItem & { alsoIds?: readonly string[] };
+
+export const rowIds = (r: LiveRow): readonly string[] => [...(r.id == null ? [] : [String(r.id)]), ...(r.alsoIds ?? [])];
 
 export const SEEN_KEY = "chatterly:money-rail:seen:v1";
 

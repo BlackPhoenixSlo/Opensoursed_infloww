@@ -27,6 +27,7 @@ import { registerImageSW } from "@/lib/registerImageSW";
 import { invalidateForBootCause } from "@/lib/reloadCause";
 import { inNativeShell, install as installNativeShell, leaveTarget, navigateToServer } from "@/lib/nativeShell";
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
+import { KeyedQueryCache } from "@/lib/keyedQueryCache";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { attachRqBounds } from "@/lib/rqBounds";
 import { onScreenRefreshed } from "@/lib/screenBundle";
@@ -69,9 +70,9 @@ function attachGcSweep(qc: QueryClient): SweepCtrl {
   const addedAt = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let paused = false;
-  const hasFinite = () => cache.getAll().some((q) => ttlByHash.get(q.queryHash) !== Infinity);
+  const finite = new Set<string>();
   const disarm = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
-  const arm = () => { if (!paused && timer === null && hasFinite()) timer = setTimeout(sweep, GC_SWEEP_MS); };
+  const arm = () => { if (!paused && timer === null && finite.size > 0) timer = setTimeout(sweep, GC_SWEEP_MS); };
   const sweep = () => {
     timer = null;
     if (paused) return;
@@ -89,15 +90,18 @@ function attachGcSweep(qc: QueryClient): SweepCtrl {
       lastUsed.delete(hash);
       ttlByHash.delete(hash);
       addedAt.delete(hash);
-      if (!hasFinite()) disarm();
+      finite.delete(hash);
+      if (finite.size === 0) disarm();
       return;
     }
     if (ev.type === "added") addedAt.set(hash, Date.now());
     const next = (ev.query.options as SweptOpt<typeof ev.query.options>)[SWEEP_TTL];
     if (typeof next === "number" && next > (ttlByHash.get(hash) ?? -1)) ttlByHash.set(hash, next);
+    if (ttlByHash.get(hash) === Infinity) finite.delete(hash);
+    else if (cache.get(hash) === ev.query) finite.add(hash);
     if (ev.type === "observerAdded" || ev.type === "observerRemoved" || ev.type === "updated"
       || (ev.type === "added" && ev.query.state.dataUpdatedAt === 0)) lastUsed.set(hash, Date.now());
-    if (!hasFinite()) disarm();
+    if (finite.size === 0) disarm();
     else arm();
   });
   return { usedAt: (q) => lastUsed.get(q.queryHash) ?? q.state.dataUpdatedAt, setPaused: (p) => { paused = p; if (p) disarm(); else arm(); } };
@@ -112,6 +116,7 @@ function DropWatcherScope() {
 
 export function createAppQueryClient(): QueryClient {
   const qc = new SweptQueryClient({
+    queryCache: new KeyedQueryCache(),
     defaultOptions: {
       queries: {
         // chatters re-open tabs across days; per-query overrides where freshness matters

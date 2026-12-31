@@ -1,11 +1,12 @@
 const DRAFT_OWNER_KEY = "oi:draft-owner";
 
+export function tabOwner(): string | null {
+  try { return window.sessionStorage.getItem(DRAFT_OWNER_KEY); } catch { return null; }
+}
+
 export function isOthersTab(who: string | null): boolean {
-  if (!who) return false;
-  try {
-    const owner = window.sessionStorage.getItem(DRAFT_OWNER_KEY);
-    return !!owner && owner !== who;
-  } catch { return false; }
+  const owner = tabOwner();
+  return !!who && !!owner && owner !== who;
 }
 
 export function claimTabDrafts(who: string | null, wipe: () => void): void {

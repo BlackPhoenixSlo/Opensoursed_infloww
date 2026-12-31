@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { thumbWidth } from "@/lib/mediaUrl";
 import { avatarOf, mirrorImg as makeMirrorImg } from "@/lib/ofMirrorAvatar";
 import { applyThread } from "@/lib/ofMirrorDataChats";
-import { applyVaultMedia } from "@/lib/ofMirrorDataVault";
+import { applyVaultLists, applyVaultMedia } from "@/lib/ofMirrorDataVault";
 import { setAvatar } from "@/lib/ofMirrorDom";
 import { applyPosts } from "@/lib/ofMirrorFeedsPosts";
 import { applyPastStreams } from "@/lib/ofMirrorFeedsStatements";
@@ -78,21 +78,37 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     expect(imgParams(tile.dataset.oiFull ?? null).get("w")).toBeNull();
   });
 
-  it("applyThread sizes chat media bubbles to thumbWidth(280) without cover", () => {
+  it("vault folder covers ask for the 48px box they are drawn in, not a vault tile", () => {
+    const doc = loadPage("vault/index");
+    applyVaultLists(doc, [{ id: 5, name: "Beach", type: "custom", photosCount: 1, medias: [{ type: "photo", url: "https://cdn.onlyfans.com/c.jpg" }] }] as never, null, "/of-manager/vault/list", mirrorImg);
+    const q = imgParams(doc.querySelector("[data-oi-data] .b-media-set__item img")!.getAttribute("src"));
+    expect(q.get("w")).toBe(String(thumbWidth(48)));
+    expect(q.get("fit")).toBe("cover");
+  });
+
+  it("applyThread asks for each chat photo at the width its bubble gives it, never by srcset (Chromium keeps a removed srcset <img> alive), and blurs a 48px copy behind it", () => {
     const doc = loadPage("messages/chat");
-    applyThread(
-      doc,
-      "messages/chat",
-      "99",
-      {
-        fan: { id: "99", name: "Fan" },
-        messages: [{ id: 1, text: "", createdAt: "2026-10-01T10:00:00Z", fromUser: { id: "1" }, media: [{ id: 10, type: "photo", files: { preview: { url: "https://cdn.onlyfans.com/m.jpg" } } }] }],
-      },
-      mirrorImg,
-    );
-    const q = imgParams(doc.querySelector("[data-oi-msg='1'] .b-chat__message__media-wrapper img")!.getAttribute("src"));
-    expect(q.get("w")).toBe(String(thumbWidth(280)));
-    expect(q.get("fit")).toBeNull();
+    const photo = (id: number, height: number) => ({
+      id, text: "", createdAt: `2026-10-01T10:0${id}:00Z`, fromUser: { id: id === 3 ? "99" : "1" },
+      media: [{ id, type: "photo", width: 1000, height, files: { preview: { url: `https://cdn.onlyfans.com/${id}.jpg` } } }],
+    });
+    const drawn = [175, 280, 280];
+    let asked = 0;
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+    Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get(this: Element) { return this.isConnected && this.matches(".b-chat__message__media") ? drawn[asked++] : 0; } });
+    try {
+      applyThread(doc, "messages/chat", "99", { fan: { id: "99", name: "Fan", avatar: "https://cdn.onlyfans.com/a.jpg" }, messages: [photo(1, 1250), photo(2, 1250), photo(3, 3000)] } as never, mirrorImg);
+    } finally {
+      Object.defineProperty(Element.prototype, "clientWidth", real);
+    }
+    const srcOf = (id: number, css: string) => imgParams(doc.querySelector(`[data-oi-msg='${id}'] ${css}`)!.getAttribute("src"));
+    const main = [1, 2, 3].map((id) => srcOf(id, ".b-chat__message__media-wrapper img.b-post__media__img"));
+    expect(main.map((q) => q.get("w"))).toEqual([175, 280, 140].map((css) => String(thumbWidth(css))));
+    expect(main.map((q) => q.get("fit"))).toEqual([null, null, null]);
+    expect(doc.querySelectorAll("img[srcset]")).toHaveLength(0);
+    const bg = srcOf(1, ".b-post__media-bg img");
+    expect([bg.get("w"), bg.get("fit")]).toEqual([String(thumbWidth(48)), "cover"]);
+    expect(srcOf(3, ".b-chat__message__content > .g-avatar img").get("w")).toBe(String(thumbWidth(36)));
   });
 
   it("applyPastStreams sizes past-stream preview thumbs to thumbWidth(220) with fit=cover", () => {

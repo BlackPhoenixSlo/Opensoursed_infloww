@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type FocusEvent, type ReactNode, useState } from "react";
 
 import { Download } from "lucide-react";
 
@@ -80,8 +80,21 @@ export default function VaultExtrasTools({
 }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const [moreOpen, setMoreOpen] = useState(false);
-  const [limitText, onLimit] = limitStore.use();
+  const [storedLimit, storeLimit] = limitStore.use();
+  const [unsavedAll, setUnsavedAll] = useState<string | null>(null);
+  const limitText = unsavedAll ?? storedLimit;
   const limit = parseDescribeLimit(limitText);
+  const onLimit = (v: string) => {
+    if (parseDescribeLimit(v) === 0) return setUnsavedAll(v);
+    setUnsavedAll(null);
+    storeLimit(v);
+  };
+  // A window switch blurs the still-active field: not finished, and storing "all" would uncap the other window's paid run.
+  const onLimitLeft = (e: FocusEvent<HTMLInputElement>) => {
+    if (unsavedAll === null || document.activeElement === e.currentTarget) return;
+    storeLimit(unsavedAll);
+    setUnsavedAll(null);
+  };
   const capNote = (n: number) =>
     limit > 0 && n > limit ? ` — describes the ${limit} highest-priority items (Max), not all ${n}` : "";
   return (
@@ -137,6 +150,7 @@ export default function VaultExtrasTools({
             placeholder="all"
             value={limitText}
             onChange={(e) => onLimit(e.target.value)}
+            onBlur={onLimitLeft}
             className="w-16 px-1.5 py-1 rounded border border-border bg-transparent text-sm text-fg"
           />
         </label>

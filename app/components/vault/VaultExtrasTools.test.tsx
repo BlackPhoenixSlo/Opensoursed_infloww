@@ -2,7 +2,7 @@ import { foldersButtonTitle } from "@/components/vault/VaultExtrasTools";
 import { BRAND_NAME } from "@/lib/brand";
 import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 
@@ -49,15 +49,32 @@ describe("describe Max", () => {
     expect(onDescribeAll.mock.calls).toEqual([["new", 2000], ["restage", 2000]]);
   });
 
-  it("an edit persists; empty = all", () => {
+  it("an edit persists; empty = all once the field is left", () => {
     const onDescribeAll = renderTools({ undescribed: 20000, restage: 300 });
     fireEvent.change(max(), { target: { value: "100" } });
     expect(window.localStorage.getItem("vaultDescribeLimit")).toBe("100");
     expect(screen.getByRole("button", { name: "Re-scan old (100)" })).toBeInTheDocument();
     fireEvent.change(max(), { target: { value: "" } });
+    fireEvent.blur(max());
     expect(window.localStorage.getItem("vaultDescribeLimit")).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Describe all (20000)" }));
     expect(onDescribeAll).toHaveBeenLastCalledWith("new", 0);
+  });
+
+  it.each(["", "0"])("Max retyped through %j is not stored as all until the field is left", (all) => {
+    window.localStorage.setItem("vaultDescribeLimit", "75");
+    renderTools({ undescribed: 20000, restage: 0 });
+    fireEvent.change(max(), { target: { value: all } });
+    expect(max().value).toBe(all);
+    expect(screen.getByRole("button", { name: "Describe all (20000)" })).toBeInTheDocument();
+    expect(window.localStorage.getItem("vaultDescribeLimit")).toBe("75");
+    cleanup();
+    renderTools({ undescribed: 20000, restage: 0 });
+    expect(max().value).toBe("75");
+    fireEvent.change(max(), { target: { value: all } });
+    fireEvent.blur(max());
+    expect(window.localStorage.getItem("vaultDescribeLimit")).toBe(all);
+    expect(max().value).toBe(all);
   });
 
   it("reads the stored value on open", () => {
@@ -65,6 +82,18 @@ describe("describe Max", () => {
     renderTools({ undescribed: 20000, restage: 0 });
     expect(max().value).toBe("50");
     expect(screen.getByRole("button", { name: "Describe all (50)" })).toBeInTheDocument();
+  });
+
+  it("switching windows with Max cleared stores nothing; leaving the field does", () => {
+    window.localStorage.setItem("vaultDescribeLimit", "75");
+    renderTools({ undescribed: 20000, restage: 0 });
+    max().focus();
+    fireEvent.change(max(), { target: { value: "" } });
+    fireEvent.blur(max());
+    expect(document.activeElement).toBe(max());
+    expect(window.localStorage.getItem("vaultDescribeLimit")).toBe("75");
+    act(() => max().blur());
+    expect(window.localStorage.getItem("vaultDescribeLimit")).toBe("");
   });
 });
 

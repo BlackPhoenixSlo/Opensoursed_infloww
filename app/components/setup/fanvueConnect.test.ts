@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { claimTabDrafts } from "@/lib/draftOwner";
 
 import {
   canStart, errorText, initialConnect, LINK_DEADLINE_MS, markConsentWindow, NOT_CONFIGURED, POLL_TIMEOUT_MS, pollDelay, pollTimeout, reduce,
@@ -187,6 +189,34 @@ describe("errorText", () => {
 
 describe("link context across a same-window consent", () => {
   const CTX: LinkContext = { fresh: true, details: { name: "Bella", gender: "Female" }, draftId: "d1" };
+  const signIn = (who: string) => {
+    sessionStorage.removeItem("oi:draft-owner");
+    claimTabDrafts(who, () => {});
+  };
+  afterEach(() => sessionStorage.clear());
+
+  it.each<[string, () => LinkContext | undefined]>([
+    ["an error-only return", takePendingLinkContext], ["a link-id return", () => takeLinkContext("L7")],
+  ])("%s never hands one person's details to the next, and drops them", (_name, take) => {
+    signIn("u:a");
+    saveLinkContext("L7", CTX);
+    signIn("u:b");
+    expect(take()).toBeUndefined();
+    expect(Object.keys(sessionStorage)).toEqual(["oi:draft-owner"]);
+    signIn("u:a");
+    expect(take()).toBeUndefined();
+  });
+  it("the same person signed in again gets their details back", () => {
+    signIn("u:a");
+    saveLinkContext("L8", CTX);
+    signIn("u:a");
+    expect(takePendingLinkContext()).toEqual(CTX);
+  });
+  it.each([JSON.stringify(CTX), "null", "7", "{"])("an unknown stored shape %s reads as no context", (raw) => {
+    sessionStorage.setItem("fanvue-link:L4", raw);
+    expect(takeLinkContext("L4")).toBeUndefined();
+    expect(sessionStorage.length).toBe(0);
+  });
   it("an error-only return takes the pending attempt's context once", () => {
     saveLinkContext("L5", { ...CTX, accountId: "acc-5" });
     expect(takePendingLinkContext()).toEqual({ ...CTX, accountId: "acc-5" });

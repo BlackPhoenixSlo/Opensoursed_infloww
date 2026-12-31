@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { IsRestoringProvider, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { IsRestoringProvider, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -116,5 +116,34 @@ describe("IdlePreloader", () => {
       await vi.advanceTimersByTimeAsync(40 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS);
     });
     expect(state.prefetch).toHaveBeenCalledWith("/messages-pro", { kind: "full" });
+  });
+
+  it("walks the cache when a fetch ends, not on every observer event", async () => {
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <IsRestoringProvider value={false}>
+          <IdlePreloader />
+        </IsRestoringProvider>
+      </QueryClientProvider>,
+    );
+    expect(idlePreloader.hasPending()).toBe(true);
+    const walks = vi.spyOn(qc, "isFetching");
+
+    const stops = Array.from({ length: 50 }, (_, i) =>
+      new QueryObserver(qc, { queryKey: ["row", i], enabled: false }).subscribe(() => {}));
+    stops.forEach((stop) => stop());
+    expect(walks).not.toHaveBeenCalled();
+
+    let finish = (_: string) => {};
+    const done = qc.fetchQuery({ queryKey: ["slow"], queryFn: () => new Promise<string>((r) => { finish = r; }) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(walks).not.toHaveBeenCalled();
+
+    const poke = vi.spyOn(idlePreloader, "poke");
+    finish("ok");
+    await act(async () => { await done; });
+    expect(poke).toHaveBeenCalled();
+    poke.mockRestore();
   });
 });

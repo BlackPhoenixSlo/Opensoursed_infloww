@@ -11,6 +11,10 @@ PROBE = Path(__file__).with_name("typing_probe.js").read_text()
 CATEGORIES = ["-*", "devtools.timeline", "blink.user_timing", "disabled-by-default-devtools.timeline.stack", "toplevel"]
 WORDS = "hey babe thinking about you all day today so tell me what you want to see next ok "
 FRAME_WORK = {"UpdateLayoutTree", "Layout", "PrePaint", "Paint", "Layerize", "Commit"}
+ACTIONS = {"typing": ("typing",), "send": ("send",), "vault": ("vault_open", "vault_sheet", "vault_close"), "fan": ("fan_first", "fan_again"),
+           "minute": ("fan_minute",), "whale": ("typing_whale", "fan_whale"), "tab": ("creator_tab",)}
+VPS = ("desktop", "phone")
+PAINTED_MIN = 0.9
 SCRIPT = {"EventDispatch", "FunctionCall", "TimerFire", "FireAnimationFrame", "RunMicrotasks", "EvaluateScript", "v8.callFunction"}
 
 CENTER_JS = """([sel, text]) => {
@@ -42,7 +46,7 @@ GROW_JS = """async ([rows, msgs]) => {
   };
   const out = {};
   if (rows) out.rows = await grow(list, rows, /show .*more|load more/i, "bottom");
-  if (msgs) out.msgs = await grow(thread, msgs, /load older/i, "top");
+  if (msgs) out.loaded = await grow(thread, msgs, /load older/i, "top");
   return out;
 }"""
 
@@ -58,6 +62,9 @@ class Driver:
     def __init__(self, page, cdp, world: dict, phone: bool):
         self.page, self.cdp, self.w, self.phone = page, cdp, world, phone
         self.sent = 0
+        self.started: Counter = Counter()
+        self.loaded: dict[str, int] = {}
+        self.mounted: dict[str, int] = {}
         self.cpu: dict[str, list[tuple[float, float]]] = {}
         self._cpu0 = ("", 0.0, 0.0)
 
@@ -65,7 +72,8 @@ class Driver:
         got = {m["name"]: m["value"] * 1000 for m in (await self.cdp.send("Performance.getMetrics"))["metrics"]}
         return got.get("TaskDuration", 0.0), got.get("ScriptDuration", 0.0)
 
-    async def begin(self, name: str, i: int, ready: list | None) -> None:
+    async def begin(self, name: str, i: int, ready: list | None, units: int = 1) -> None:
+        self.started[name] += units
         self._cpu0 = (name, *await self._thread_ms())
         await self.page.evaluate("([n, i, r]) => window.__tb.begin(n, i, r)", [name, i, ready])
 
@@ -137,7 +145,8 @@ class Driver:
             await self.cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": at[0], "y": at[1]})
         await self.key("h")
         await asyncio.sleep(0.8)
-        await self.begin(name, 0, None)
+        self.mounted[name] = await self.page.evaluate("document.querySelectorAll('[data-msg-id]').length")
+        await self.begin(name, 0, None, keys)
         t0 = time.monotonic()
         jobs = []
         for k in range(keys):
@@ -202,7 +211,7 @@ async def prepare(d: Driver, base: str, rows: int, msgs: int) -> dict:
     if d.phone:
         await d.press(await d.center("[data-chat-row]", w["names"][str(w["fan"])]))
         await d.page.wait_for_timeout(1_500)
-    got |= await d.page.evaluate(GROW_JS, [0, msgs])
+    d.loaded["opened"] = (await d.page.evaluate(GROW_JS, [0, msgs])).get("loaded", 0)
     await d.page.wait_for_timeout(1_500)
     got["elements"] = await d.page.evaluate("document.querySelectorAll('*').length")
     return got
@@ -223,11 +232,11 @@ async def flow(d: Driver, cfg: dict) -> None:
     if on("minute"):
         for i in range(cfg["n"]):
             await d.page.evaluate("window.__tb.later(60_000)")
-            await d.open_chat(w["cold"][i % 4], "fan_minute", i)
+            await d.open_chat(w["cold"][(cfg["n"] + i) % 4], "fan_minute", i)
     if on("whale"):
         await d.open_chat(w["whale"], None, 0)
         await d.page.wait_for_timeout(1_500)
-        await d.page.evaluate(GROW_JS, [0, cfg["msgs"]])
+        d.loaded["whale"] = (await d.page.evaluate(GROW_JS, [0, cfg["msgs"]])).get("loaded", 0)
         await d.typing("typing_whale", cfg["keys"], cfg["gap_s"])
         await d.open_chat(w["cold"][0], None, 1)
         await d.fan_switch("fan_whale", [w["whale"], w["cold"][0]], 6)
@@ -235,6 +244,42 @@ async def flow(d: Driver, cfg: dict) -> None:
         if d.phone:
             await d.back(99)
         await d.creator_tab(cfg["n"])
+
+
+def check_cfg(cfg: dict) -> None:
+    bad = [f"only={k!r}" for k in cfg["only"] or [""] if cfg["only"] != ["all"] and k not in ACTIONS]
+    bad += [f"vps={v!r}" for v in cfg["vps"] or [""] if v not in VPS]
+    bad += [f"{k}={cfg[k]}" for k in ("n", "keys") if cfg[k] < 1]
+    if bad:
+        raise ValueError(f"typing bench: {', '.join(bad)}; only = all or {'+'.join(ACTIONS)}, vps = {'+'.join(VPS)}, n and keys >= 1")
+
+
+def flows(res: dict) -> list[tuple[str, dict]]:
+    return [(vp, f) for vp, r in res.items() for f in [*r.get("timing", []), *([r["counts"]] if "counts" in r else [])]]
+
+
+def problems(cfg: dict, flow: dict) -> list[str]:
+    acts, world, started = flow["acts"], flow["world"], flow["started"]
+    only = ACTIONS if cfg["only"] == ["all"] else cfg["only"]
+    names = dict.fromkeys([*(n for k in only for n in ACTIONS[k]), *started])
+    out = []
+    for name in names:
+        a, want = acts.get(name, {}), started.get(name, 0)
+        n = a.get("n", 0)
+        if n < 1 or n < PAINTED_MIN * want:
+            out.append(f"{name}: {n} of {want} painted")
+        if a.get("not_ready"):
+            out.append(f"{name}: {a['not_ready']} never reached the painted end state")
+        if "trace" in flow and name not in flow["trace"]:
+            out.append(f"{name}: not in the trace")
+    if "trace" in flow and not flow["commits"]:
+        out.append("no React commit counted")
+    if world.get("rows", 0) < cfg["rows"]:
+        out.append(f"{world.get('rows', 0)} of {cfg['rows']} rows loaded")
+    for chat in ("opened", *(["whale"] if "whale" in only else [])):
+        if (got := world["loaded"].get(chat, 0)) < cfg["msgs"]:
+            out.append(f"{chat} chat: {got} of {cfg['msgs']} bubbles loaded")
+    return out + [f"page error: {e}" for e in flow["errors"]]
 
 
 def summary(acts: list[dict], cpu: dict[str, list[tuple[float, float]]] | None = None) -> dict:
@@ -262,9 +307,12 @@ def summary(acts: list[dict], cpu: dict[str, list[tuple[float, float]]] | None =
                 r[k] = {"p50": pct(xs, 0.5), "p95": pct(xs, 0.95), "max": round(max(xs), 1)}
         r["not_ready"] = sum(1 for a in rows if a["ready"] and (a["readyAt"] or 0) <= 0)
         r["loaf_max"] = round(max(a["loaf"] for a in rows), 1)
+        out[name] = r
         per_n = r["n"] if keys else len(rows)
+        if not per_n:
+            continue
         if spent := (cpu or {}).get(name):
-            per = len(evs) if keys else 1
+            per = per_n / len(rows)
             r["cpu"] = {"task": round(statistics.median(t for t, _ in spent) / per, 1), "script": round(statistics.median(x for _, x in spent) / per, 1)}
         for k in ("commits", "renders"):
             r[k] = round(sum(a[k] for a in rows) / per_n, 2)
@@ -275,7 +323,6 @@ def summary(acts: list[dict], cpu: dict[str, list[tuple[float, float]]] | None =
             r[k] = {x: round(v / per_n, 2) for x, v in c.most_common(40)}
             if k != "by":
                 r[f"{k}_n"] = round(sum(c.values()) / per_n, 2)
-        out[name] = r
     return out
 
 
@@ -373,7 +420,9 @@ async def viewport(pw, base: str, cookies: list[dict], world: dict, vp: str, cfg
             if out:
                 await page.screenshot(path=str(out / f"{vp}-failed.png"))
             raise
-        got["acts"] = summary(await page.evaluate("window.__tb.take()"), d.cpu)
+        got["world"] |= {"loaded": d.loaded, "mounted": d.mounted}
+        acts = await page.evaluate("window.__tb.take()")
+        got |= {"acts": summary(acts, d.cpu), "started": dict(d.started), "commits": sum(a["commits"] for a in acts)}
         if cfg["trace"]:
             raw = await browser.stop_tracing()
             got["trace"] = trace_summary(raw)
@@ -429,23 +478,27 @@ async def hold(release: Path, seconds: float) -> None:
         await asyncio.sleep(0.5)
 
 
-async def _cli(world_file: str, *sets: str) -> None:
+async def _cli(world_file: str, *sets: str) -> int:
     from playwright.async_api import async_playwright
 
     from slop.actors.ui import LAUNCH_ARGS
 
     d = json.loads(Path(world_file).read_text())
     cfg = {**d["cfg"], **{k: json.loads(v) for k, v in (s.split("=", 1) for s in sets)}}
+    check_cfg(cfg)
     out = Path(world_file).with_name(f"cli-{int(time.time())}")
     out.mkdir()
     ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     async with async_playwright() as pw:
         res = await measure(pw, d["base"], d["cookies"], {**d["world"], "run": str(int(time.time()) % 100000)}, cfg, LAUNCH_ARGS, ua, out)
     (out / "res.json").write_text(json.dumps(res, indent=1))
-    print("\n".join(table(res)), out, sep="\n")
+    done = flows(res)
+    bad = [f"{vp}: {p}" for vp, f in done for p in problems(cfg, f)] or ([] if done else ["nothing measured"])
+    print("\n".join(table(res)), out, *(f"PROBLEM {b}" for b in bad), sep="\n")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
     import sys
 
-    asyncio.run(_cli(*sys.argv[1:]))
+    sys.exit(asyncio.run(_cli(*sys.argv[1:])))

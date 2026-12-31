@@ -10,6 +10,7 @@ import relay_shim
 import sends_inflight
 from fanvue_client import FanvueBlocked, FanvueRefused, FanvueUnavailable, FanvueUnsupported, media_status
 
+DM_PATH = "/v1/chats/{user_uuid}/message"
 LIVE_CHECK_WHY = "Fan-facing Fanvue write: refuses until a PLATFORM_LIVE_CHECK grant names the Fan"
 
 
@@ -111,14 +112,13 @@ class DmMixin:
         from fanvue_shim import _iso
         send_tripwire.check("fanvue.send_message")
         fan = fanvue_ids.to_uuid(self._account_id, "fan", int(chat_id))
-        path = "/v1/chats/{user_uuid}/message"
         started = time.time_ns() // 1_000_000
         state, alias = sends_inflight.begin(self._account_id, chat_id), None
         try:
-            sent = self._request("POST", path, path_params={"user_uuid": fan}, json=body, delivery=True)
+            sent = self._request("POST", DM_PATH, path_params={"user_uuid": fan}, json=body, delivery=True)
             uuid = sent.get("messageUuid") if isinstance(sent, dict) else None
             if not isinstance(uuid, str) or not uuid:
-                raise FanvueUnavailable("POST", path, 201, "no_message_uuid")
+                raise FanvueUnavailable("POST", DM_PATH, 201, "no_message_uuid")
             try:
                 sent_at = fanvue_ids.iso_ms(sent["sentAt"]) if isinstance(sent.get("sentAt"), str) else started
             except (TypeError, ValueError):

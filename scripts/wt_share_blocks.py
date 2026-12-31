@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import filecmp
+import itertools
 import os
 import stat
 import struct
@@ -77,32 +78,32 @@ def sibling_checkouts(root: str) -> list[str]:
     return [p for p in paths if os.path.isdir(p) and os.path.realpath(p) != root][:MAX_SIBLINGS]
 
 
-def share_file(src: str, dst: str) -> bool:
-    """Swap dst for a clone of src. The clone is compared with dst, so an edited src or dst is left alone."""
+def _identity(st: os.stat_result) -> tuple:
+    return st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def share_file(src: str, dst: str, tmp: str) -> bool:
+    """Swap dst for a clone of src, made at tmp. The clone is compared with dst, so an edited src or dst is left alone."""
     try:
         before, source = os.lstat(dst), os.lstat(src)
         if not (stat.S_ISREG(before.st_mode) and stat.S_ISREG(source.st_mode)):
             return False
-        if before.st_nlink > 1 or source.st_size != before.st_size:
+        if before.st_nlink > 1 or source.st_size != before.st_size or not clone(src, tmp):
             return False
+        try:
+            if not stat.S_ISREG(os.lstat(tmp).st_mode) or not filecmp.cmp(tmp, dst, shallow=False):
+                return False
+            os.chmod(tmp, stat.S_IMODE(before.st_mode))
+            os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
+            if _identity(os.lstat(dst)) != _identity(before):
+                return False
+            os.replace(tmp, dst)
+            return True
+        finally:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
     except OSError:
         return False
-    tmp = f"{dst}.wtshare.{os.getpid()}"
-    if not clone(src, tmp):
-        return False
-    try:
-        if not stat.S_ISREG(os.lstat(tmp).st_mode) or not filecmp.cmp(tmp, dst, shallow=False):
-            return False
-        os.chmod(tmp, stat.S_IMODE(before.st_mode))
-        os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
-        now = os.lstat(dst)
-        if (now.st_ino, now.st_mtime_ns, now.st_size) != (before.st_ino, before.st_mtime_ns, before.st_size):
-            return False
-        os.replace(tmp, dst)
-        return True
-    finally:
-        if os.path.lexists(tmp):
-            os.unlink(tmp)
 
 
 def private_total(root: str, paths) -> int:
@@ -122,8 +123,13 @@ def share(root: str) -> dict:
     pending = {}
     for rel, blob in mine.items():
         full = os.path.join(root, rel)
-        if os.path.isfile(full) and disk_bytes(full)[1] > 0:
-            pending[rel] = blob
+        try:
+            if os.path.isfile(full) and disk_bytes(full)[1] > 0:
+                pending[rel] = blob
+        except OSError:
+            continue
+    tmp = os.path.join(_git(root, "rev-parse", "--path-format=absolute", "--git-dir").strip(), f"wtshare.{os.getpid()}")
+    tries = itertools.count()
     shared = 0
     for sibling in sibling_checkouts(root):
         if not pending:
@@ -133,7 +139,7 @@ def share(root: str) -> dict:
         except (OSError, subprocess.CalledProcessError):
             continue
         for rel in [r for r, blob in pending.items() if theirs.get(r) == blob]:
-            if share_file(os.path.join(sibling, rel), os.path.join(root, rel)):
+            if share_file(os.path.join(sibling, rel), os.path.join(root, rel), f"{tmp}.{next(tries)}"):
                 del pending[rel]
                 shared += 1
     if shared:

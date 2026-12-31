@@ -46,8 +46,7 @@ export type ThreadWindowAction =
   | { type: "settle"; messages: readonly OFMessage[]; headSettled: boolean; highlightId?: string | number | null }
   | { type: "grow"; messages: readonly OFMessage[] }
   | { type: "shrink"; messages: readonly OFMessage[] }
-  | { type: "jump"; id: string }
-  | { type: "landed" };
+  | { type: "jump"; id: string };
 
 function liveAnchor(messages: readonly OFMessage[], { anchor, at }: ThreadWindow): WindowAnchor {
   if (typeof anchor !== "string" || messages.some((m) => String(m.id) === anchor)) return anchor;
@@ -73,12 +72,10 @@ export function threadWindowReducer(state: ThreadWindow, action: ThreadWindowAct
       return place(state, action.messages, grownAnchor(action.messages, liveAnchor(action.messages, state)));
     case "shrink": {
       const m = action.messages;
-      if (state.jump || m.length - windowStart(m, state.anchor) <= THREAD_ROWS_MAX) return state;
-      return place(state, m, anchorAt(m, m.length - THREAD_ROWS_KEEP));
+      if (m.length - windowStart(m, state.anchor) <= THREAD_ROWS_MAX) return state;
+      return { ...place(state, m, anchorAt(m, m.length - THREAD_ROWS_KEEP)), jump: null };
     }
     case "jump":
       return { ...state, jump: { id: action.id } };
-    case "landed":
-      return state.jump ? { ...state, jump: null } : state;
   }
 }

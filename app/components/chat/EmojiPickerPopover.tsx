@@ -5,11 +5,11 @@ import { createPortal } from "react-dom";
 
 import { POPUP_Z, useHydrated, usePortalOwner } from "@/hooks/usePopupDismiss";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
-import { loadFavourites } from "@/lib/emojiFavourites";
+import { useFavourites } from "@/lib/emojiFavourites";
 import { cn } from "@/lib/utils";
 import { CATEGORIES } from "./emojiData";
-import { EMOJI_PANEL_SIZE, emojiPickerReducer, filterEmojis, initialPickerState, tabEmojis } from "./emojiPickerReducer";
-import { loadRecents, pushRecent, subscribeRecents } from "./emojiRecents";
+import { EMOJI_PANEL_SIZE, emojiPickerReducer, filterEmojis, initialPickerState, liveTab, tabEmojis } from "./emojiPickerReducer";
+import { pushRecent, useRecents } from "./emojiRecents";
 import { useInflowwPalette } from "./InflowwPalette";
 
 function tabClass(active: boolean) {
@@ -42,12 +42,16 @@ export function EmojiPickerPopover({
 }) {
   const hydrated = useHydrated();
   const palette = useInflowwPalette();
-  const [state, dispatch] = useReducer(
+  const saved = useFavourites();
+  const favourites = (messagesPro && saved) || [];
+  const [{ tab, search }, dispatch] = useReducer(
     emojiPickerReducer,
-    savedTab,
+    favourites.length ? "favourites" : savedTab,
     (t) => ({ ...initialPickerState, ...(t ? { tab: t } : {}) }),
   );
-  const { tab, search, recents, favourites } = state;
+  const recents = useRecents();
+  const shownTab = liveTab(tab, recents, favourites);
+  if (shownTab !== tab) dispatch({ type: "tabSet", tab: shownTab });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
   usePortalOwner(panelRef, containerRef, true);
@@ -57,11 +61,9 @@ export function EmojiPickerPopover({
   }, [tab, onTabChange]);
 
   useEffect(() => {
-    dispatch({ type: "opened", recents: loadRecents(), favourites: messagesPro ? loadFavourites() : [] });
     const t = setTimeout(() => searchInputRef.current?.focus(), 50);
-    const unsub = subscribeRecents(() => dispatch({ type: "recentsRefreshed", recents: loadRecents() }));
-    return () => { clearTimeout(t); unsub(); };
-  }, [messagesPro]);
+    return () => clearTimeout(t);
+  }, []);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -86,7 +88,7 @@ export function EmojiPickerPopover({
     onClose();
   }
 
-  const gridEmojis = tabEmojis(state);
+  const gridEmojis = tabEmojis(tab, recents, favourites);
 
   if (!coords || !hydrated) return null;
 

@@ -109,4 +109,26 @@ describe("live money events carry their amount in the Creator's own currency", (
     expect(list().map((r) => String(r.id))).toContain("9002");
     expect(list()).toHaveLength(2);
   });
+
+  it.each([
+    ["chat, linked toast, bare toast", false],
+    ["bare toast, linked toast, chat", true],
+  ])("a list row learns the ids of the frames it stands for: %s", async (_name, reversed) => {
+    const list = mount("30", "tip");
+    const [mid, id, fan] = [next++, next++, next++];
+    const toast = (over: object) => fire("toasts", "30", { toasts: [{ type: "tip", text: "sent you a $10.00 tip", id, ...over }] });
+    const steps = [() => chatTip("30", fan, 10, { id: mid }), () => toast({ messageId: mid }), () => toast({})];
+    for (const send of reversed ? steps.reverse() : steps) await send();
+    expect(readNotifHistory()["30"]).toHaveLength(1);
+    expect(list()).toHaveLength(1);
+  });
+
+  it("a repeat frame that names no new id leaves the list as it is", async () => {
+    const list = mount("30", "tip");
+    const frame = { toasts: [{ type: "tip", text: "sent you a $10.00 tip", id: next++, messageId: next++ }] };
+    await fire("toasts", "30", frame);
+    const before = list();
+    await fire("toasts", "30", frame);
+    expect(list()).toBe(before);
+  });
 });

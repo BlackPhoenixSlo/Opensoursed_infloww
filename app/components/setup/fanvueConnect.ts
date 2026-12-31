@@ -1,5 +1,6 @@
 import { refusalCodeText } from "@/components/setup/connectRefusal";
 import type { CreatorDetails } from "@/lib/creatorProfiles";
+import { tabOwner } from "@/lib/draftOwner";
 
 export const NOT_CONFIGURED = "not_configured";
 export const LINK_DEADLINE_MS = 10 * 60_000;
@@ -38,7 +39,7 @@ const CONSENT_WINDOW_KEY = "fanvue-consent-window";
 
 export function saveLinkContext(linkId: string, ctx: LinkContext): void {
   try {
-    sessionStorage.setItem(contextKey(linkId), JSON.stringify(ctx));
+    sessionStorage.setItem(contextKey(linkId), JSON.stringify({ owner: tabOwner(), ctx }));
     sessionStorage.setItem(PENDING_KEY, linkId);
   } catch { }
 }
@@ -48,7 +49,9 @@ export function takeLinkContext(linkId: string): LinkContext | undefined {
     const raw = sessionStorage.getItem(contextKey(linkId));
     sessionStorage.removeItem(contextKey(linkId));
     if (sessionStorage.getItem(PENDING_KEY) === linkId) sessionStorage.removeItem(PENDING_KEY);
-    return raw ? (JSON.parse(raw) as LinkContext) : undefined;
+    if (!raw) return undefined;
+    const saved = JSON.parse(raw) as { owner?: string | null; ctx?: LinkContext };
+    return saved.owner === tabOwner() ? saved.ctx : undefined;
   } catch {
     return undefined;
   }

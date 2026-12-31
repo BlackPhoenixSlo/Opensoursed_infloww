@@ -5,14 +5,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type { OFMessage } from "@/lib/relay";
 import {
-  afterRender, atBottom, AUTO_PIN_BACKSTOP_MS, centeringLeavesBottom, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
+  afterRender, atBottom, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
   rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type Point, type Scroll,
 } from "./threadPin";
 
 const MEDIA_SETTLED = ["load", "loadedmetadata", "error"] as const;
 
 export function useThreadPin({
-  messages, hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onScrolled,
+  messages, hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onBottom,
 }: {
   messages: OFMessage[];
   hasOlder: boolean;
@@ -20,14 +20,14 @@ export function useThreadPin({
   olderFailed?: boolean;
   headSettled?: boolean;
   onLoadOlder: () => void;
-  onScrolled?: (container: HTMLElement, bottom: boolean) => void;
+  onBottom?: (container: HTMLElement) => void;
 }) {
   const onLoadOlderRef = useRef(onLoadOlder);
-  const onScrolledRef = useRef(onScrolled);
+  const onBottomRef = useRef(onBottom);
   const headRef = useRef({ hasOlder, headSettled });
   useLayoutEffect(() => {
     onLoadOlderRef.current = onLoadOlder;
-    onScrolledRef.current = onScrolled;
+    onBottomRef.current = onBottom;
     headRef.current = { hasOlder, headSettled };
   });
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +101,7 @@ export function useThreadPin({
       programmaticScrollRef.current = true;
       atBottomRef.current = true;
       c.scrollTop = c.scrollHeight;
+      if (!prepended) onBottomRef.current?.(c);
     } else if (d.kind === "anchor") {
       c.scrollTop = d.top;
     }
@@ -184,6 +185,7 @@ export function useThreadPin({
     c.addEventListener("keydown", release);
     const onScroll = () => {
       const distance = distanceFromBottom(c);
+      const wasAtBottom = atBottomRef.current;
       atBottomRef.current = atBottom(distance);
       const d = onScrollDecision({
         programmatic: programmaticScrollRef.current,
@@ -193,7 +195,7 @@ export function useThreadPin({
       setShowJumpLatest(d.showJump);
       programmaticScrollRef.current = false;
       if (d.release) releasePin();
-      if (!firstLoadPendingRef.current) onScrolledRef.current?.(c, atBottomRef.current);
+      if (!firstLoadPendingRef.current && atBottomRef.current && !wasAtBottom) onBottomRef.current?.(c);
     };
     c.addEventListener("scroll", onScroll, { passive: true });
     let lastHeight: number | null = null;
@@ -247,13 +249,9 @@ export function useThreadPin({
     c.scrollTo({ top: c.scrollHeight, behavior: "smooth" });
   };
 
-  const jumpToMessage = useCallback((id: number | string): boolean => {
-    const c = containerRef.current;
-    const el = c?.querySelector(`[data-msg-id="${CSS.escape(String(id))}"]`);
-    if (!c || !el) return false;
-    const leaves = centeringLeavesBottom(el, c);
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    return leaves;
+  const jumpToMessage = useCallback((id: number | string) => {
+    const el = containerRef.current?.querySelector(`[data-msg-id="${CSS.escape(String(id))}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, []);
 
   return { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage };

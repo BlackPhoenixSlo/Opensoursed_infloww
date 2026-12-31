@@ -1225,6 +1225,17 @@ describe("/creators — the row's ⋮ menu", () => {
       expect(within(d).getByText(/Link Fanvue account/i)).toBeInTheDocument();
     });
 
+    it("an error-only return in a tab someone else signed in to since keeps nothing of the first person's Creator", async () => {
+      sessionStorage.setItem("oi:draft-owner", "u:a");
+      saveLinkContext("L9", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      sessionStorage.setItem("oi:draft-owner", "u:b");
+      land("?fanvue_link_error=principal_mismatch");
+      const d = await screen.findByRole("dialog", { name: "Link creator account" });
+      expect(within(d).getByText("This Fanvue link was started by another user.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Add creator" })).toBeNull();
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain("Bella");
+    });
+
     it("an error-only same-window return of a pinned Relink retries against the same creator", async () => {
       (relay.post as unknown as Mock).mockReset().mockReturnValue(new Promise(() => {}));
       vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);

@@ -60,9 +60,14 @@ function guess(entries: readonly TipEntry[], t: TipSeen, now: number): number {
   return nearby(entries, t, side, t.at, now)[0] ?? -1;
 }
 
+export function tipIdsOf(entries: readonly TipEntry[], aid: string, ids: readonly string[]): readonly string[] | null {
+  const i = findExact(entries, aid, ids);
+  return i < 0 ? null : [...new Set([...idsOfEntry(entries[i]), ...ids])];
+}
+
 export function lookTip(entries: readonly TipEntry[], t: TipSeen, now: number): readonly string[] {
-  const i = findExact(entries, t.aid, t.ids);
-  if (i >= 0) return [...new Set([...idsOfEntry(entries[i]), ...t.ids])];
+  const known = tipIdsOf(entries, t.aid, t.ids);
+  if (known) return known;
   const side = sideOf(t.ids);
   if (side === "toast" && t.chatLink === false) return t.ids;
   const near = nearby(entries, t, side, t.at ?? now, now);

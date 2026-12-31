@@ -98,7 +98,7 @@ export const clock = clockTime;
 export const dayOf = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 export const stamp = (d: Date) => `${dayOf(d)}, ${clock(d)}`;
 
-export function setAvatar(el: Element | null, u: OFUserMini, img: MirrorImg) {
+export function setAvatar(el: Element | null, u: OFUserMini, img: MirrorImg, cssPx = 50) {
   if (!el) return;
   el.classList.remove("has-story", "has-new-story");
   // A login-only name keeps its first letter: OF's profile icon is not in every page's sprite.
@@ -107,7 +107,7 @@ export function setAvatar(el: Element | null, u: OFUserMini, img: MirrorImg) {
   if (ph) ph.textContent = ` ${initials(u) || ([...nameOf(u)][0] ?? "")} `;
   if (!u.avatar) return;
   const pic = el.querySelector("img");
-  if (pic) pic.setAttribute("src", img(u.avatar, 50, "cover"));
+  if (pic) pic.setAttribute("src", img(u.avatar, cssPx, "cover"));
   else if (ph) {
     const doc = ph.ownerDocument;
     const scope = [...ph.attributes].filter((a) => a.name.startsWith("data-v-"));
@@ -116,7 +116,7 @@ export function setAvatar(el: Element | null, u: OFUserMini, img: MirrorImg) {
     wrap.className = "g-avatar__img-wrapper";
     const pic = doc.createElement("img");
     if (scope[0]) pic.setAttribute(scope[0].name, scope[0].value);
-    pic.setAttribute("src", img(u.avatar, 50, "cover"));
+    pic.setAttribute("src", img(u.avatar, cssPx, "cover"));
     pic.setAttribute("alt", "");
     pic.setAttribute("loading", "lazy");
     wrap.appendChild(pic);

@@ -30,8 +30,8 @@ import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
 import { useThreadTranslations, type ThreadTranslations } from "./useDetectedFanLanguage";
-import { rowClearsOlderSentinel } from "./threadPin";
-import { THREAD_ROWS_KEEP, THREAD_ROWS_MAX, THREAD_WINDOW_INIT, threadWindowReducer, windowStart } from "./threadWindow";
+import { rowClearsOlderSentinel, rowsAboveInUse } from "./threadPin";
+import { THREAD_WINDOW_INIT, threadWindowReducer, windowStart } from "./threadWindow";
 import { useThreadPin } from "./useThreadPin";
 
 export { dateDividerLabel, messageRuns, type RunLabel } from "./messageListParts";
@@ -142,15 +142,17 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
   const start = windowStart(messages, settled.anchor);
   const shown = useMemo(() => (start > 0 ? messages.slice(start) : messages), [messages, start]);
   const moreAbove = start > 0 || hasOlder;
+  const olderBusy = start === 0 && loadingOlder;
+  const olderStuck = start === 0 && olderFailed;
   const loadOlder = () => (start > 0 ? dispatchWin({ type: "grow", messages }) : onLoadOlder());
   const dropFarRows = (c: HTMLElement) => {
-    if (shown.length <= THREAD_ROWS_MAX || highlightId != null) return;
-    const first = c.querySelector(`[data-msg-id="${CSS.escape(String(shown[shown.length - THREAD_ROWS_KEEP].id))}"]`);
-    if (first && rowClearsOlderSentinel(first, c)) dispatchWin({ type: "shrink", messages });
-  };
-  const onScrolled = (c: HTMLElement, bottom: boolean) => {
-    if (bottom) dropFarRows(c);
-    else if (win.jump) dispatchWin({ type: "landed" });
+    const shrink = { type: "shrink", messages } as const;
+    const kept = threadWindowReducer(settled, shrink);
+    if (kept === settled || highlightId != null) return;
+    const first = c.querySelector(`[data-msg-id="${CSS.escape(String(messages[windowStart(messages, kept.anchor)].id))}"]`);
+    if (first && rowClearsOlderSentinel(first, c) && !rowsAboveInUse(first, c, document.getSelection())) {
+      dispatchWin(shrink);
+    }
   };
   const localTranslations = useThreadTranslations(shown, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
   const translationCache = translations ?? localTranslations;
@@ -161,9 +163,12 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
   const mediaViews = useMediaViews(accountId, fanId ?? null, hasOutgoingMedia);
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
-    useThreadPin({ messages: shown, hasOlder: moreAbove, loadingOlder, olderFailed, headSettled, onLoadOlder: loadOlder, onScrolled });
+    useThreadPin({
+      messages: shown, hasOlder: moreAbove, loadingOlder: olderBusy, olderFailed: olderStuck, headSettled,
+      onLoadOlder: loadOlder, onBottom: dropFarRows,
+    });
   useEffect(() => {
-    if (win.jump && !jumpToMessage(win.jump.id)) dispatchWin({ type: "landed" });
+    if (win.jump) jumpToMessage(win.jump.id);
   }, [win.jump, jumpToMessage]);
   const requestJump = useCallback((id: number | string) => dispatchWin({ type: "jump", id: String(id) }), []);
 
@@ -309,7 +314,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
       {showJumpLatest && (
         <button
           type="button"
-          onClick={() => { dispatchWin({ type: "landed" }); jumpToLatest(); }}
+          onClick={jumpToLatest}
           data-oi-control={controlMarks?.thread}
           className={cn(MP.ours.MessageList.latest, "absolute z-10 bg-accent text-[var(--inf-on-accent,var(--color-bg))] shadow-md hover:opacity-90")}
           title="Scroll to the latest message"
@@ -339,17 +344,17 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
         <div className="flex justify-center">
           <button
             type="button"
-            onClick={() => { if (!loadingOlder) loadOlder(); }}
+            onClick={() => { if (!olderBusy) loadOlder(); }}
             data-oi-control={controlMarks?.thread}
-            disabled={loadingOlder}
+            disabled={olderBusy}
             className={cn(
               MP.messageList.loadOlder, "border-border bg-bg-elev-1/40",
               "text-fg-dim hover:text-fg hover:bg-bg-elev-1 transition-colors",
-              loadingOlder && "opacity-60 cursor-wait",
+              olderBusy && "opacity-60 cursor-wait",
             )}
-            title={olderFailed ? "Retry loading older messages" : "Load older messages"}
+            title={olderStuck ? "Retry loading older messages" : "Load older messages"}
           >
-            {loadingOlder ? "Loading older…" : olderFailed ? "Couldn’t load older messages · Retry" : "↑ Load older messages"}
+            {olderBusy ? "Loading older…" : olderStuck ? "Couldn’t load older messages · Retry" : "↑ Load older messages"}
           </button>
         </div>
       ) : shown.length > 0 ? (

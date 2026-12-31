@@ -1,22 +1,19 @@
+import { parseJSON } from "@/lib/persist";
+import { createStoredValue } from "@/lib/storageSync";
+
 export const LS_FAVOURITES_KEY = "chatterly:emoji_favourites";
 export const MAX_FAVOURITES = 40;
-export const FAVOURITES_EVENT = "chatterly:emoji_favourites:changed";
 
-export function hasSavedFavourites(): boolean {
-  if (typeof window === "undefined") return false;
-  try { return window.localStorage.getItem(LS_FAVOURITES_KEY) !== null; } catch { return false; }
+function decode(raw: string | null): string[] | null {
+  if (raw === null) return null;
+  const arr = parseJSON<unknown>(raw);
+  return Array.isArray(arr) ? [...new Set(arr.filter((s): s is string => typeof s === "string"))].slice(0, MAX_FAVOURITES) : [];
 }
 
-export function loadFavourites(): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const arr = JSON.parse(window.localStorage.getItem(LS_FAVOURITES_KEY) ?? "[]");
-    if (!Array.isArray(arr)) return [];
-    return [...new Set(arr.filter((s): s is string => typeof s === "string"))].slice(0, MAX_FAVOURITES);
-  } catch { return []; }
-}
+const stored = createStoredValue<string[] | null>(
+  LS_FAVOURITES_KEY, "chatterly:emoji_favourites:changed", null, decode, (v) => v && JSON.stringify(v),
+);
 
-export function saveFavourites(list: string[]) {
-  try { window.localStorage.setItem(LS_FAVOURITES_KEY, JSON.stringify(list)); } catch { }
-  window.dispatchEvent(new Event(FAVOURITES_EVENT));
-}
+export const useFavourites = () => stored.use()[0];
+export const loadFavourites = () => stored.read();
+export const saveFavourites = (list: string[]) => stored.set(list);

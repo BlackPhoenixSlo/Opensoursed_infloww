@@ -19,10 +19,11 @@ export function rowClearsOlderSentinel(row: Element, container: Element): boolea
   return container.getBoundingClientRect().top - row.getBoundingClientRect().top > 2 * SENTINEL_MARGIN_PX;
 }
 
-export function centeringLeavesBottom(row: Element, container: HTMLElement): boolean {
-  const r = row.getBoundingClientRect(), c = container.getBoundingClientRect();
-  const up = (c.top + c.bottom) / 2 - (r.top + r.bottom) / 2;
-  return !atBottom(distanceFromBottom(container) + Math.min(up, container.scrollTop));
+export function rowsAboveInUse(row: Element, container: Element, selection: Selection | null): boolean {
+  const above = (n: Node | null) =>
+    !!n && container.contains(n) && !!(row.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING);
+  if (selection && !selection.isCollapsed && (above(selection.anchorNode) || above(selection.focusNode))) return true;
+  return Array.from(container.querySelectorAll<HTMLMediaElement>("audio, video")).some((m) => !m.paused && !m.error && above(m));
 }
 
 export type AfterRender =

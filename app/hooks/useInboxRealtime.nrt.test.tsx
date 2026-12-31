@@ -295,9 +295,11 @@ describe("NRT burst coalescing & phantom write guard", () => {
   });
 
   it.each([
-    ["the fan's own batch starts again and lands on the new amount", 1, 2, 500],
-    ["another fan's batch is left alone", 9, 1, 100],
-  ])("a sale during a spend batch's first read: %s", async (_name, sold, reads, amount) => {
+    ["the fan's own batch starts again and lands on the new amount", ["fan-spend", AID, "1,2"], 1, 2, 500],
+    ["another fan's batch is left alone", ["fan-spend", AID, "1,2"], 9, 1, 100],
+    ["the Creator's purchase feed starts again and holds the sale", ["last-purchases", AID], 9, 2, 500],
+    ["another Creator's purchase feed is left alone", ["last-purchases", "200"], 1, 1, 100],
+  ])("a sale during a first read: %s", async (_name, queryKey, sold, reads, amount) => {
     vi.resetModules();
     const { eventBus } = await import("@/lib/events");
     const { useInboxRealtime: useLive } = await import("@/hooks/useInboxRealtime");
@@ -308,7 +310,7 @@ describe("NRT burst coalescing & phantom write guard", () => {
     });
     const { result } = renderHook(() => {
       useLive();
-      return useQuery({ queryKey: ["fan-spend", AID, "1,2"], queryFn: read, staleTime: Infinity }).data;
+      return useQuery({ queryKey, queryFn: read, staleTime: Infinity }).data;
     }, { wrapper });
     eventBus.setScope("all");
     await act(async () => { await vi.advanceTimersByTimeAsync(60); });

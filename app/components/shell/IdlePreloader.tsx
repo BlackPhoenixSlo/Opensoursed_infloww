@@ -30,8 +30,9 @@ export function IdlePreloader() {
     const releaseProbe = idlePreloader.setNetworkBusy(
       () => restoringRef.current || qc.isFetching() > 0,
     );
-    const unsub = qc.getQueryCache().subscribe(() => {
-      if (idlePreloader.hasPending() && !restoringRef.current && qc.isFetching() === 0) {
+    const unsub = qc.getQueryCache().subscribe((e) => {
+      const mayEndFetch = e.type === "removed" || (e.type === "updated" && e.query.state.fetchStatus !== "fetching");
+      if (mayEndFetch && idlePreloader.hasPending() && !restoringRef.current && qc.isFetching() === 0) {
         idlePreloader.poke();
       }
     });

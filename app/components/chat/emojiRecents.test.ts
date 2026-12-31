@@ -1,9 +1,17 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { dropStoredCaches } from "@/lib/storageSync";
 import { QUICK_EMOJIS } from "./emojiData";
-import { LS_RECENTS_KEY, buildQuickRow, loadRecents, pushRecent, subscribeRecents } from "./emojiRecents";
+import { LS_RECENTS_KEY, buildQuickRow, loadRecents, pushRecent, useRecents } from "./emojiRecents";
 
-afterEach(() => window.localStorage.clear());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: null }));
+  dropStoredCaches();
+});
 
 describe("loadRecents", () => {
   it.each<[string, string | null, string[]]>([
@@ -39,18 +47,33 @@ describe("pushRecent", () => {
   });
 });
 
-describe("subscribeRecents", () => {
-  it("fires on a pick, the pulse event and a cross-tab storage event; unsubscribe stops it", () => {
-    const seen = vi.fn();
-    const unsubscribe = subscribeRecents(seen);
-    pushRecent("😀");
-    window.dispatchEvent(new CustomEvent("chatterly:emoji_recents:changed"));
-    window.dispatchEvent(new StorageEvent("storage", { key: LS_RECENTS_KEY }));
-    expect(seen).toHaveBeenCalledTimes(3);
-    unsubscribe();
-    pushRecent("🔥");
-    window.dispatchEvent(new StorageEvent("storage", { key: LS_RECENTS_KEY }));
-    expect(seen).toHaveBeenCalledTimes(3);
+describe("useRecents", () => {
+  it("a pick keeps one another tab stored whose storage event is still on its way", () => {
+    renderHook(() => useRecents());
+    window.localStorage.setItem(LS_RECENTS_KEY, JSON.stringify(["🔥"]));
+    act(() => pushRecent("😀"));
+    expect(JSON.parse(window.localStorage.getItem(LS_RECENTS_KEY)!)).toEqual(["😀", "🔥"]);
+  });
+
+  it("every open row shows a pick at once, a pick from another window too, and a reload keeps it", () => {
+    const bar = renderHook(() => useRecents());
+    const picker = renderHook(() => useRecents());
+    act(() => pushRecent("😀"));
+    expect(bar.result.current).toEqual(["😀"]);
+    expect(picker.result.current).toBe(bar.result.current);
+    window.localStorage.setItem(LS_RECENTS_KEY, JSON.stringify(["🔥", "😀"]));
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: LS_RECENTS_KEY })); });
+    expect(bar.result.current).toEqual(["🔥", "😀"]);
+    bar.unmount();
+    picker.unmount();
+    expect(renderHook(() => useRecents()).result.current).toEqual(["🔥", "😀"]);
+  });
+
+  it("a full disk still shows the pick in this tab", () => {
+    const bar = renderHook(() => useRecents());
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    act(() => pushRecent("🐶"));
+    expect(bar.result.current[0]).toBe("🐶");
   });
 });
 

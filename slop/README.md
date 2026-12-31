@@ -1517,6 +1517,10 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   `/messages-pro/{acct}/{fan}` deep link: first paint, first named row, first saved message, first message only OF
   has, unread warms, requests, OF calls, plus the loopback time of each relay read. `--set reps=3`; medians per
   viewport and flow in `bench.json`.
+- `2026-12-30-heavy-session-bench` (`OF_WIRE`, UI, prod build, CPU x4, no budgets, a measurement; checks: every session measured,
+  no page error): long frames, press → paint, layout/script cost and exact call counts per action. `--set
+  sessions=<parts>:<time|count|profile>+...`, parts `inbox`, `multi` (2 windows), `long` (`laps`), `routes` (`only`), `wake`, `phone`;
+  `other=<app dir>` runs a second build interleaved A/B/B/A. Tables in `bench-summary.txt`.
 - `2026-12-11-slow-chatter` (`OF_WIRE`, UI, prod build, desktop 1600x1000, `TIMEOUT_S` 900 with stack start): a
   chatter on a slow machine. Slow typing is not reproduced at CPU x6 (keydown → next paint p95 ~56 ms/char at load
   3.5), so its budgets are regression guards only; fix tickets are proven by unit tests + prod rows. Knobs, checked

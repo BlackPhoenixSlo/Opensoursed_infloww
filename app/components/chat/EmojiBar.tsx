@@ -1,22 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { EMOJI_LIST, QUICK_EMOJIS } from "./emojiData";
-import { buildQuickRow, loadRecents, pushRecent, subscribeRecents } from "./emojiRecents";
+import { buildQuickRow, pushRecent, useRecents } from "./emojiRecents";
 
 export { EMOJI_LIST, QUICK_EMOJIS };
 
 export function EmojiQuickRow({
   onInsert, disabled, slots = 8,
 }: { onInsert: (e: string) => void; disabled?: boolean; slots?: number }) {
-  const [recents, setRecents] = useState<string[]>([]);
-
-  useEffect(() => {
-    setRecents(loadRecents());
-    return subscribeRecents(() => setRecents(loadRecents()));
-  }, []);
-
+  const recents = useRecents();
   const row = useMemo(() => buildQuickRow(recents, slots), [recents, slots]);
 
   const quickBtn = (size: string) => function QuickBtn(e: string) {
