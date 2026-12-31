@@ -664,10 +664,10 @@ def _log_missing(doc: dict, result: dict) -> None:
                     " kept its rows, access denied until a copy lists it again", uid, doc["epoch"], doc["version"])
 
 
-async def owner_missing(s, ids) -> bool:
-    from sqlalchemy import bindparam, text
-    q = text(f"SELECT 1 FROM {MISSING} WHERE user_id IN :ids LIMIT 1").bindparams(bindparam("ids", expanding=True))
-    return (await s.execute(q, {"ids": sorted(ids)})).first() is not None
+def owner_listed(owner_id):
+    from sqlalchemy import column, select, table
+    missing = table(MISSING, column("user_id"))
+    return ~select(missing.c.user_id).where(missing.c.user_id == owner_id).exists()
 
 
 def _apply_section(db: sqlite3.Connection, schema: _Schema, t: str, rows: list[dict], refs, changes: dict,

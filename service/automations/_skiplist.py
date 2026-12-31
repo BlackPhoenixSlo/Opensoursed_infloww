@@ -204,22 +204,19 @@ async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
 
 async def _load_skip_ids_many(account_ids, reasons: frozenset) -> dict[str, frozenset[int]]:
     import permission_cache
+    import read_batch
     import read_cache_load
     from sqlalchemy import select
     reasons = frozenset(reasons)
 
     async def fetch(miss: list[str]) -> dict[str, frozenset[int]]:
         found: dict[str, set[int]] = {}
-        async with get_session() as s:
-            for i in range(0, len(miss), 500):
-                rows = (await s.execute(
-                    select(SkipList.account_id, SkipList.fan_id).where(
-                        SkipList.account_id.in_(miss[i:i + 500]),
-                        SkipList.reason.in_(tuple(reasons)),
-                    )
-                )).all()
-                for aid, fid in rows:
-                    found.setdefault(str(aid), set()).add(int(fid))
+        for i in range(0, len(miss), 500):
+            for aid, fid in await read_batch.rows("skip_ids", select(SkipList.account_id, SkipList.fan_id).where(
+                SkipList.account_id.in_(miss[i:i + 500]),
+                SkipList.reason.in_(tuple(reasons)),
+            )):
+                found.setdefault(str(aid), set()).add(int(fid))
         return {aid: frozenset(fids) for aid, fids in found.items()}
 
     return await read_cache_load.load_per_account(

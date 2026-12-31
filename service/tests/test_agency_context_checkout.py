@@ -84,7 +84,7 @@ def case_inactive_mirror_included_and_lookup_failure_503():
     assert measured_context.last[0] == ctx
     async def broken(*args):
         raise RuntimeError('injected mirror lookup failure')
-    with patch.object(employees, 'mirror_id', broken):
+    with patch.object(employees, 'existing_employee_id', broken):
         response = request(client)
     assert response.status_code == 503, response.text
 

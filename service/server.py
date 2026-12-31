@@ -108,7 +108,6 @@ from events import (  # noqa: E402
     js_safe_id,
     owner_audience,
     publish_chat_responded,
-    ring_mark as _sse_ring_mark,
     sessions_audience,
     sse_stats as _sse_stats,
     sse_stream,
@@ -7415,7 +7414,6 @@ async def sse_events(
     `?lease=1`: the app renews its own View lease; an unmarked browser stream is a tab loaded
     before that and leases the session's Creators while open (view_lease "Legacy tabs").
     """
-    granted_at = _sse_ring_mark()
     claims = None
     if _CELL_BOOT:
         claims = getattr(request.state, "oi_actor", None)
@@ -7440,8 +7438,8 @@ async def sse_events(
     body = sse_stream(request, scope, accounts=accounts, agencies=agencies,
                       last_event_id=request.headers.get("last-event-id") or last_event_id,
                       tab=is_app_tab(lease, request.headers.get("referer")), readable=readable,
-                      granted_at=granted_at, chatter=chatter.id if chatter is not None else None,
-                      actor=claims, since_gen=since_gen)
+                      granted_at=request.state.ring_mark_before_identity,
+                      chatter=chatter.id if chatter is not None else None, actor=claims, since_gen=since_gen)
     import view_lease
     legacy = view_lease.legacy_stream_ids(lease, request.headers.get("referer"), accounts,
                                           account_registry.is_watcher) if scope not in BADGE_SCOPES else frozenset()

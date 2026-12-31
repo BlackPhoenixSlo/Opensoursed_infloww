@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any, Iterable
 
-from sqlalchemy import String, and_, case, func, or_, select, type_coerce
+from sqlalchemy import String, and_, case, func, literal_column, or_, select, type_coerce, union_all
 
 MAX_GROUPS = 9
 DEFAULT_GROUP_COUNT = 2
@@ -161,39 +161,40 @@ async def granted(chatter_ids: Iterable[str]) -> dict[str, frozenset[str]]:
     return out
 
 
-async def _defaults(s, account_ids: list[str]) -> dict[str, dict[str, Any]]:
+def _defaults_stmt(account_ids: list[str]) -> Any:
     from db.models import UserAccount, UserSetting
-    owners = (await s.execute(
-        select(UserAccount.account_id, UserAccount.user_id).where(UserAccount.account_id.in_(account_ids))
-        .order_by(UserAccount.user_id)
-    )).all()
-    blobs = dict((await s.execute(
-        select(UserSetting.user_id, UserSetting.config_json)
-        .where(UserSetting.user_id.in_(sorted({uid for _, uid in owners})), UserSetting.tab == DEFAULT_TAB)
-    )).all())
+    return (
+        select(UserAccount.account_id, UserSetting.config_json, literal_column("1").label("is_default"))
+        .outerjoin(UserSetting, and_(UserSetting.user_id == UserAccount.user_id, UserSetting.tab == DEFAULT_TAB))
+        .where(UserAccount.account_id.in_(account_ids))
+    )
+
+
+def _agreed_defaults(blobs: Iterable[tuple[str, str | None]]) -> dict[str, dict[str, Any]]:
     seen: dict[str, dict[str, dict[str, Any]]] = {}
-    for aid, uid in owners:
-        if uid in blobs:
-            d = parse(blobs[uid])
-            seen.setdefault(aid, {})[json.dumps(d, sort_keys=True)] = d
+    for aid, blob in blobs:
+        if blob is None:
+            continue
+        d = parse(blob)
+        seen.setdefault(aid, {})[json.dumps(d, sort_keys=True)] = d
     return {aid: next(iter(ds.values())) for aid, ds in seen.items() if len(ds) == 1}
+
+
+async def _defaults(s, account_ids: list[str]) -> dict[str, dict[str, Any]]:
+    return _agreed_defaults((aid, blob) for aid, blob, _ in (await s.execute(_defaults_stmt(account_ids))).all())
 
 
 async def resolve(s, account_ids: Iterable[str]) -> dict[str, tuple[dict[str, Any], bool]]:
     from db.models import AccountAiConfig
     ids = list(dict.fromkeys(str(a) for a in account_ids))
-    rows = dict((await s.execute(
-        select(AccountAiConfig.account_id, AccountAiConfig.split_inbox_json)
-        .where(AccountAiConfig.account_id.in_(ids))
-    )).all())
-    out = {aid: (parse(rows[aid]), False) for aid in ids if rows.get(aid)}
-    bare = [aid for aid in ids if aid not in out]
-    if not bare:
-        return out
-    defaults = await _defaults(s, bare)
-    for aid in bare:
-        out[aid] = (defaults.get(aid, unset()), True)
-    return out
+    rows = (await s.execute(union_all(
+        select(AccountAiConfig.account_id, AccountAiConfig.split_inbox_json, literal_column("0").label("is_default"))
+        .where(AccountAiConfig.account_id.in_(ids)),
+        _defaults_stmt(ids),
+    ))).all()
+    own = {aid: raw for aid, raw, is_default in rows if raw and not is_default}
+    defaults = _agreed_defaults((aid, raw) for aid, raw, is_default in rows if is_default and aid not in own)
+    return {aid: (parse(own[aid]), False) if aid in own else (defaults.get(aid, unset()), True) for aid in ids}
 
 
 def derive_default(configs: dict[str, dict[str, Any]], grants: dict[str, frozenset[str]],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
+import { relayNow, setRelayOffset } from "@/lib/ageClock";
 import type { OFMessage } from "@/lib/relayTypes";
 
 import { findPriorSend, isLongEnough, normalize, priorSendMeta, priorSendQuestion } from "./priorSend";
@@ -79,6 +80,16 @@ describe("priorSendMeta", () => {
     [{ text: GERMAN, at: "2026-12-14T15:43:07Z", by: "003", status: "sent" }, "1 min ago by 003"],
     [{ text: GERMAN, at: "2026-12-14T15:43:07Z", by: null, status: "sent" }, "1 min ago"],
   ])("%j", (prior, want) => expect(priorSendMeta(prior, now)).toBe(want));
+
+  it("counts from server time when the PC clock is off", () => {
+    setRelayOffset(10 * 60_000);
+    try {
+      const at = new Date(relayNow() - 5 * 60_000).toISOString();
+      expect(priorSendMeta({ text: GERMAN, at, by: null, status: "uncertain" })).toBe("5 min ago");
+    } finally {
+      setRelayOffset(0);
+    }
+  });
 });
 
 it("priorSendQuestion quotes the exact text and status for the plain confirm fallback", () => {

@@ -85,10 +85,32 @@ async def write(run: Run, item: Any, *, key: Hashable | None = None) -> Any:
     return await submit(run, item, key=key)
 
 
+def no_lock_when(probe: Callable[[Any, list], Awaitable[list | None]]) -> Callable[[Run], Run]:
+    def mark(run: Run) -> Run:
+        run.probe = probe
+        return run
+    return mark
+
+
+async def _unchanged(batch: list[tuple[Run, list]]) -> list[list] | None:
+    if not all(hasattr(run, "probe") for run, _ in batch):
+        return None
+    out = []
+    async with engine.connect() as conn:
+        for run, items in batch:
+            rs = await run.probe(conn, items)
+            if rs is None:
+                return None
+            out.append(rs)
+    return out
+
+
 _direct_tasks: set[asyncio.Future] = set()
 
 
 async def _direct(run: Run, item: Any) -> Any:
+    if (same := await _unchanged([(run, [item])])) is not None:
+        return same[0][0]
     async with immediate() as conn:
         return (await run(conn, [item]))[0]
 
@@ -131,6 +153,8 @@ def _take() -> list[_Entry]:
 
 
 async def _commit(batch: list[_Entry]) -> list[list]:
+    if (same := await _unchanged([(e.run, e.items) for e in batch])) is not None:
+        return same
     async with immediate() as conn:
         results = []
         for e in batch:

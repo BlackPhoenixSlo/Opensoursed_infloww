@@ -11,10 +11,12 @@ import tempfile  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+import _agency_fixtures as fx  # noqa: E402
 import account_health  # noqa: E402
 import automation_executor  # noqa: E402
 import automation_registry  # noqa: E402
@@ -22,15 +24,18 @@ import chatters  # noqa: E402
 import events  # noqa: E402
 import proxies  # noqa: E402
 from db.engine import get_session  # noqa: E402
+from db.models import ChatterAccountAccess  # noqa: E402
 
 A, B = "9101", "9102"
 OWNER, OTHER = "owner-1", "owner-2"
 SEEN = frozenset({A})
+IDS = fx.seed_two_agencies()
 
 
 class _Req:
     def __init__(self, headers: dict | None = None):
         self.headers = headers or {}
+        self.state = SimpleNamespace(ring_mark_before_identity=events.ring_mark())
 
     async def is_disconnected(self) -> bool:
         return False
@@ -482,6 +487,60 @@ async def case_events_route_scopes_to_the_session():
         raise AssertionError("signed out must be refused")
     except HTTPException as e:
         assert e.status_code == 401, e.status_code
+
+
+async def case_a_grant_changed_between_the_identity_read_and_the_handler_opens_no_stream():
+    import auth
+    import login_sessions
+    import server
+    from account_security import revoke_sessions
+    from starlette.requests import Request
+    chatter, owner = IDS["chatter_a"], IDS["agency_a_owner"]
+
+    async def nothing(_s):
+        pass
+
+    async def restrict(s):
+        s.add(ChatterAccountAccess(chatter_id=chatter, user_id=owner, account_id=IDS["creator_b"]))
+        events.on_commit(s, "permissions_changed", agency=owner)
+
+    async def revoke(s):
+        await revoke_sessions(s, "user", owner)
+
+    async def connected():
+        await asyncio.Event().wait()
+
+    async def opens(module, pid: str, change) -> bool:
+        _reset()
+        changed = []
+
+        async def touched(*_a):
+            async with get_session() as s:
+                await change(s)
+            changed.append(1)
+        cookie = f"{module.COOKIE_NAME}={module._make_cookie(pid)}".encode()
+        request = Request({"type": "http", "method": "GET", "scheme": "http", "server": ("testserver", 80),
+                           "client": ("testclient", 1), "path": "/events", "query_string": b"",
+                           "headers": [(b"cookie", cookie)]}, connected)
+        real, login_sessions.touched = login_sessions.touched, touched
+        try:
+            resp = await server._http_hooks.dispatch(
+                request, lambda r: server.sse_events(r, scope="all", last_event_id=None, lease="1"))
+        finally:
+            login_sessions.touched = real
+        assert changed and resp.status_code == 200, (changed, resp.status_code)
+        try:
+            await asyncio.wait_for(anext(resp.body_iterator), 3)
+            return True
+        except StopAsyncIteration:
+            return False
+        finally:
+            await resp.body_iterator.aclose()
+
+    _role_presets_written = await opens(chatters, chatter, nothing)
+    for module, pid, change in ((chatters, chatter, restrict), (auth, owner, revoke)):
+        assert await opens(module, pid, nothing), f"{module.__name__}: no stream without a change"
+        assert not await opens(module, pid, change), f"{module.__name__}: a stream opened on the old grant"
 
 
 async def case_on_commit_and_threads():

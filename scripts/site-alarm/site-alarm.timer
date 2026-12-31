@@ -1,0 +1,10 @@
+[Unit]
+Description=Site alarm, every minute
+
+[Timer]
+OnBootSec=60
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Page the owner's Telegram Saved Messages when a site is down
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/site-alarm.env
+StateDirectory=site-alarm
+StateDirectoryMode=0700
+ExecStart=/opt/site-alarm/venv/bin/python /opt/site-alarm/site_alarm.py check
+TimeoutStartSec=120
+MemoryMax=300M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

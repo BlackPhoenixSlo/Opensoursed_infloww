@@ -13,13 +13,14 @@ log = logging.getLogger("of-relay.chatters")
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, exists, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 import account_health
 import accounts as account_registry
 import cell_mode
 import chatter_identity_cache as identity_cache
+import commit_cache
 import events
 import login_sessions
 import platforms
@@ -39,6 +40,7 @@ from db.models import (
     ChatterFolderAccess,
     ChatterInvite,
     ChatterUser,
+    Employee,
     User,
     UserAccount,
 )
@@ -71,7 +73,7 @@ _SESSION_SECRET = load_secret("CHATTER_SESSION_SECRET", _SECRET_FILE)
 class ChatterIdentity:
 
     __slots__ = ("id", "username", "display_name", "color",
-                 "owner_user_ids", "_account_ids")
+                 "owner_user_ids", "_account_ids", "mirror_ids")
 
     def __init__(
         self,
@@ -81,6 +83,7 @@ class ChatterIdentity:
         color: str | None,
         owner_user_ids: frozenset[str],
         account_ids: frozenset[str],
+        mirror_ids: dict[str, int] | None = None,
     ):
         self.id = id_
         self.username = username
@@ -88,6 +91,7 @@ class ChatterIdentity:
         self.color = color
         self.owner_user_ids = owner_user_ids
         self._account_ids = account_ids
+        self.mirror_ids = mirror_ids or {}
 
     @property
     def account_ids(self) -> frozenset[str]:
@@ -99,7 +103,8 @@ class ChatterIdentity:
             ids = ids & allowed
         if ids == self._account_ids:
             return self
-        return ChatterIdentity(self.id, self.username, self.display_name, self.color, self.owner_user_ids, ids)
+        return ChatterIdentity(self.id, self.username, self.display_name, self.color, self.owner_user_ids, ids,
+                               self.mirror_ids)
 
 
 _request_chatter: ContextVar["ChatterIdentity | None"] = ContextVar(
@@ -167,6 +172,10 @@ async def _account_restrictions_for(s, chatter_id: str) -> dict[str, frozenset[s
             ChatterAccountAccess.account_id,
         ).where(ChatterAccountAccess.chatter_id == chatter_id)
     )).all()
+    return _restrictions(rows)
+
+
+def _restrictions(rows) -> dict[str, frozenset[str]]:
     out: dict[str, set[str]] = {}
     for uid, aid in rows:
         out.setdefault(uid, set()).add(aid)
@@ -188,59 +197,66 @@ async def allowed_folder_ids_for_chatter(account_id: str) -> "frozenset[int] | N
     actor = current_actor()
     if actor is None or actor.kind != "chatter":
         return None
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(ChatterFolderAccess.folder_id).where(
-                ChatterFolderAccess.chatter_id == actor.id,
-                ChatterFolderAccess.account_id == account_id,
-            )
-        )).all()
-    if not rows:
-        return None
-    return frozenset(r[0] for r in rows)
+    return frozenset(fid for fid, _ in await _folder_grants(actor.id, account_id)) or None
+
+
+async def _folder_grants(chatter_id: str, account_id: str) -> list[tuple[int, str | None]]:
+    async def _load() -> list[tuple[int, str | None]]:
+        async with get_session() as s:
+            return [tuple(r) for r in (await s.execute(
+                select(
+                    ChatterFolderAccess.folder_id,
+                    ChatterFolderAccess.folder_name,
+                ).where(
+                    ChatterFolderAccess.chatter_id == chatter_id,
+                    ChatterFolderAccess.account_id == account_id,
+                )
+            )).all()]
+    return await commit_cache.read(("folder_access", chatter_id, account_id), _load, ("chatter_folder_access",))
+
+
+def _json_rows(*cols, where):
+    return select(func.json_group_array(func.json_array(*cols))).where(where).scalar_subquery()
 
 
 async def load_identity(chatter_id: str) -> "identity_cache.CachedIdentity | None":
+    on = login_sessions.enabled()
+    linked = select(ChatterUser.user_id).where(ChatterUser.chatter_id == chatter_id)
     async with get_session() as s:
-        on = login_sessions.enabled()
         found = (await s.execute(
-            select(Chatter, *([login_sessions.revoked_subquery("chatter", Chatter.id)] if on else []))
-            .where(Chatter.id == chatter_id)
+            select(
+                Chatter,
+                _json_rows(ChatterUser.user_id, where=ChatterUser.chatter_id == chatter_id),
+                _json_rows(UserAccount.user_id, UserAccount.account_id, where=UserAccount.user_id.in_(linked)),
+                _json_rows(ChatterAccountAccess.user_id, ChatterAccountAccess.account_id,
+                           where=ChatterAccountAccess.chatter_id == chatter_id),
+                _json_rows(Employee.user_id, Employee.id, where=Employee.chatter_id == chatter_id),
+                *([login_sessions.revoked_subquery("chatter", Chatter.id)] if on else []),
+            ).where(Chatter.id == chatter_id)
         )).first()
-        row = found[0] if found is not None else None
-        if row is None or not row.is_active:
-            return None
+    if found is None or not found[0].is_active:
+        return None
+    row = found[0]
+    owners, accounts, access, mirrors = map(json.loads, found[1:5])
+    identity = ChatterIdentity(
+        id_=row.id,
+        username=row.username,
+        display_name=row.display_name,
+        color=row.color,
+        owner_user_ids=frozenset(uid for uid, in owners),
+        account_ids=frozenset(_filter_owner_accounts(accounts, _restrictions(access))),
+        mirror_ids=dict(sorted(mirrors, key=lambda m: -m[1])),
+    )
+    return identity_cache.CachedIdentity(identity, row.sessions_valid_after, row.actors_valid_after, row.last_seen_at,
+                                         login_sessions.parse_revoked(found[5]) if on else frozenset())
 
-        owner_rows = (await s.execute(
-            select(ChatterUser.user_id).where(ChatterUser.chatter_id == chatter_id)
-        )).all()
-        owner_ids = {r[0] for r in owner_rows}
 
-        if owner_ids:
-            acct_rows = (await s.execute(
-                select(
-                    UserAccount.user_id,
-                    UserAccount.account_id,
-                ).where(UserAccount.user_id.in_(list(owner_ids)))
-            )).all()
-            restrictions = await _account_restrictions_for(s, chatter_id)
-            account_ids: set[str] = _filter_owner_accounts(
-                [(uid, aid) for uid, aid in acct_rows], restrictions
-            )
-        else:
-            account_ids = set()
+IDENTITY_TABLES = ("chatters", "chatter_users", "user_accounts", "chatter_account_access", "employees", "login_sessions")
 
-        identity = ChatterIdentity(
-            id_=row.id,
-            username=row.username,
-            display_name=row.display_name,
-            color=row.color,
-            owner_user_ids=frozenset(owner_ids),
-            account_ids=frozenset(account_ids),
-        )
-        return identity_cache.CachedIdentity(identity, row.sessions_valid_after, row.actors_valid_after,
-                                             row.last_seen_at,
-                                             login_sessions.parse_revoked(found[1]) if on else frozenset())
+
+async def cached_identity(chatter_id: str, grant_gen: int | None = None) -> "identity_cache.CachedIdentity | None":
+    key = ("chatter_identity", chatter_id, login_sessions.enabled(), grant_gen, identity_cache.generation())
+    return await commit_cache.read(key, lambda: load_identity(chatter_id), IDENTITY_TABLES)
 
 
 LAST_SEEN_TOUCH_S = 300
@@ -248,16 +264,9 @@ LAST_SEEN_TOUCH_S = 300
 
 async def _session_identity(chatter_id: str, issued: int,
                             grant_gen: int | None = None) -> tuple[ChatterIdentity | None, bool]:
-    entry = identity_cache.get(chatter_id)
-    if entry is not None and grant_gen is not None and entry.grant_gen != grant_gen:
-        entry = None
+    entry = await cached_identity(chatter_id, grant_gen)
     if entry is None:
-        gen = identity_cache.generation()
-        entry = await load_identity(chatter_id)
-        if entry is None:
-            return None, False
-        entry.grant_gen = grant_gen
-        identity_cache.store(chatter_id, entry, gen)
+        return None, False
     now = datetime.utcnow()
     verdict = session_verdict(issued, entry.sessions_valid_after, entry.last_seen_at, now,
                               max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S,
@@ -266,15 +275,10 @@ async def _session_identity(chatter_id: str, issued: int,
         return None, True
     if verdict == "touch":
         async with get_session() as s:
-            res = await s.execute(update(Chatter).where(
+            await s.execute(update(Chatter).where(
                 Chatter.id == chatter_id,
                 Chatter.last_seen_at < now - timedelta(seconds=LAST_SEEN_TOUCH_S),
             ).values(last_seen_at=now))
-        if res.rowcount:
-            entry.last_seen_at = now
-        else:
-            # A sign-in or concurrent request bumped last_seen_at since the read: next request re-reads the row.
-            identity_cache.drop(chatter_id)
     return entry.identity, False
 
 
@@ -535,16 +539,7 @@ async def me_folder_access(account_id: str = Query(..., min_length=1)) -> Folder
             status_code=403,
             detail="account not available to you",
         )
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                ChatterFolderAccess.folder_id,
-                ChatterFolderAccess.folder_name,
-            ).where(
-                ChatterFolderAccess.chatter_id == c.id,
-                ChatterFolderAccess.account_id == account_id,
-            )
-        )).all()
+    rows = await _folder_grants(c.id, account_id)
     folders = sorted(
         (FolderAccessDTO(folder_id=fid, folder_name=fname) for fid, fname in rows),
         key=lambda f: ((f.folder_name or "").lower(), f.folder_id),
@@ -601,7 +596,16 @@ def _account_allowed_clause(chatter_id: str, user_id_col, account_id_col):
     )
 
 
+MY_ACCOUNT_TABLES = ("users", "user_accounts", "accounts", "chatters", "chatter_account_access")
+
+
 async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO], datetime | None]:
+    owners, created = await commit_cache.read(("my_owners", c.id, c.owner_user_ids),
+                                              lambda: _load_owners_and_created(c), MY_ACCOUNT_TABLES)
+    return list(owners), created
+
+
+async def _load_owners_and_created(c: "ChatterIdentity") -> tuple[list[OwnerDTO], datetime | None]:
     created_q = select(Chatter.created_at).where(Chatter.id == c.id)
     if not c.owner_user_ids:
         async with get_session() as s:
@@ -654,22 +658,24 @@ async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO],
 async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
     if not c.owner_user_ids:
         return []
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                UserAccount.user_id,
-                UserAccount.account_id,
-                Account.nickname,
-                Account.color,
-                User.username,
-            )
-            .join(User, User.id == UserAccount.user_id)
-            .join(Account, Account.id == UserAccount.account_id, isouter=True)
-            .where(
-                UserAccount.user_id.in_(list(c.owner_user_ids)),
-                _account_allowed_clause(c.id, UserAccount.user_id, UserAccount.account_id),
-            )
-        )).all()
+    async def _load() -> list:
+        async with get_session() as s:
+            return list((await s.execute(
+                select(
+                    UserAccount.user_id,
+                    UserAccount.account_id,
+                    Account.nickname,
+                    Account.color,
+                    User.username,
+                )
+                .join(User, User.id == UserAccount.user_id)
+                .join(Account, Account.id == UserAccount.account_id, isouter=True)
+                .where(
+                    UserAccount.user_id.in_(list(c.owner_user_ids)),
+                    _account_allowed_clause(c.id, UserAccount.user_id, UserAccount.account_id),
+                )
+            )).all())
+    rows = await commit_cache.read(("my_accounts", c.id, c.owner_user_ids), _load, MY_ACCOUNT_TABLES)
     dead = await account_health.dead_session_map()
     off = await account_health.deactivated_ids()
     reports = {a["id"] for a in account_registry.list_accounts() if account_registry.in_reports(a, off, dead)}
@@ -768,7 +774,7 @@ async def chatter_session_middleware(request: Request, call_next):
     if cookie:
         parsed = parse_cookie_issued(cookie)
         if parsed:
-            gen = request.state.chatter_gen = _ACTOR.held_gen() if _ACTOR is not None else None
+            gen = request.state.chatter_gen = await _ACTOR.session_gen() if _ACTOR is not None else None
             identity, expired = await _session_identity(*parsed, gen)
             if identity is not None:
                 await login_sessions.touched("chatter", *parsed, request)

@@ -68,6 +68,18 @@ describe("describe Max", () => {
   });
 });
 
+describe("describe Max, one stored copy", () => {
+  it("another window's edit shows here, and a reload reads it", () => {
+    renderTools({ undescribed: 20000, restage: 0 });
+    window.localStorage.setItem("vaultDescribeLimit", "75");
+    fireEvent(window, new StorageEvent("storage", { key: "vaultDescribeLimit", storageArea: window.localStorage }));
+    expect(max().value).toBe("75");
+    cleanup();
+    renderTools({ undescribed: 20000, restage: 0 });
+    expect(max().value).toBe("75");
+  });
+});
+
 describe("paused collect", () => {
   const plan = { undescribed: 0, restage: 0 };
 

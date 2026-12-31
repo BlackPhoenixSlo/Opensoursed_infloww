@@ -1,16 +1,21 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 
-import { forgetThreadHead } from "@/hooks/useChatMessages";
+import { forgetThreadHead, liveHeadFetched } from "@/hooks/useChatMessages";
 import { shouldPersistKey } from "@/lib/persistPolicy";
 import type { OFMessage } from "@/lib/relay";
 import { sendStash } from "@/lib/sendStash";
 
 export const DEFAULT_INACTIVE_CAP = 24;
 
+const SEED_FAMILY = "messages-local-seed";
+export const OPENED_SEEDS_CAP = 24;
+const openedSeeds = new WeakSet<Query>();
+
 export const INACTIVE_FAMILY_CAPS: Readonly<Record<string, number>> = {
   chats: 48,
   messages: 100,
   "messages-local-seed": 240,
+  "messages-local-seed:opened": OPENED_SEEDS_CAP,
   "of-user": 100,
   "fan-chat-media": 50,
   "chat-pinned": 50,
@@ -34,6 +39,19 @@ export type QueryUsedAt = (q: Query) => number;
 function familyOf(queryKey: readonly unknown[]): string {
   const head = queryKey[0];
   return typeof head === "string" && head ? head : "_other";
+}
+
+function noteSeedUse(type: string, q: Query): void {
+  if (q.queryKey[0] !== SEED_FAMILY) return;
+  if (type === "observerRemoved" && q.state.data) openedSeeds.add(q);
+  else if (type === "updated" && q.getObserversCount() === 0) openedSeeds.delete(q);
+}
+
+function capFamilyOf(q: Query): string {
+  const [head, accountId, fanId] = q.queryKey;
+  const inThread = head === SEED_FAMILY && openedSeeds.has(q)
+    && typeof accountId === "string" && (typeof fanId === "string" || typeof fanId === "number") && liveHeadFetched(accountId, fanId);
+  return inThread ? `${SEED_FAMILY}:opened` : familyOf(q.queryKey);
 }
 
 function hasUnresolvedSend(q: Query): boolean {
@@ -69,7 +87,7 @@ export function pickInactiveEvictions(
   const byFamily = new Map<string, Query[]>();
   for (const q of queries) {
     if (isProtected(q)) continue;
-    const fam = familyOf(q.queryKey);
+    const fam = capFamilyOf(q);
     let list = byFamily.get(fam);
     if (!list) {
       list = [];
@@ -128,6 +146,7 @@ export function attachRqBounds(
       maybeForgetHead(event.query);
       return;
     }
+    noteSeedUse(event.type, event.query);
     if (trimming || queued) return;
     if (event.type !== "observerRemoved" && event.type !== "added" && event.type !== "updated") return;
     queued = true;

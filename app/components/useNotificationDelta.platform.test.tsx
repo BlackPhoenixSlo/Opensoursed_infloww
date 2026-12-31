@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (e: Record<string, unknown>) => void;
-const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, Handler>() }));
+const { handlers, batch } = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), batch: { open: false } }));
 const rows = [{ id: "10", platform: "privacy" }, { id: "30", platform: "onlyfans" }];
 
 vi.mock("@/contexts/ModelGroupContext", () => ({ useActiveModelGroupIds: () => null }));
@@ -18,6 +18,8 @@ vi.mock("@/lib/events", () => ({
     on: (type: string, fn: Handler) => { handlers.set(type, fn); return () => {}; },
     onStateChange: () => () => {},
     isPaused: () => false,
+    inBatch: () => batch.open,
+    onBatchEnd: () => () => {},
   },
 }));
 
@@ -50,7 +52,7 @@ function mount(aid: string, typeKey: NotifTypeKey) {
 }
 
 describe("live money events carry their amount in the Creator's own currency", () => {
-  beforeEach(() => { handlers.clear(); clearNotifHistory(); });
+  beforeEach(() => { batch.open = false; handlers.clear(); clearNotifHistory(); });
 
   it.each([
     ["10", {}, "12.50", undefined, true],
@@ -82,5 +84,29 @@ describe("live money events carry their amount in the Creator's own currency", (
     });
     expect(readNotifHistory()[aid]).toHaveLength(1);
     expect(list()).toHaveLength(1);
+  });
+
+  it("sales inside one SSE batch are in the rail's list at once, newest first, each once", async () => {
+    batch.open = true;
+    const list = mount("30", "purchases");
+    const fan = next++;
+    await sale("30", fan, 5);
+    expect(list()).toHaveLength(1);
+    await sale("30", fan, 7, { notif_id: "same" });
+    await sale("30", fan, 7, { notif_id: "same" });
+    expect(list().map((r) => r.cents)).toEqual([700, 500]);
+  });
+
+  it.each([
+    ["message id first", [{ id: 9001, messageId: 555 }, { id: 9001 }]],
+    ["OF id first", [{ id: 9001 }, { id: 9001, messageId: 555 }]],
+  ])("a tip that names no fan stays one row when it comes twice in one batch: %s", async (_name, frames) => {
+    batch.open = true;
+    const list = mount("30", "tip");
+    for (const over of frames) await fire("toasts", "30", { toasts: [{ type: "tip", text: "sent you a $10.00 tip", ...over }] });
+    expect(list()).toHaveLength(1);
+    await fire("toasts", "30", { toasts: [{ type: "tip", text: "sent you a $10.00 tip", id: 9002 }] });
+    expect(list().map((r) => String(r.id))).toContain("9002");
+    expect(list()).toHaveLength(2);
   });
 });

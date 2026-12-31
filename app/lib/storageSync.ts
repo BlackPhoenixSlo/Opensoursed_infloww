@@ -1,5 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
+import { registerIdentityReset } from "@/lib/identityReset";
+
 type KeyFilter = (key: string) => boolean;
 type Subscriber = { fn: (storageKey?: string | null) => void; match?: KeyFilter };
 
@@ -105,8 +107,11 @@ export function registerStoredCache(drop: () => void): () => void {
 }
 
 export function dropStoredCaches(): void {
+  pendingWrites.clear();
   for (const drop of storedCaches) drop();
 }
+
+registerIdentityReset(dropStoredCaches);
 
 const KEYED_CACHE_MAX = 256;
 

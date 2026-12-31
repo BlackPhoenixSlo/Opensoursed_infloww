@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { relayNow, setRelayOffset } from "@/lib/ageClock";
 import { dispatchDeployNotice } from "@/lib/deployNotice";
 import { failMsg } from "@/lib/threadCache";
 import type { OFMessage } from "@/lib/relay";
@@ -35,6 +36,20 @@ describe("BubbleStatusRow failed send", () => {
     row(failed({ detail: { message: "Cannot send message to this user" } }));
     expect(screen.getByRole("button", { name: /retry/ })).toBeTruthy();
     expect(screen.queryByText("Sending paused")).toBeNull();
+  });
+});
+
+describe("BubbleStatusRow sending mark", () => {
+  afterEach(() => { setRelayOffset(0); vi.useRealTimers(); });
+
+  it.each([["fast", 10 * 60_000], ["slow", -10 * 60_000]])("turns slow after 3 s when the PC clock is %s", (_name, offset) => {
+    vi.useFakeTimers();
+    setRelayOffset(offset);
+    const msg = { id: -1, _tempId: -1, _pending: true, text: "hi", createdAt: new Date(relayNow()).toISOString() } as OFMessage;
+    render(<BubbleStatusRow msg={msg} side="right" scheduled={false} pending failed={false} onRetry={vi.fn()} />);
+    expect(screen.getByRole("img", { name: "sending" })).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(3_100); });
+    expect(screen.getByText("still sending…")).toBeInTheDocument();
   });
 });
 

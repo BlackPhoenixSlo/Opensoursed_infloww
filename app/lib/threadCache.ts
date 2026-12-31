@@ -1,3 +1,4 @@
+import { relayNow } from "@/lib/ageClock";
 import type { FanId } from "@/lib/fanId";
 import { ofPreviewText } from "@/lib/ofRichText";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
@@ -58,32 +59,43 @@ const sameMediaIds = (a: OFMessage, b: OFMessage): boolean => {
 };
 
 export const awaitingEcho = (m: OFMessage) =>
-  m._tempId != null && String(m.id) === String(m._tempId) && !m._queued && (m._failed ? !!m._failedUncertain : !!m._pending);
+  m._tempId != null && String(m.id) === String(m._tempId) && !m._queued && !m._uploading && (m._failed ? !!m._failedUncertain : !!m._pending);
 
-export const sameSend = (a: OFMessage, b: OFMessage) =>
+const sameSend = (a: OFMessage, b: OFMessage) =>
   ofPreviewText(a.text ?? "") === ofPreviewText(b.text ?? "")
   && mediaCountOf(a) === mediaCountOf(b)
   && priceOf(a) === priceOf(b)
   && (a.giphyId ?? "") === (b.giphyId ?? "")
   && sameMediaIds(a, b);
 
-export function absorbEcho(opt: OFMessage, echo: OFMessage): OFMessage {
-  const merged = mergeMedia(opt, echo);
-  return withReply({ ...merged, media: merged.media?.length ? merged.media : opt.media, _echo: echo }, opt);
+const ECHO_EARLY_MS = 60_000;
+const ECHO_LATE_MS = 2 * 60_000;
+
+const inEchoWindow = (bubble: OFMessage, row: OFMessage): boolean => {
+  const at = Date.parse(toUtcIso(row.createdAt));
+  const tooEarly = at < Date.parse(toUtcIso(bubble.createdAt)) - ECHO_EARLY_MS;
+  const tooLate = at > (bubble._uncertainAt ?? Infinity) + ECHO_LATE_MS;
+  return !tooEarly && !tooLate;
+};
+
+export function claimEcho(waiting: readonly OFMessage[], row: OFMessage): OFMessage | undefined {
+  const matches = waiting.filter((m) => awaitingEcho(m) && sameSend(m, row) && inEchoWindow(m, row));
+  return matches.find((m) => !m._failed) ?? matches[0];
 }
 
-export function carryOptimisticMeta(prev: OFMessage, fresh: OFMessage): OFMessage {
-  const merged = mergeMedia(prev, fresh);
-  return withReply({ ...merged, media: merged.media?.length ? merged.media : prev.media, ...(prev._echo && { _echo: prev._echo }) }, prev);
+export function absorbRow(from: OFMessage, row: OFMessage): OFMessage {
+  const merged = mergeMedia(from, row);
+  const was = awaitingEcho(from) ? from : from._was;
+  return withReply({
+    ...merged, media: merged.media?.length ? merged.media : from.media, ...(was && { _echo: row, _was: was }),
+  }, from);
 }
 
 export function insertOutboundEcho(prev: OFMessage[], echo: OFMessage): OFMessage[] {
   if (hasId(prev, echo)) return prev;
-  let i = prev.findIndex((m) => awaitingEcho(m) && !m._failed && sameSend(m, echo));
-  if (i < 0) i = prev.findIndex((m) => awaitingEcho(m) && sameSend(m, echo));
-  if (i < 0) return insertByCreatedAt(prev, echo);
-  const row = absorbEcho(prev[i], echo);
-  return prev.map((m, j) => (j === i ? row : m));
+  const bubble = claimEcho(prev, echo);
+  if (!bubble) return insertByCreatedAt(prev, echo);
+  return prev.map((m) => (m === bubble ? absorbRow(m, echo) : m));
 }
 
 function withReply(row: OFMessage, ...from: (OFMessage | undefined)[]): OFMessage {
@@ -97,17 +109,17 @@ const settled = (m: OFMessage, tempId: number) => m._tempId === tempId && String
 
 export function reconcileMsg(prev: OFMessage[], tempId: number, serverMsg: OFMessage): OFMessage[] {
   const opt = prev.find((m) => m._tempId === tempId);
+  if (!opt) return prev;
   const serverId = String(serverMsg.id);
-  const existingReal = prev.find(
-    (m) => m._tempId !== tempId && String(m.id) === serverId,
-  );
-  const foreign = opt?._echo && String(opt._echo.id) !== serverId ? opt._echo : undefined;
-  const out = existingReal
+  const existingReal = prev.find((m) => m !== opt && String(m.id) === serverId);
+  const twin = existingReal?._was;
+  const foreign = opt._echo && String(opt._echo.id) !== serverId ? opt._echo : undefined;
+  const out = existingReal && !twin
     ? prev
-      .filter((m) => m._tempId !== tempId)
-      .map((m) => (m === existingReal && opt ? withReply(mergeMedia(opt, m), serverMsg, opt) : m))
-    : prev.map((m) => (m._tempId === tempId ? withReply(mergeMedia(m, serverMsg), m) : m));
-  return foreign ? insertMsg(out, foreign) : out;
+      .filter((m) => m !== opt)
+      .map((m) => (m === existingReal ? withReply(mergeMedia(opt, m), serverMsg, opt) : m))
+    : prev.map((m) => (m === opt ? withReply(mergeMedia(m, serverMsg), m) : twin && m === existingReal ? twin : m));
+  return foreign ? insertOutboundEcho(out, foreign) : out;
 }
 
 export function echoSettled(list: OFMessage[] | undefined, tempId: number): boolean {
@@ -121,18 +133,20 @@ const failed = (m: OFMessage, failure?: SendFailure): OFMessage => ({
   _failedReason: failure?.reason,
   _failedMediaIds: failure?.refusedMediaIds,
   _failedUncertain: failure?.uncertain,
+  _uncertainAt: failure?.uncertain && (m._uncertainAt ?? relayNow()),
   _failedPaused: failure?.paused,
   _failedUpdating: failure?.updating,
   _failedConsent: failure?.consent,
 });
 
 export function failMsg(prev: OFMessage[], tempId: number, failure?: SendFailure): OFMessage[] {
-  const taken = failure?.uncertain ? undefined : prev.find((m) => m._echo && settled(m, tempId));
-  if (taken?._echo) {
-    const ours = failed({ ...taken, id: tempId, _echo: undefined }, failure);
-    return insertMsg(prev.map((m) => (m === taken ? ours : m)), taken._echo);
+  const taken = prev.find((m) => m._was && settled(m, tempId));
+  if (!taken?._was || !taken._echo) {
+    return prev.map((m) => (m._tempId === tempId && !settled(m, tempId) ? failed(m, failure) : m));
   }
-  return prev.map((m) => (m._tempId === tempId && !settled(m, tempId) ? failed(m, failure) : m));
+  const ours = failed(taken._was, failure);
+  if (failure?.uncertain) return prev.map((m) => (m === taken ? { ...m, _was: ours } : m));
+  return insertOutboundEcho(prev.map((m) => (m === taken ? ours : m)), taken._echo);
 }
 
 export function setMsgQueued(prev: OFMessage[], tempId: number, queued: boolean): OFMessage[] {

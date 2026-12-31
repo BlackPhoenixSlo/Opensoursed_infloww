@@ -6,9 +6,8 @@ import { memo, useState, type ReactNode } from "react";
 
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useSfw } from "@/hooks/useBlurMode";
-import { useRailSettings } from "@/hooks/useRailSettings";
 import { MP } from "@/lib/messagesPro";
-import { railVisibleOn, surfaceOf, withRailOn } from "@/lib/moneyRailStorage";
+import { railVisibleOn, surfaceOf, useRailSettings, withRailOn } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
 import { useTwoRows } from "./useCreatorTabs";
@@ -23,7 +22,7 @@ const O = MP.ours.WindowHeader;
 
 export function RailSwitch({ inline = false }: { inline?: boolean }) {
   const surface = surfaceOf(usePathname());
-  const { settings, commit } = useRailSettings();
+  const [settings, commit] = useRailSettings();
   const railOn = settings === null || railVisibleOn(settings, surface);
   return (
     <button

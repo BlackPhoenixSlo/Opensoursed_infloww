@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, StickyNote, X } from "lucide-react";
 import { OfRichText } from "@/components/chat/OfRichText";
 import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
+import { usePortalOwner } from "@/hooks/usePopupDismiss";
 import { usePricePlatform } from "@/hooks/usePricePlatform";
 import { useStillLadder } from "@/hooks/useStillLadder";
 import { priceText } from "@/lib/platformCurrency";
@@ -14,19 +15,14 @@ import { mirrorFullSrc, mirrorThumbSrc, proxyImage, proxyMediaThumb } from "@/li
 import type { FanSentScript, VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { progressiveVideoSrc } from "@/lib/vaultVideoSrc";
-import { clampPreviewCoords, OVERLAY_Z, sentBadge, type HoverPreview } from "./scriptsPopoverState";
+import { clampPreviewCoords, OVERLAY_Z, sentBadge, type HoverPreview, type PreviewCoords } from "./scriptsPopoverState";
 
 const PREVIEW_MAX_WIDTH = 480;
 const PREVIEW_EST_HEIGHT = 260;
+const EMPTY_REF: React.RefObject<HTMLElement | null> = { current: null };
 
-function useStopPortalPointerDown(ref: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const stop = (e: PointerEvent) => e.stopPropagation();
-    el.addEventListener("pointerdown", stop);
-    return () => el.removeEventListener("pointerdown", stop);
-  }, [ref]);
+function sameCoords(a: PreviewCoords | null, b: PreviewCoords | null): boolean {
+  return a === b || (a !== null && b !== null && a.top === b.top && a.left === b.left && a.width === b.width);
 }
 
 function PreviewThumb({
@@ -66,13 +62,14 @@ function PreviewThumb({
 }
 
 export function ScriptHoverPreview({
-  preview, accountId, fanSent, now, previewRef, onKeepOpen, onLeave, onOpenMedia,
+  preview, accountId, fanSent, now, previewRef, ownerRef, onKeepOpen, onLeave, onOpenMedia,
 }: {
   preview: HoverPreview;
   accountId: string | null;
   fanSent: FanSentScript | undefined;
   now: number;
   previewRef: React.RefObject<HTMLDivElement | null>;
+  ownerRef?: React.RefObject<HTMLElement | null>;
   onKeepOpen: () => void;
   onLeave: (relatedTarget: EventTarget | null) => void;
   onOpenMedia: (media: readonly VaultMedia[], index: number) => void;
@@ -81,19 +78,40 @@ export function ScriptHoverPreview({
   const platform = usePricePlatform(accountId);
   const [blur] = useBlurMode();
   const blurClass = blurImageClass(blur);
-  const [coords, setCoords] = useState(() =>
+  const [coords, setCoords] = useState<PreviewCoords | null>(() =>
     clampPreviewCoords(
       preview.anchor,
       { width: PREVIEW_MAX_WIDTH, height: PREVIEW_EST_HEIGHT },
       { width: window.innerWidth, height: window.innerHeight },
     ));
-  useStopPortalPointerDown(previewRef);
+  usePortalOwner(previewRef, ownerRef ?? EMPTY_REF, !!ownerRef && coords !== null);
+  const mounted = coords !== null;
   useLayoutEffect(() => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const slot = clampPreviewCoords(
+      preview.anchor,
+      { width: PREVIEW_MAX_WIDTH, height: PREVIEW_EST_HEIGHT },
+      viewport,
+    );
+    if (!slot) {
+      setCoords((prev) => (prev === null ? prev : null));
+      return;
+    }
     const el = previewRef.current;
-    const width = el?.offsetWidth || PREVIEW_MAX_WIDTH;
-    const height = el?.offsetHeight || PREVIEW_EST_HEIGHT;
-    setCoords(clampPreviewCoords(preview.anchor, { width, height }, { width: window.innerWidth, height: window.innerHeight }));
-  }, [preview, previewRef]);
+    if (!el) {
+      setCoords((prev) => (sameCoords(prev, slot) ? prev : slot));
+      return;
+    }
+    el.style.maxWidth = `${slot.width}px`;
+    const measuredW = Math.ceil(el.getBoundingClientRect().width) || el.offsetWidth;
+    const width = measuredW > 0 ? Math.min(measuredW, slot.width) : slot.width;
+    const height = el.offsetHeight || PREVIEW_EST_HEIGHT;
+    const next = clampPreviewCoords(preview.anchor, { width, height }, viewport);
+    if (next) el.style.maxWidth = `${next.width}px`;
+    setCoords((prev) => (sameCoords(prev, next) ? prev : next));
+  }, [preview, previewRef, mounted]);
+
+  if (!coords) return null;
 
   const { pick: t, reply: r, label } = preview.row;
   const sent = fanSent ? sentBadge(fanSent, now, platform) : null;
@@ -104,7 +122,7 @@ export function ScriptHoverPreview({
       role="tooltip"
       aria-label="Script preview"
       data-testid="script-hover-preview"
-      style={{ ...palette, top: coords.top, left: coords.left }}
+      style={{ ...palette, top: coords.top, left: coords.left, maxWidth: coords.width }}
       onMouseEnter={onKeepOpen}
       onMouseLeave={(e) => onLeave(e.relatedTarget)}
       onBlur={(e) => onLeave(e.relatedTarget)}
@@ -155,19 +173,20 @@ export function ScriptHoverPreview({
 }
 
 export function ScriptMediaLightbox({
-  media, index, accountId, onIndex, onClose,
+  media, index, accountId, ownerRef, onIndex, onClose,
 }: {
   media: readonly VaultMedia[];
   index: number;
   accountId: string | null;
+  ownerRef?: React.RefObject<HTMLElement | null>;
   onIndex: (next: number) => void;
   onClose: () => void;
 }) {
   const palette = useInflowwPalette();
   const backdropRef = useRef<HTMLDivElement>(null);
-  useStopPortalPointerDown(backdropRef);
   const count = media.length;
   const m = media[index];
+  usePortalOwner(backdropRef, ownerRef ?? EMPTY_REF, !!ownerRef && !!m);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

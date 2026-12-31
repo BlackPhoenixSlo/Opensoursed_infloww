@@ -4,6 +4,7 @@ import { isValidFanId, type FanId } from "@/lib/fanId";
 
 export const GROUP_HEARTBEAT_TTL_MS = 6000;
 export const GROUP_TAB_KEY_PREFIX = "chatterly:group-tab:";
+// This row never goes stale: its tab is alive while it holds the Web Lock named like the row. MAX so a tab on an older build also reads it as live.
 export const LOCKED_HEARTBEAT = Number.MAX_SAFE_INTEGER;
 
 export interface GroupSlot { accountId: string; fanId: FanId }

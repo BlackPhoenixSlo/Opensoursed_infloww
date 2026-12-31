@@ -91,9 +91,8 @@ async def _owner(user_id: str, issued: int) -> frozenset | None:
 
 
 async def _chatter(chatter_id: str, issued: int) -> frozenset | None:
-    import chatter_identity_cache
     import chatters
-    entry = chatter_identity_cache.get(chatter_id) or await chatters.load_identity(chatter_id)
+    entry = await chatters.cached_identity(chatter_id)
     if entry is None or not _alive(issued, entry.sessions_valid_after, entry.last_seen_at,
                                    chatters.SESSION_INACTIVITY_SECONDS, issued in entry.revoked):
         return None

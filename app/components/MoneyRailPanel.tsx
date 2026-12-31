@@ -13,7 +13,7 @@ import { onMessagesProSurface, type RailSettings, type Surface } from "@/lib/mon
 import { fanInboxGroup } from "@/lib/splitInbox";
 import { Row } from "./MoneyRailRow";
 import { SettingsPanel } from "./MoneyRailSettings";
-import { HEADER_H, ROW_H, railPanelBounds, useRailDock } from "./useRailDock";
+import { HEADER_H, ROW_H, railPanelBounds, useRailDock, useRailInset } from "./useRailDock";
 import { distinctPayers, payerIdOf, useMoneyRailFeed } from "./useMoneyRailFeed";
 
 export function MoneyRailPanel({
@@ -49,11 +49,13 @@ export function MoneyRailPanel({
     return m;
   }, [activeAccounts]);
 
-  if (!mounted || targetAccountIds.length === 0) return null;
-
+  const shown = mounted && targetAccountIds.length > 0;
   const placed = dock.x != null && dock.y != null;
-
   const onMessagesPro = onMessagesProSurface(surface);
+  useRailInset(panelRef, shown && !placed && onMessagesPro);
+
+  if (!shown) return null;
+
   const { edgeGap, maxPanelH, settingsMaxH } = railPanelBounds({
     dockY: placed ? dock.y : null,
     onMessagesPro,

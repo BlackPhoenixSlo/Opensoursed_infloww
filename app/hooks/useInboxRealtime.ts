@@ -4,7 +4,7 @@
 import { accountPlatform, platformRow } from "@/lib/platformTable";
 
 import { useEffect, useMemo, useRef } from "react";
-import { hashKey, notifyManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, notifyManager, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 
 import { invalidateFanvueChat } from "@/components/fanvue-manager/chatRead";
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
@@ -120,11 +120,14 @@ function invalidateAccountSpendRevenue(
   refetchType: "active" | "none" = "active",
 ) {
   void qc.invalidateQueries({ queryKey: ["last-purchases", accountId], refetchType });
-  void qc.invalidateQueries({
-    queryKey: ["fan-spend", accountId],
-    predicate: (q) => String(q.queryKey[2] ?? "").split(",").some((id) => fanIds.has(id)),
-    refetchType,
-  });
+  const queryKey = ["fan-spend", accountId];
+  const holdsFan = (q: Query) => String(q.queryKey[2] ?? "").split(",").some((id) => fanIds.has(id));
+  void qc.invalidateQueries({ queryKey, predicate: holdsFan, refetchType });
+  // TanStack keeps a first read running through an invalidate, so the pre-sale amount would land as fresh.
+  const firstReads = new Set(qc.getQueryCache().findAll({
+    queryKey, fetchStatus: "fetching", predicate: (q) => q.state.data === undefined && holdsFan(q),
+  }));
+  if (firstReads.size) void qc.resetQueries({ queryKey, predicate: (q) => firstReads.has(q) });
 }
 
 type DmKind = "dm.row" | "dm.bubble";

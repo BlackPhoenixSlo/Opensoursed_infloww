@@ -23,6 +23,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 import cell_mode
+import commit_cache
 import events
 import login_sessions
 import login_throttle
@@ -30,7 +31,7 @@ import owner_tokens
 from boot_defer import PROBE_PATHS
 import token_auth
 from account_security import TwoFactorChallenge, password_sign_in
-from agency_scope import agency_account_ids
+from agency_scope import account_ids_json, agency_account_ids
 from db.engine import get_session
 from db.of_writer import immediate_session
 import session_stamps
@@ -485,6 +486,7 @@ class _OwnerSession(NamedTuple):
     username: str
     is_admin: bool
     sessions_valid_after: datetime | None
+    actors_valid_after: datetime | None
     last_seen_at: datetime
     created_at: datetime | None
     db_account_ids: frozenset[str]
@@ -498,11 +500,18 @@ def _owner_account_ids(entry: _OwnerSession) -> frozenset[str]:
     return entry.db_account_ids
 
 
-async def _get_owner_session(user_id: str, issued: int | None = None) -> _OwnerSession | None:
+OWNER_SESSION_TABLES = ("users", "user_accounts", "login_sessions", "agency_copy_missing_owners")
+
+
+async def _get_owner_session(user_id: str, issued: int | None = None, copied: bool = False) -> _OwnerSession | None:
+    key = ("owner_session", user_id, issued, login_sessions.enabled(), copied)
+    return await commit_cache.read(key, lambda: _load_owner_session(user_id, issued, copied),
+                                   OWNER_SESSION_TABLES)
+
+
+async def _load_owner_session(user_id: str, issued: int | None, copied: bool = False) -> _OwnerSession | None:
+    import agency_copy
     all_accounts_sq = select(func.json_group_array(UserAccount.account_id)).scalar_subquery()
-    own_accounts_sq = select(func.json_group_array(UserAccount.account_id)).where(
-        UserAccount.user_id == User.id
-    ).scalar_subquery()
     on = issued is not None and login_sessions.enabled()
     async with get_session() as s:
         row = (await s.execute(
@@ -511,12 +520,13 @@ async def _get_owner_session(user_id: str, issued: int | None = None) -> _OwnerS
                 User.username,
                 User.is_admin,
                 User.sessions_valid_after,
+                User.actors_valid_after,
                 User.last_seen_at,
                 User.created_at,
-                case((User.is_admin.is_(True), all_accounts_sq), else_=own_accounts_sq).label("accounts_json"),
+                case((User.is_admin.is_(True), all_accounts_sq), else_=account_ids_json(User.id)).label("accounts_json"),
                 *([login_sessions.revoked_exists("user", User.id, issued).label("device_revoked")]
                   if on else []),
-            ).where(User.id == user_id)
+            ).where(User.id == user_id, *([agency_copy.owner_listed(User.id)] if copied else []))
         )).first()
     if row is None:
         return None
@@ -526,6 +536,7 @@ async def _get_owner_session(user_id: str, issued: int | None = None) -> _OwnerS
         username=row.username,
         is_admin=bool(row.is_admin),
         sessions_valid_after=row.sessions_valid_after,
+        actors_valid_after=row.actors_valid_after,
         last_seen_at=row.last_seen_at,
         created_at=row.created_at,
         db_account_ids=frozenset(str(a) for a in raw_ids if a is not None),
@@ -591,19 +602,16 @@ async def _apply_impersonation(imp_cookie: str | None, entry: _OwnerSession, now
     return False
 
 
-async def apply_actor(s, claims) -> bool:
-    rows = {r.id: r for r in (await s.execute(select(User).where(User.id.in_({claims.id, claims.eff_id})))).scalars()}
-    real, eff = rows.get(claims.id), rows.get(claims.eff_id)
+async def apply_actor(claims) -> bool:
+    copied = not cell_mode.front()
+    real = await _get_owner_session(claims.id, copied=copied)
+    eff = real if claims.eff_id == claims.id else await _get_owner_session(claims.eff_id, copied=copied)
     if real is None or eff is None or session_stamps.actor_revoked(
             claims.iat_ms, real.sessions_valid_after, real.actors_valid_after):
         return False
-    import agency_copy
-    if not cell_mode.front() and await agency_copy.owner_missing(s, {real.id, eff.id}):
-        return False
-    is_admin = bool(getattr(eff, "is_admin", False))
-    ids = await account_ids_for(s, eff.id, is_admin)
+    ids = _owner_account_ids(eff)
     _request_user.set(AuthedUser(
-        eff.id, eff.username, ids & claims.accounts if cell_mode.front() else ids, is_admin, eff.created_at,
+        eff.id, eff.username, ids if copied else ids & claims.accounts, eff.is_admin, eff.created_at,
     ))
     if claims.ro:
         _impersonation.set(Impersonation(real.id, real.username, eff.id, eff.username))
@@ -654,6 +662,7 @@ async def session_middleware(request: Request, call_next):
     _request_token.set(None)
     if request.url.path in PROBE_PATHS:
         return await call_next(request)
+    request.state.ring_mark_before_identity = events.ring_mark()
     if _ACTOR is not None and (aged := _ACTOR.aged_refusal(request)):
         return aged
     token = owner_tokens.bearer(request.headers.get("authorization"))

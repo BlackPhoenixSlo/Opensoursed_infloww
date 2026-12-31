@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", async (importOriginal) => {
@@ -18,6 +18,7 @@ vi.mock("@/lib/sensitiveWords", async (importOriginal) => ({
   useSensitiveHits: () => [],
 }));
 
+import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { relay, RelayError } from "@/lib/relay";
 import { PriorityMassComposer } from "./PriorityMass";
 
@@ -305,8 +306,9 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
     const onClose = mountAll();
     expect(screen.getByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeChecked();
     expect(screen.queryByLabelText("Message price:")).toBeNull();
-    fireEvent.click(send());
-    fireEvent.click(send());
+    const publish = send();
+    fireEvent.click(publish);
+    fireEvent.click(publish);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask).toHaveBeenCalledWith("Send a priority message from 2 Creators to about 6,300 fans?");
@@ -418,6 +420,8 @@ describe("PriorityMassComposer — all Creators fan-out", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(ask).toHaveBeenCalledWith("Send a priority message from 1 Creator to about 1,300 fans?");
     expect(postedTo()).toEqual(["c1"]);
+    const pick = renderHook(() => useAllModelsInclude());
+    act(() => pick.result.current.includeAll());
   });
 
   it("a retry checks the lost answers before the confirm: a Creator found sent is left out of the total and not POSTed", async () => {

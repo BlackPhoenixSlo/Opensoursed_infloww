@@ -467,7 +467,7 @@ describe("FanListFilters", () => {
     const oweReply = within(chipRow).getByRole("button", { name: "Owe reply 3" });
     expect(within(chipRow).getAllByRole("button").indexOf(oweReply)).toBe(1);
     expect(oweReply).toHaveAttribute("title",
-      "Inflowwww extra — Owe reply\nChats where the fan sent the last message and we haven't replied");
+      "Inflowwww extra — Owe reply\nRead chats where the fan wrote last and we haven't replied. Unread chats are under Unread.");
     expect(oweReply).toHaveAttribute("aria-pressed", "false");
     expect(within(oweReply).getByText("3")).toHaveClass("bg-warn");
 

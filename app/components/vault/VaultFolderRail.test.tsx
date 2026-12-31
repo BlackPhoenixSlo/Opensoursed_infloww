@@ -16,7 +16,7 @@ vi.mock("@/lib/relay", async (orig) => {
 });
 
 import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRail";
-import { loadFolderSort } from "@/components/vault/vaultFolderSort";
+import { loadFolderSort, saveFolderSort } from "@/components/vault/vaultFolderSort";
 
 const AID = "1000001";
 const folder = (id: number, name: string): VaultList => ({ id, name, type: "custom", hasMedia: false });
@@ -102,6 +102,14 @@ describe("VaultFolderRail sort", () => {
     await act(async () => fireEvent.click(screen.getByRole("menuitemradio", { name: "Name" })));
     expect(label()).toBe("Name");
     expect(loadFolderSort(AID).sort).toBe("name");
+  });
+
+  it("a sort saved elsewhere (the OF mirror, a second rail) is the label here, and a reload keeps it", () => {
+    const { label } = setup();
+    act(() => saveFolderSort(AID, { sort: "name", order: "desc" }));
+    expect(label()).toBe("Name");
+    cleanup();
+    expect(setup().label()).toBe("Name");
   });
 
   it("the rail has its cached folder list read again at mount", () => {

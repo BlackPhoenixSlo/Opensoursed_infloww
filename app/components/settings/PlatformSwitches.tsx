@@ -5,7 +5,6 @@ import { useSyncExternalStore } from "react";
 
 import { useTheme } from "@/hooks/useTheme";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
-import { DEFAULT_NOTIF_SETTINGS } from "@/lib/notifSettings";
 import { PLATFORM_NAME, PLATFORMS } from "@/lib/platform";
 import { useOfDisplaySync, writeOfDisplaySync } from "@/lib/ofMirrorTheme";
 import { Section, ToggleRow } from "@/components/settings/SettingsPanel";
@@ -15,10 +14,9 @@ const noSubscribe = () => () => {};
 export default function PlatformSwitches() {
   const sync = useOfDisplaySync();
   const { theme, setTheme } = useTheme();
-  const { settings, update } = useNotificationSettings();
+  const { settings, setPlatform } = useNotificationSettings();
   // localStorage is read in the first render: server markup and hydration show defaults, stored switches right after.
   const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
-  const platforms = hydrated ? settings.platforms : DEFAULT_NOTIF_SETTINGS.platforms;
   return (
     <>
       <p className="mb-4 text-[length:var(--if-fs-sm)] text-[var(--if-fg-3)]">
@@ -45,8 +43,8 @@ export default function PlatformSwitches() {
           <ToggleRow
             key={p}
             title={PLATFORM_NAME[p]}
-            checked={platforms[p]}
-            onChange={(on) => update({ platforms: { ...settings.platforms, [p]: on } })}
+            checked={settings.platforms[p]}
+            onChange={(on) => setPlatform(p, on)}
           />
         ))}
       </Section>

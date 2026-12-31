@@ -49,11 +49,22 @@ describe("snapshotOptions", () => {
     expect(shouldPersistKey(key)).toBe(false);
   });
 
-  it("caps the first chat page at PERSIST_MAX_CHAT_ROWS rows", () => {
+  it("caps the first chat page at PERSIST_MAX_CHAT_ROWS rows and marks only cut pages truncated", () => {
     const qc = new QueryClient();
     qc.setQueryData(["chats", "a"], { pages: [{ rows: Array.from({ length: 80 }, (_, i) => row(i)) }], pageParams: [0] });
-    const data = save(qc, Date.now()).queries[0].state.data as { pages: Array<{ rows: unknown[] }> };
-    expect(data.pages[0].rows).toHaveLength(PERSIST_MAX_CHAT_ROWS);
+    qc.setQueryData(["chats", "b"], { pages: [{ rows: Array.from({ length: PERSIST_MAX_CHAT_ROWS }, (_, i) => row(i)) }], pageParams: [0] });
+    const snap = save(qc, Date.now());
+    const cut = snap.queries.find((q) => q.queryKey[1] === "a")!.state.data as { pages: Array<{ rows: unknown[]; truncated?: boolean }> };
+    const exact = snap.queries.find((q) => q.queryKey[1] === "b")!.state.data as { pages: Array<{ rows: unknown[]; truncated?: boolean }> };
+    expect(cut.pages[0].rows).toHaveLength(PERSIST_MAX_CHAT_ROWS);
+    expect(cut.pages[0].truncated).toBe(true);
+    expect(exact.pages[0].rows).toHaveLength(PERSIST_MAX_CHAT_ROWS);
+    expect(exact.pages[0].truncated).toBeUndefined();
+
+    const again = new QueryClient();
+    again.setQueryData(["chats", "a"], cut);
+    const resaved = save(again, Date.now()).queries[0].state.data as { pages: Array<{ rows: unknown[]; truncated?: boolean }> };
+    expect(resaved.pages[0].truncated).toBe(true);
   });
 
   it("drops a key unused for PER_QUERY_MAX_IDLE_MS", () => {

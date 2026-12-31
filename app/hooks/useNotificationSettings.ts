@@ -1,56 +1,35 @@
 "use client";
 
 
-import { useCallback, useEffect, useState } from "react";
+import { useMemo } from "react";
 
 import {
-  readNotifSettings,
+  readFreshNotifSettings,
+  useStoredNotifSettings,
   writeNotifSettings,
+  type AlertKind,
   type NotifSettings,
   type NotifTypeKey,
   type ProKey,
+  type SoundPref,
 } from "@/lib/notifSettings";
+import type { Platform } from "@/lib/platform";
+
+type Patch = Partial<NotifSettings>;
+
+function update(patch: Patch | ((stored: NotifSettings) => Patch)) {
+  const stored = readFreshNotifSettings();
+  writeNotifSettings({ ...stored, ...(typeof patch === "function" ? patch(stored) : patch) });
+}
+
+const setToast = (key: NotifTypeKey, on: boolean) => update((s) => ({ toast: { ...s.toast, [key]: on } }));
+const setBubble = (key: NotifTypeKey, on: boolean) => update((s) => ({ bubble: { ...s.bubble, [key]: on } }));
+const setPro = (key: ProKey, on: boolean) => update((s) => ({ pro: { ...s.pro, [key]: on } }));
+const setPlatform = (p: Platform, on: boolean) => update((s) => ({ platforms: { ...s.platforms, [p]: on } }));
+const setSound = (kind: AlertKind, pref: Partial<SoundPref>) =>
+  update((s) => ({ sounds: { ...s.sounds, [kind]: { ...s.sounds[kind], ...pref } } }));
 
 export function useNotificationSettings() {
-  const [settings, setSettings] = useState<NotifSettings>(() => readNotifSettings());
-
-  useEffect(() => {
-    function refresh() { setSettings(readNotifSettings()); }
-    function onStorage(e: StorageEvent) {
-      if (e.key === "chatterly:notif-settings:v1") refresh();
-    }
-    window.addEventListener("chatterly:notif-settings", refresh);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("chatterly:notif-settings", refresh);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const update = useCallback((patch: Partial<NotifSettings>) => {
-    // Side effects stay out of setSettings' updater: React runs updaters during render and the event setState'd a sibling.
-    const next = { ...settings, ...patch };
-    setSettings(next);
-    writeNotifSettings(next);
-  }, [settings]);
-
-  const setToast = useCallback((key: NotifTypeKey, on: boolean) => {
-    const next = { ...settings, toast: { ...settings.toast, [key]: on } };
-    setSettings(next);
-    writeNotifSettings(next);
-  }, [settings]);
-
-  const setBubble = useCallback((key: NotifTypeKey, on: boolean) => {
-    const next = { ...settings, bubble: { ...settings.bubble, [key]: on } };
-    setSettings(next);
-    writeNotifSettings(next);
-  }, [settings]);
-
-  const setPro = useCallback((key: ProKey, on: boolean) => {
-    const next = { ...settings, pro: { ...settings.pro, [key]: on } };
-    setSettings(next);
-    writeNotifSettings(next);
-  }, [settings]);
-
-  return { settings, update, setToast, setBubble, setPro };
+  const [settings] = useStoredNotifSettings();
+  return useMemo(() => ({ settings, update, setToast, setBubble, setPro, setPlatform, setSound }), [settings]);
 }

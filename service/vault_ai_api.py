@@ -12,6 +12,7 @@ from sqlalchemy import and_, case, func, literal, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import commit_cache
 import img_wire
 from of_coerce import int_or_none as _int_or_none
 import of_chat_vault_slim
@@ -81,18 +82,30 @@ async def visible_ids(account_id: str, media_ids) -> set[int]:
     allowed = await allowed_folder_ids_for_chatter(account_id)
     if allowed is None or not ids:
         return ids
+    return set(await commit_cache.read(
+        ("visible_ids", account_id, allowed, frozenset(ids)), lambda: _load_visible_ids(account_id, ids, allowed),
+        ("vault_items",)))
+
+
+async def _load_visible_ids(account_id: str, ids: set[int], allowed: frozenset[int]) -> frozenset[int]:
     async with get_session() as s:
-        return {m for (m,) in (await s.execute(
+        return frozenset(m for (m,) in (await s.execute(
             select(VaultItem.media_id).where(
                 VaultItem.account_id == account_id, VaultItem.media_id.in_(ids),
                 vault_mirror.visible_to(allowed))
-        )).all()}
+        )).all())
 
 
 async def is_hidden_vault_media(account_id: str, media_id: int) -> bool:
     allowed = await allowed_folder_ids_for_chatter(account_id)
     if allowed is None:
         return False
+    return await commit_cache.read(
+        ("hidden_media", account_id, allowed, media_id), lambda: _load_hidden(account_id, media_id, allowed),
+        ("vault_items",))
+
+
+async def _load_hidden(account_id: str, media_id: int, allowed: frozenset[int]) -> bool:
     async with get_session() as s:
         return (await s.scalar(select(VaultItem.media_id).where(
             VaultItem.account_id == account_id, VaultItem.media_id == media_id,
@@ -434,16 +447,25 @@ async def collect_status(account_id: str = Query(...)) -> dict[str, Any]:
 async def cache_summary(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     allowed = await allowed_folder_ids_for_chatter(account_id)
-    async with get_session() as s:
-        count = (await s.execute(
-            select(func.count()).select_from(VaultItem)
-            .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None),
-                   vault_mirror.visible_to(allowed)))).scalar_one()
-        last = await vault_runs.latest_manual_run(s, account_id)
-        complete = await vault_runs.full_walk_done(s, account_id)
+    import read_cache_load
+
+    async def _count() -> int:
+        async with get_session() as s:
+            return int((await s.execute(
+                select(func.count()).select_from(VaultItem)
+                .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None),
+                       vault_mirror.visible_to(allowed)))).scalar_one() or 0)
+
+    async def _runs() -> tuple[VaultCacheRun | None, bool]:
+        async with get_session() as s:
+            return await vault_runs.latest_manual_run(s, account_id), await vault_runs.full_walk_done(s, account_id)
+
+    scope = None if allowed is None else frozenset(allowed)
+    count = await read_cache_load.load(("vault_items",), ("vault_summary_count", account_id, scope), _count)
+    last, complete = await read_cache_load.load(("vault_cache_runs",), ("vault_summary_runs", account_id), _runs)
     return {
         "account_id": account_id,
-        "count": int(count or 0),
+        "count": count,
         "complete": complete,
         "running": account_id in vault_runs.manual_running,
         "last_run": None if last is None else {

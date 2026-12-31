@@ -34,9 +34,9 @@ Prove first that a Browserbase login works in time and that its token works thro
 - **Interfaces.** The Backend module contract, Live poller contract and `LoginDriver` protocol as they are.
 - **Schema.** None. Only if `uid` or message ids fail the fit test: one per-Creator alias table like ADR-0088.
 - **Contracts.** Session file: token, user agent, proved uid, slug, minted-at, generation. Read table: method + exact path; the transport refuses anything else unless a proved write method calls it. The Relay's read table and the gate's list are separate (different risks), both fed by the same recipes rows.
-- The Relay map's four answers are the decisions; its no-go list (04.9) stops the Phase.
+- The no-go list in `loyalfans/RECIPES.md` ("No-go list") stops the Phase.
 - `lacks` starts as every Lack and `open_kinds` as empty; `dm_send_ledger` on; `heals_sends_by_time` off; `free_follow` and `adjacent_message_ids` off. `usd_ledger` on and `dm_tip_books_sale` off since ticket 28.
-- Sales (28, `service/loyalfans_revenue.py`): the only source is the creator's receipts list, `POST v2/funds/transactions-history/list`. `subscription`, `message`, `offline_tip` and `lcm` are booked; any other type books nothing and is counted. Chat messages book nothing and no receipt is tied to a message. Amounts are USD by the site's own terms. Only receipts from the Creator's first link (`meta.json` `created_at`) on are booked.
+- Sales (28, `service/loyalfans_revenue.py`): the only source is the creator's receipts list, `POST v2/funds/transactions-history/list`. The booked kinds are listed in `docs/spec/loyalfans/notes/28-sale-kinds.md`; any other type books nothing and is counted. Chat messages book nothing and no receipt is tied to a message. Amounts are USD by the site's own terms. Only receipts from the Creator's first link (`meta.json` `created_at`) on are booked.
 - Backend module, registration, login driver, app row, Verdict row and Lift table land in one change after the Shim reads are proved. Before that the Shim runs from the rig capture through a bootstrap script.
 - Send: ownership and grant → recipient bound to the stored thread → durable claim holding operation, recipient, body and our `request_id` → tripwire → one POST with our own `request_id` → confirmed by the server's message id, or by exactly one own row carrying our `request_id`; else uncertain. A body with a price, media or paid field is refused; no 401, redirect or retry repeats the POST.
 - Background thread reads stay, with no mark-unread after them: mark-unread tells the fan "seen" (measured, `loyalfans/RECIPES.md`). The cost, the creator's own unread mark on the site, is accepted; the owner may overturn it, so the poller reads threads in one function only.
@@ -76,7 +76,7 @@ Phase 01's sitting: both accounts proved. Nothing else: a stalled Mirror does no
 - ASSUMPTION: `request_id` comes back on the stored message (bundle shows the field, no answer seen). If not, a lost send answer always ends uncertain.
 
 ## Review
-Reviewer: codex (blind call, then draft call) + six-hats, 2026-12-25. Ticket numbers as in `.scratch/loyalfans/map.md`.
+Reviewer: codex (blind call, then draft call) + six-hats, 2026-12-25. Numbers in brackets are build tickets, all done except 28 (`docs/spec/loyalfans/notes/28-sale-kinds.md`); notes removed 2026-12-30.
 
 - accept: free actions had no fixed target → sandbox fan's uid only, one named call at a time, never paid, mass or broadcast (14).
 - accept: a send could repeat on 401, redirect or a second submit → durable claim with the operation, no repeat (19).
@@ -89,4 +89,4 @@ Reviewer: codex (blind call, then draft call) + six-hats, 2026-12-25. Ticket num
 - accept: Dockerfile copies and image import proof (22).
 - accept: "automations once" clashed with "no automation" → handed on once, none runs (18).
 - accept: money row too thin → per-row currency and amount, gross and net, holds, reversals, history, owner's OK per amount (28).
-- partial: lift needs a merged main sha, so branch work cannot finish it: 25, 26 and 28 stay parked on the owner's word.
+- partial: lift needs a merged main sha, so branch work cannot finish it: 25, 26 and 28 are merged; 28 stays open only for the kinds waiting for a first real receipt (`docs/spec/loyalfans/notes/28-sale-kinds.md`).

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import cell_mode
+import commit_cache
 import split_inbox
 from auth import assert_account_owned
 from chatters import assert_owner
@@ -129,8 +130,12 @@ class SplitInboxBatch:
 async def get_split_inbox(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     generation = split_inbox.generation(account_id)
-    async with get_session() as s:
-        (cfg, inherited), = (await split_inbox.resolve(s, [account_id])).values()
+
+    async def _load() -> tuple[dict[str, Any], bool]:
+        async with get_session() as s:
+            return (await split_inbox.resolve(s, [account_id]))[account_id]
+    cfg, inherited = await commit_cache.read(("split_inbox", account_id), _load,
+                                             ("account_ai_config", "user_accounts", "user_settings"))
     config = split_inbox.heal(account_id, cfg, since=generation, inherited=inherited)
     return _split_view(account_id, config, split_inbox.acting_chatter_id())
 

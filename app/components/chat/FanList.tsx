@@ -61,7 +61,7 @@ import { relayNow } from "@/lib/ageClock";
 import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
 import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
 import { FAN_ROW_AVATAR_CSS_PX, proxyImage, thumbWidth } from "@/lib/mediaUrl";
-import { type FanId, lastMessageFromFan } from "@/lib/fanId";
+import { type FanId, lastMessageFromFan, sameUserId } from "@/lib/fanId";
 import { isUnreadChat, owesReply } from "@/lib/chatUnread";
 import { platformHonours } from "@/lib/chatFilters";
 import { mergeOwed } from "./fanListOwe";
@@ -78,6 +78,7 @@ import { aiRepliesShown, fanListModeReducer, initialFanListMode } from "./fanLis
 import { FanListHeader } from "./FanListHeader";
 import { FanListEmpty, FanListSkeleton, LoadMoreConversations, ShowMoreRows } from "./FanListStates";
 import { FanRow, fanNameOf } from "./FanRow";
+import { orderHoldView } from "./fanListOrderHold";
 import {
   initialPaging, pagingReducer, pagingView,
 } from "./fanListPaging";
@@ -85,6 +86,7 @@ import { attentionCount, chipCountsWithUnreadView, sortFanRows, sortModeFor } fr
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
+import { useFanListOrderHold } from "./useFanListOrderHold";
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
 import { inboxPicks, oweTotal, tabTotals } from "./inboxBadges";
@@ -108,7 +110,9 @@ function autofillDue(
   a: { hasMore: boolean; fillExhausted: boolean; failed: boolean; pagesLoaded: number; visibleRows: number },
 ): boolean {
   if (!a.hasMore || a.fillExhausted || a.failed || !mayAutoPage(a)) return false;
-  return !!scroller && scroller.offsetParent !== null && scroller.clientHeight > 0 && scroller.scrollHeight <= scroller.clientHeight + 80;
+  if (!scroller || scroller.offsetParent === null || scroller.clientHeight === 0) return false;
+  const railRoom = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+  return scroller.scrollHeight - railRoom <= scroller.clientHeight + 80;
 }
 
 // The search box is sent as OF's `query` once typing pauses this long: each
@@ -117,6 +121,8 @@ function autofillDue(
 // tag pickers and the in-thread search debounce.
 export const SEARCH_DEBOUNCE_MS = 250;
 export const CREATOR_UNKNOWN_LINE = "This Creator is disconnected. Reconnect it on the Creators page.";
+const OWE_REPLY_EMPTY = "No read chats awaiting reply. Unread chats are under Unread.";
+const OWE_REPLY_EMPTY_SO_FAR = "No read chats awaiting reply so far. Unread chats are under Unread.";
 
 if (typeof window !== "undefined" && !(window as unknown as { __chatlistBuildLogged?: boolean }).__chatlistBuildLogged) {
   console.info("[ChatList] build chats-scroll-cap-v6 (rt-row-bubble) loaded");
@@ -252,6 +258,8 @@ export function FanList({
   // scrolls (nearest edge) the first time it renders, then never again for
   // that selection, so the list doesn't jump on every render.
   const scrolledSelectionRef = useRef<string | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const PREFETCH_DWELL_MS = 120;
   const prefetchMessages = useCallback((aid: string, fid: FanId) => {
     if (!aid || !fid) return;
@@ -276,6 +284,8 @@ export function FanList({
   const scheduleRowPrefetch = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
     preloadChatSurface();
     if (prefetchTimerRef.current != null) window.clearTimeout(prefetchTimerRef.current);
+    prefetchTimerRef.current = null;
+    if (selectedRef.current?.accountId === aid && sameUserId(selectedRef.current.fanId, fid)) return;
     prefetchTimerRef.current = window.setTimeout(() => {
       prefetchTimerRef.current = null;
       prefetchRowNow(aid, fid, trigger);
@@ -291,8 +301,6 @@ export function FanList({
   // scrolledSelectionRef keeps it to one scroll per selection.
   // Stable (it reads the selection through a ref), so a memoized row is not
   // re-rendered for a selection that is not its own.
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
   const revealSelectedRow = useCallback((el: HTMLButtonElement | null) => {
     const sel = selectedRef.current;
     if (!el || !sel) return;
@@ -394,7 +402,7 @@ export function FanList({
   );
   // Owe reply and a group narrow the loaded rows client-side, so each pages
   // on until OWE_REPLY_TARGET rows match, OWE_REPLY_SCAN_CAP rows are
-  // scanned, the remaining Creators are exhausted, or the query errors.
+  // scanned, the remaining Creators are exhausted, or automatic reads are blocked.
   const fillActive = oweReplyActive || inbox.inGroup != null;
   const scanCapped = q.scanned >= OWE_REPLY_SCAN_CAP ||
     (q.pages?.length ?? 0) >= Math.ceil(OWE_REPLY_SCAN_CAP / CHATS_PAGE);
@@ -403,7 +411,7 @@ export function FanList({
     const live = new Set(allRows);
     return rows.filter((c) => live.has(c)).length;
   }, [oweReplyActive, allRows, rows]);
-  const fillDone = !fillActive || liveOwed >= OWE_REPLY_TARGET || scanCapped || !q.hasMore || q.isError;
+  const fillDone = !fillActive || liveOwed >= OWE_REPLY_TARGET || scanCapped || !q.hasMore || q.autoReadBlocked;
   // The fill has finished its bounded walk: no other loader pages past it.
   const fillExhausted = fillActive && fillDone;
   // A group still filling is not an empty group.
@@ -597,6 +605,13 @@ export function FanList({
     () => sortFanRows(displayRows, sortMode, { spendOf: spendSortDep ?? ZERO_SPEND, isOwed: isUnresponded }),
     [displayRows, sortMode, spendSortDep, isUnresponded],
   );
+  const inboxPickKey = inbox.models.map((m) => `${m.accountId}:${m.pick ?? ""}`).join(",");
+  const holdView = orderHoldView({ pagingView: view, sortMode, aiReplies, hidden, inboxPickKey });
+  const rowKey = useCallback(
+    (c: OFChatItem) => `${chatAccountOf(c, singleAcctId) ?? ""}:${c.withUser.id}`,
+    [singleAcctId],
+  );
+  const { shownRows, onPointerMove, onPointerLeave, onPointerDown } = useFanListOrderHold(sortedDisplayRows, holdView, rowKey);
 
   // Per-fan profile cache, keyed "<accountId>:<fanId>". `enrichWithUsers`
   // writes each fan's {name, username, avatar, customNickname} to
@@ -620,32 +635,32 @@ export function FanList({
 
   const rowAccountSig = useMemo(() => {
     const set = new Set<string>();
-    for (const r of sortedDisplayRows) {
+    for (const r of shownRows) {
       const aid = chatAccountOf(r, singleAcctId);
       if (aid) set.add(aid);
     }
     return Array.from(set).sort().join(",");
-  }, [sortedDisplayRows, singleAcctId]);
+  }, [shownRows, singleAcctId]);
   const rowAccountIds = useMemo(() => (rowAccountSig ? rowAccountSig.split(",") : []), [rowAccountSig]);
   visibleRowsRef.current = sortedDisplayRows.length;
-  // Warm the top unread threads in the order on screen (sort mode). A spend sort re-orders as spend and activity land: warm the
+  // Warm the top unread threads in the live sort order, not a held one. A spend sort re-orders as spend and activity land: warm the
   // order once both have landed, not each step on the way (a refetch does not
   // hold it again; new Fans' spend does).
   const sortLoaded = sortMode === "recent" || sortMode === "oldest" || (spendLoaded && activityLoaded);
   const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
   useUnreadMessagesPrefetch(prefetchRows, !hidden && !aiReplies && q.fetchedLive && sortLoaded);
-  useEffect(() => { if (sortedRowsRef && !aiReplies) sortedRowsRef.current = sortedDisplayRows; });
+  useEffect(() => { if (sortedRowsRef && !aiReplies) sortedRowsRef.current = shownRows; });
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
-  const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
+  const renderedRows = shownRows.length > paging.renderCap ? shownRows.slice(0, paging.renderCap) : shownRows;
   useIdleChunkPreload(renderedRows.length > 0);
   const folderPicker = useLazyModule(folderPickerMod, pickerOpen);
-  const hiddenRows = sortedDisplayRows.length - renderedRows.length;
+  const hiddenRows = shownRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
   hiddenRowsRef.current = hiddenRows;
   // The picks still on screen: a pick that left the list is not acted on.
   const pickedRows = useMemo(
-    () => (picks ? sortedDisplayRows.filter((c) => picks.has(chatRowKey(c))) : []),
-    [picks, sortedDisplayRows],
+    () => (picks ? shownRows.filter((c) => picks.has(chatRowKey(c))) : []),
+    [picks, shownRows],
   );
 
   // "Mark all as read" acts on the chosen group's loaded chats, or on every
@@ -779,13 +794,13 @@ export function FanList({
     const scroller = sentinelRef.current?.parentElement;
     const id = requestAnimationFrame(() => {
       const due = autofillDue(scroller, {
-        hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current,
+        hasMore: q.hasMore, fillExhausted, failed: q.autoReadBlocked, pagesLoaded, visibleRows: visibleRowsRef.current,
       });
       if (needAutofillCheck && due) loadMoreRef.current("autofill");
       else if (needSettleCheck && !due) setFirstWalkSettled(true);
     });
     return () => cancelAnimationFrame(id);
-  }, [aiReplies, needAutofillCheck, needSettleCheck, rows.length, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
+  }, [aiReplies, needAutofillCheck, needSettleCheck, rows.length, q.hasMore, q.autoReadBlocked, fillExhausted, pagesLoaded]);
 
   // The rows' time column is measured from this render, to the minute: the
   // column and the badges read no finer, and a clock that moved every render
@@ -840,13 +855,6 @@ export function FanList({
   useInboxCreatorOutcomes(q.loadKey, creators, firstFetching);
   const togglePick = useCallback((c: OFChatItem) => dispatchMode({ type: "togglePick", key: chatRowKey(c) }), []);
 
-  // "Load more conversations" ends the list while more chats exist and
-  // nothing is loading: one click, one page, past the automatic budget too.
-  // Owe reply keeps its own scan line.
-  const loadMoreClick =
-    oweReplyActive || q.isFetchingMore || (q.isFetching && rows.length > 0) || !q.hasMore
-      ? null
-      : () => void loadMore("loadmore");
   // Rows stay on screen: a refused deep page or a busy OnlyFans is a line under them, not the error banner.
   const scopePlatform = scopePlatforms.length === 1 ? scopePlatforms[0] : null;
   // A no-data refetch resets isError and error, so the last settled outcome decides or each retry flickers back to the skeleton.
@@ -859,11 +867,18 @@ export function FanList({
   const scopeDown = views.length > 0 && views.every((v) => v.down || anyDown.has(downKey(accountById.get(v.id)?.platform, v.id)));
   const groupsFailHeld = useHeldFor(inbox.failed.size > 0, 2000);
   const listState = inboxListState({
-    rows: rows.length, readFailed, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
+    rows: renderedRows.length, readFailed, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
     fetched: q.isFetched, fetching: q.isFetching, fetchedLive: q.fetchedLive, fromSeed: isFromSeed,
     groupFilling, groupsFailed: inbox.failed.size, groupsPending: inbox.pending.size,
     waits: { grey: greyCreators.length, loading: loadingCreators.length, cellDown: cellDownIds.length },
   });
+  // "Load more conversations" ends the list while more chats exist and
+  // nothing is loading: one click, one page, past the automatic budget too.
+  // Owe reply keeps its own scan line.
+  const loadMoreClick =
+    oweReplyActive || q.isFetchingMore || (q.isFetching && (rows.length > 0 || listState === "skeleton")) || !q.hasMore
+      ? null
+      : () => void loadMore("loadmore");
   useModelSwitchSettle(
     singleAcctId, singleAcctId ? modelSwitchState(singleAcctId, renderedRows.map((c) => c.__accountId), listState, q.isError) : "loading",
     hidden, q.error as Error | null,
@@ -930,9 +945,9 @@ export function FanList({
         {!aiReplies && picks && bulkBarUi && (
           <bulkBarUi.FanListBulkBar
             picked={pickedRows}
-            shownCount={sortedDisplayRows.length}
+            shownCount={shownRows.length}
             listsAccountId={scopePlatforms.some((p) => can(p, "filter_folders")) ? singleAcctId : null}
-            onSelectAll={() => dispatchMode({ type: "setPicks", keys: sortedDisplayRows.map(chatRowKey) })}
+            onSelectAll={() => dispatchMode({ type: "setPicks", keys: shownRows.map(chatRowKey) })}
             onPickOnly={(rows) => dispatchMode({ type: "setPicks", keys: rows.map(chatRowKey) })}
             onDone={() => dispatchMode({ type: "selectDone" })}
             markChatsRead={markChatsRead}
@@ -957,8 +972,11 @@ export function FanList({
 
       <div
         hidden={aiReplies}
+        onPointerMove={onPointerMove}
+        onPointerLeave={onPointerLeave}
+        onPointerDown={onPointerDown}
         className={cn(
-          "flex-1 min-h-0 overflow-y-auto overscroll-y-contain transition-opacity",
+          "flex-1 min-h-0 overflow-y-auto overscroll-y-contain transition-opacity pb-(--rail-h) scroll-pb-(--rail-h)",
           aiReplies && "hidden",
           q.isFetching && q.isPlaceholderData && "opacity-60",
         )}
@@ -991,11 +1009,17 @@ export function FanList({
           <p role="status" className="p-4 text-xs text-fg-dim">Loading inbox groups…</p>
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
-        {listState === "empty" && <FanListEmpty owner={hidden ? undefined : greyOwner} unanswered={failed.size > 0} />}
+        {listState === "empty" && (
+          <FanListEmpty
+            text={!oweReplyActive || query ? undefined : q.hasMore ? OWE_REPLY_EMPTY_SO_FAR : OWE_REPLY_EMPTY}
+            owner={hidden ? undefined : greyOwner}
+            unanswered={failed.size > 0}
+          />
+        )}
         {listState === "skeleton" && <FanListSkeleton />}
         {renderedRows.map((c) => {
           const accountId = chatAccountOf(c, singleAcctId) ?? "";
-          const key = `${accountId}:${c.withUser.id}`;
+          const key = rowKey(c);
           const spend = spendMap.get(key);
           return (
             <FanRow
@@ -1017,7 +1041,7 @@ export function FanList({
               ppvHighestCents={spend?.ppv?.highestCents}
               ppvLowestCents={spend?.ppv?.lowestCents}
               inboxGroup={fanInboxGroup(c.withUser.id, inbox.configOf(accountId))}
-              selected={selected?.accountId === accountId && selected?.fanId === c.withUser.id}
+              selected={selected?.accountId === accountId && sameUserId(selected.fanId, c.withUser.id)}
               oweDot={showOweDots && lastMessageFromFan(c, accountId)}
               account={scope.kind === "all"
                 ? accountChips.get(accountId) ?? { color: "#666", name: accountId }
@@ -1062,11 +1086,9 @@ export function FanList({
                       scanned {oweReplyScanned} · {oweReplyMatches} owed · keep scanning
                     </button>
                   )
-                  : oweReplyMatches === 0
-                    ? `No replies needed in last ${oweReplyScanned} chats.`
-                    : !q.hasMore
-                      ? `${oweReplyMatches} owed · scanned all ${oweReplyScanned}`
-                      : "")
+                  : oweReplyMatches > 0 && !q.hasMore
+                    ? `${oweReplyMatches} owed · scanned all ${oweReplyScanned}`
+                    : "")
             : q.isFetchingMore
               ? "Loading more…"
               : q.isFetching && rows.length > 0

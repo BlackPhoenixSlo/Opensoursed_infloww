@@ -83,22 +83,15 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useVaultBrowse } from "@/components/vault/VaultBrowseMemory";
 import { hiddenByFilter } from "@/components/vault/vaultBrowseReducer";
 import { copyPlatformName } from "@/lib/platform";
+import { createStoredValue } from "@/lib/storageSync";
 
 export const VAULT_PANES_CLASS =
   "flex flex-col md:flex-row items-stretch rounded-xl border border-border overflow-hidden h-[70vh] md:h-[74vh]";
 export const VAULT_GRID_CLASS = "p-3 flex-1 min-h-0 overflow-y-auto";
 export const FOLDER_LOADING = "The folder list is still loading";
-const VAULT_VIEW_KEY = "vaultView";
 const scopeOff = (reason: string): DlGate => ({ reason, desktopOnly: false, queues: false });
 
-function readVaultView(): VaultViewMode {
-  if (typeof window === "undefined") return "grid";
-  try {
-    return window.localStorage.getItem(VAULT_VIEW_KEY) === "table" ? "table" : "grid";
-  } catch {
-    return "grid";
-  }
-}
+const vaultView = createStoredValue<VaultViewMode>("vaultView", "vault-view", "grid", (raw) => (raw === "table" ? "table" : "grid"), (v) => v);
 
 export const ofSearchCopy = (platform: string) => ({
   searching: `Searching ${platform}…`,
@@ -147,13 +140,7 @@ export default function VaultManagePanel({ toolsOpen }: { toolsOpen: boolean }) 
     pending={standard.data?.pending ?? 0} syncing={standard.syncing}
     error={standard.isError || standard.syncError} onSelect={selectStandard} onRefresh={standard.refresh} />;
   const selectedIds = useMemo(() => new Set(selected.keys()), [selected]);
-  const [view, setViewState] = useState<VaultViewMode>(readVaultView);
-  const setView = useCallback((next: VaultViewMode) => {
-    setViewState(next);
-    try {
-      window.localStorage.setItem(VAULT_VIEW_KEY, next);
-    } catch {}
-  }, []);
+  const [view, setView] = vaultView.use();
   const [sort, setSort] = useState<MediaSort>("newest");
   const [searchRaw, setSearchRaw] = useState(query);
   const [preview, setPreview] = useState<Tile | null>(null);

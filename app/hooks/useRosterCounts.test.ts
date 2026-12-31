@@ -1,5 +1,5 @@
 import type { Merged } from "@/lib/relayParts";
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,11 +17,12 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 import * as cellFlag from "@/lib/cellFlag";
 import * as cellMap from "@/lib/cellMap";
 import { eventBus } from "@/lib/events";
+import { installFrameNotify } from "@/lib/frameNotify";
 import { inlineKey, resetInline, seedInline } from "@/lib/inlineBoot";
 import { relay, RelayError } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
-import { dispatchRosterBumps, ROSTER_BUMPS_KEY } from "@/hooks/useRosterBumps";
+import { dispatchRosterBumps, ROSTER_BUMPS_KEY, useRosterBumps } from "@/hooks/useRosterBumps";
 import { parseBump, pendingCount } from "@/hooks/rosterBumps";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import {
@@ -163,6 +164,27 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     await act(async () => {});
     expect(read.result.current.b?.unread).toBe(1);
     expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "b")).toBe(1);
+  });
+
+  it("+1s inside an SSE burst are in the one cached copy at once, and the badge paints once", async () => {
+    vi.useFakeTimers();
+    const uninstall = installFrameNotify();
+    onTestFinished(() => { uninstall(); vi.useRealTimers(); });
+    const qc = qcOf();
+    let renders = 0;
+    const bumps = renderHook(() => { renders += 1; return useRosterBumps(); }, { wrapper: wrap(qc) });
+    renders = 0;
+    const counts: number[] = [];
+    act(() => eventBus.runBatch(() => {
+      for (let i = 1; i <= 30; i++) {
+        dispatchRosterBumps(qc, parseBump({ fan_id: String(i), message_id: String(i) }, "a", i)!);
+        counts.push(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "a"));
+      }
+    }));
+    expect(counts).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    expect(pendingCount(bumps.result.current, "a")).toBe(30);
+    expect(renders).toBe(1);
   });
 
   it("a bust's count covers the +1s received before it started, in the same paint", async () => {

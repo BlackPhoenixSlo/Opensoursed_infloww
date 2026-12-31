@@ -1,4 +1,5 @@
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
+import { relayNow } from "@/lib/ageClock";
 import { fmtAgo } from "@/lib/format";
 import type { OFMessage } from "@/lib/relayTypes";
 import { ofPlainText } from "@/lib/ofRichText";
@@ -66,7 +67,7 @@ export function priorSendLabel(prior: Pick<PriorSend, "status">): string {
   return "Sent";
 }
 
-export function priorSendMeta(prior: PriorSend, now = Date.now()): string {
+export function priorSendMeta(prior: PriorSend, now = relayNow()): string {
   return [fmtAgo(prior.at, now), prior.by && `by ${prior.by}`].filter(Boolean).join(" ");
 }
 

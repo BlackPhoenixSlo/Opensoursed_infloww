@@ -5,11 +5,11 @@ import { Fragment, type ReactNode } from "react";
 
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { ALERT_SOUNDS, isAlertSoundId, playAlertSound } from "@/lib/alertSounds";
-import { ALERT_KINDS, NOTIF_TYPES, PRO_KEYS, type ProKey, type SoundPref } from "@/lib/notifSettings";
+import { ALERT_KINDS, NOTIF_TYPES, PRO_KEYS, type ProKey } from "@/lib/notifSettings";
 import { OsPingSettings } from "./OsPingSettings";
 
 export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
-  const { settings, setToast, setBubble, setPro, update } = useNotificationSettings();
+  const { settings, setToast, setBubble, setPro, setSound, update } = useNotificationSettings();
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="border-b border-border p-2.5 bg-bg-elev-1/30">
@@ -69,15 +69,13 @@ export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
           <span className="col-span-3 text-fg-dim">Sounds</span>
           {ALERT_KINDS.map((k) => {
             const pref = settings.sounds[k.key];
-            const set = (patch: Partial<SoundPref>) =>
-              update({ sounds: { ...settings.sounds, [k.key]: { ...pref, ...patch } } });
             return (
               <Fragment key={k.key}>
                 <label className="flex items-center gap-1.5 text-fg cursor-pointer">
                   <input
                     type="checkbox"
                     checked={pref.on}
-                    onChange={(e) => set({ on: e.target.checked })}
+                    onChange={(e) => setSound(k.key, { on: e.target.checked })}
                     // The master toggle mutes the sale sound; the reminder ignores it.
                     disabled={k.key === "sale" && !settings.enabled}
                   />
@@ -88,7 +86,7 @@ export function NotifSettingsPane({ agency }: { agency?: ReactNode }) {
                   value={pref.sound}
                   onChange={(e) => {
                     if (!isAlertSoundId(e.target.value)) return;
-                    set({ sound: e.target.value });
+                    setSound(k.key, { sound: e.target.value });
                     playAlertSound(e.target.value);
                   }}
                   className="bg-panel border border-border rounded px-1 py-0.5 text-[11px] text-fg"

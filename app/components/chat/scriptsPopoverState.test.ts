@@ -402,11 +402,39 @@ describe("sequencesOnly", () => {
 
 describe("clampPreviewCoords", () => {
   const size = { width: 480, height: 220 };
-  it.each<[string, { top: number; left: number; right: number; bottom: number }, { width: number; height: number }, { top: number; left: number }]>([
-    ["right of the card when it fits", { top: 100, left: 100, right: 400, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 408 }],
-    ["left of the card when right overflows", { top: 100, left: 600, right: 1000, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 112 }],
-    ["clamped inside the viewport when neither side fits", { top: 750, left: 200, right: 700, bottom: 790 }, { width: 800, height: 800 }, { top: 572, left: 200 }],
+  it.each<[string, { top: number; left: number; right: number; bottom: number }, { width: number; height: number }, { top: number; left: number; width: number } | null]>([
+    ["right of the card when it fits", { top: 100, left: 100, right: 400, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 408, width: 480 }],
+    ["left of the card when right overflows", { top: 100, left: 600, right: 1000, bottom: 160 }, { width: 1200, height: 800 }, { top: 100, left: 112, width: 480 }],
+    ["narrow on the right when full width overflows both sides but right has >= 320 px", { top: 100, left: 277, right: 1127, bottom: 160 }, { width: 1536, height: 864 }, { top: 100, left: 1135, width: 393 }],
+    ["narrow on the left when left has more room and >= 320 px", { top: 100, left: 387, right: 1237, bottom: 160 }, { width: 1366, height: 768 }, { top: 100, left: 8, width: 371 }],
+    ["top stays clamped inside the viewport", { top: 750, left: 100, right: 400, bottom: 790 }, { width: 1200, height: 800 }, { top: 572, left: 408, width: 480 }],
+    ["null when neither side has 320 px (200..700 in 800)", { top: 750, left: 200, right: 700, bottom: 790 }, { width: 800, height: 800 }, null],
+    ["null on 1280 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1280, height: 720 }, null],
+    ["null on 1366 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1366, height: 768 }, null],
+    ["null on 1440 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1440, height: 900 }, null],
   ])("%s", (_, anchor, viewport, want) => expect(clampPreviewCoords(anchor, size, viewport)).toEqual(want));
+
+  it.each<[string, { top: number; left: number; right: number; bottom: number }, { width: number; height: number }]>([
+    ["800 tight", { top: 100, left: 200, right: 700, bottom: 160 }, { width: 800, height: 800 }],
+    ["1280 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1280, height: 720 }],
+    ["1366 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1366, height: 768 }],
+    ["1440 Tag card", { top: 100, left: 257, right: 1107, bottom: 160 }, { width: 1440, height: 900 }],
+    ["1440 Sequence card", { top: 100, left: 273, right: 1091, bottom: 160 }, { width: 1440, height: 900 }],
+    ["1536 Tag card", { top: 100, left: 277, right: 1127, bottom: 160 }, { width: 1536, height: 864 }],
+    ["1920 Tag card", { top: 100, left: 661, right: 1511, bottom: 160 }, { width: 1920, height: 1080 }],
+    ["left narrow boundary 320", { top: 100, left: 336, right: 1000, bottom: 160 }, { width: 1100, height: 800 }],
+    ["left narrow boundary 319", { top: 100, left: 335, right: 1000, bottom: 160 }, { width: 1100, height: 800 }],
+    ["right narrow boundary 320", { top: 100, left: 100, right: 764, bottom: 160 }, { width: 1100, height: 800 }],
+    ["right narrow boundary 319", { top: 100, left: 100, right: 765, bottom: 160 }, { width: 1100, height: 800 }],
+  ])("never overlaps the anchor (%s)", (_, anchor, viewport) => {
+    const got = clampPreviewCoords(anchor, size, viewport);
+    if (got === null) return;
+    const rightOfAnchor = got.left >= anchor.right + 8;
+    const leftOfAnchor = got.left + got.width <= anchor.left - 8;
+    expect(rightOfAnchor || leftOfAnchor).toBe(true);
+    expect(got.left).toBeGreaterThanOrEqual(8);
+    expect(got.left + got.width).toBeLessThanOrEqual(viewport.width - 8);
+  });
 });
 
 describe("overlayReducer", () => {

@@ -2,7 +2,8 @@
 
 
 import { isAlertSoundId, type AlertSoundId } from "./alertSounds";
-import { persistJSON, readJSON } from "./persist";
+import { parseJSON } from "./persist";
+import { createStoredValue, readStored } from "./storageSync";
 import { registerIdentityReset } from "@/lib/identityReset";
 import { scheduleDeferredNotify } from "@/lib/frameNotify";
 import type { FanId } from "@/lib/fanId";
@@ -107,11 +108,13 @@ const DEFAULTS_ROUND = 4;
 const CORE_KEYS: NotifTypeKey[] = ["message", "purchases", "tip", "subscribed"];
 const coreDefaults = (d: Record<NotifTypeKey, boolean>) => Object.fromEntries(CORE_KEYS.map((k) => [k, d[k]]));
 
-export function readNotifSettings(): NotifSettings {
-  const parsed = readJSON<Omit<Partial<NotifSettings>, "sounds"> & {
-    defaultsRound?: number;
-    sounds?: Partial<NotifSettings["sounds"]> & { message?: unknown };
-  }>(STORAGE_KEY);
+type SavedNotifSettings = Omit<Partial<NotifSettings>, "sounds"> & {
+  defaultsRound?: number;
+  sounds?: Partial<NotifSettings["sounds"]> & { message?: unknown };
+};
+
+function decodeNotifSettings(raw: string | null): NotifSettings {
+  const parsed = parseJSON<SavedNotifSettings>(raw);
   if (!parsed) return DEFAULT_NOTIF_SETTINGS;
   const round = parsed.defaultsRound ?? 1;
   const stale = round < 3;
@@ -130,16 +133,12 @@ export function readNotifSettings(): NotifSettings {
   };
 }
 
-export function writeNotifSettings(s: NotifSettings): void {
-  persistJSON(STORAGE_KEY, { ...s, defaultsRound: DEFAULTS_ROUND });
-  try {
-    // Deferred so subscribers do not setState while the caller is still in React's render/commit.
-    queueMicrotask(() => {
-      try { window.dispatchEvent(new CustomEvent("chatterly:notif-settings")); } catch { }
-    });
-  } catch { }
-}
+export const readFreshNotifSettings = () => decodeNotifSettings(readStored(STORAGE_KEY));
 
+export const { read: readNotifSettings, set: writeNotifSettings, use: useStoredNotifSettings } = createStoredValue<NotifSettings>(
+  STORAGE_KEY, "chatterly:notif-settings", DEFAULT_NOTIF_SETTINGS, decodeNotifSettings,
+  (s) => JSON.stringify({ ...s, defaultsRound: DEFAULTS_ROUND }),
+);
 
 export const ALL_FILTER = "all";
 export type FilterId = NotifTypeKey | typeof ALL_FILTER;

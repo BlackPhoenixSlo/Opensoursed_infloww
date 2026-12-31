@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, func, literal, null, or_, select, union_all, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -281,6 +281,7 @@ class FanUpdateBody(BaseModel):
 async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, dict[str, Any]]:
     if not fan_ids:
         return {}
+    import read_batch
     import read_cache
     tables = ("fans.identity",)
     out: dict[int, dict[str, Any]] = {}
@@ -298,14 +299,9 @@ async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, d
             missing.append(fid)
     if not missing:
         return out
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                Fan.fan_id, Fan.of_username, Fan.of_display_name,
-                Fan.avatar_url, Fan.custom_nickname,
-            )
-            .where(Fan.account_id == account_id, Fan.fan_id.in_(missing))
-        )).all()
+    rows = await read_batch.rows("fan_identities", select(
+        Fan.fan_id, Fan.of_username, Fan.of_display_name, Fan.avatar_url, Fan.custom_nickname,
+    ).where(Fan.account_id == account_id, Fan.fan_id.in_(missing)))
     fetched: dict[int, dict[str, Any]] = {}
     for fid, uname, dname, avatar, nickname in rows:
         if not (dname or uname):
@@ -441,15 +437,29 @@ async def fans_spend_batch(
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         if not parsed:
             return {"spend": {}, "currency": currency}
-        rows = (await s.execute(
+        nil = literal(None)
+        found: dict[str, list[Any]] = {"fan": [], "tx": []}
+        for src, *row in (await s.execute(union_all(
             select(
+                literal("fan"),
                 Fan.fan_id,
                 Fan.lifetime_spend_cents,
                 Fan.subscription_status,
                 Fan.subscription_expires_at,
             )
-            .where(Fan.account_id == account_id, Fan.fan_id.in_(parsed))
-        )).all()
+            .where(Fan.account_id == account_id, Fan.fan_id.in_(parsed)),
+            select(literal("tx"), Transaction.fan_id, func.sum(Transaction.amount_cents), nil,
+                   func.max(Transaction.occurred_at))
+            .where(
+                Transaction.account_id == account_id,
+                Transaction.fan_id.in_(parsed),
+                Transaction.amount_cents > 0,
+                Transaction.status.notin_(_NON_REVENUE_STATUSES),
+            )
+            .group_by(Transaction.fan_id),
+        ))).all():
+            found[src].append(row)
+        rows = found["fan"]
         ledger: dict[int, int | None] | None = None
         if platforms.for_account(account_id).spend_from_ledger:
             ledger = await ledger_spend_cents(s, account_id, parsed, {})
@@ -462,18 +472,7 @@ async def fans_spend_batch(
             }
 
         ledger_spend = currency not in (None, tx_rollup.USD)
-        for fid, ts, cents in (await s.execute(
-            select(Transaction.fan_id, func.max(Transaction.occurred_at), func.sum(Transaction.amount_cents))
-            .where(
-                Transaction.account_id == account_id,
-                Transaction.fan_id.in_(parsed),
-                Transaction.amount_cents > 0,
-                Transaction.status.notin_(_NON_REVENUE_STATUSES),
-            )
-            .group_by(Transaction.fan_id)
-        )).all():
-            if fid is None:
-                continue
+        for fid, cents, _, ts, *_ in found["tx"]:
             entry = out.setdefault(str(fid), _empty_spend_entry(ledger.get(int(fid)) if ledger is not None else 0))
             entry["last_purchase_at"] = ts.isoformat() if ts else None
             if ledger_spend:
@@ -681,28 +680,24 @@ async def fan_ppv_history(
         Transaction.amount_cents > 0,
         Transaction.status.notin_(_NON_REVENUE_STATUSES),
     )
+    kind, cents, at = Transaction.kind, Transaction.amount_cents, Transaction.occurred_at
+    picks = [
+        select(literal(src).label("src"), kind, cents, at, literal(0).label("n"), literal(0).label("top"))
+        .where(*revenue).order_by(*order).limit(1).subquery()
+        for src, order in (("last", (at.desc(), Transaction.id.desc())), ("highest", (cents.desc(), at.desc())))
+    ]
     async with get_session() as s2:
-        breakdown_rows = (await s2.execute(
-            select(Transaction.kind, func.sum(Transaction.amount_cents), func.count(),
-                   func.max(Transaction.amount_cents))
-            .where(*revenue)
-            .group_by(Transaction.kind)
-        )).all()
-        last_row = (await s2.execute(
-            select(Transaction.kind, Transaction.amount_cents, Transaction.occurred_at)
-            .where(*revenue)
-            .order_by(Transaction.occurred_at.desc(), Transaction.id.desc())
-            .limit(1)
-        )).first()
-        highest_row = (await s2.execute(
-            select(Transaction.kind, Transaction.amount_cents, Transaction.occurred_at)
-            .where(*revenue)
-            .order_by(Transaction.amount_cents.desc(), Transaction.occurred_at.desc())
-            .limit(1)
-        )).first()
+        spend_rows = (await s2.execute(union_all(
+            *(select(p) for p in picks),
+            select(literal("kind"), kind, func.sum(cents), null(), func.count(), func.max(cents))
+            .where(*revenue).group_by(kind),
+        ))).all()
+    last_row, highest_row = (next((r for r in spend_rows if r.src == src), None) for src in ("last", "highest"))
     tips_cents = tips_count = messages_cents = ppv_count = ppv_max = posts_cents = 0
     total_cents = 0
-    for kind, total, n, top in breakdown_rows:
+    for src, kind, total, _at, n, top in spend_rows:
+        if src != "kind":
+            continue
         cents = int(total or 0)
         total_cents += cents
         if kind in ("tip", "tip_post", "tip_stream"):

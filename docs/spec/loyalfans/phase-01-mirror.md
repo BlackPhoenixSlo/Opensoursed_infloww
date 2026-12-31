@@ -67,7 +67,7 @@ Phase 02's read-neutrality rows (ticket 14) before any thread opens. Nothing els
 - ASSUMPTION: the site runs in the rig Chrome without a bot check. If not, the sitting moves to Browserbase.
 
 ## Review
-Reviewer: codex (blind call, then draft call) + six-hats, 2026-12-25. Ticket numbers as in `.scratch/loyalfans/map.md`.
+Reviewer: codex (blind call, then draft call) + six-hats, 2026-12-25. Numbers in brackets are build tickets, all done except 28 (`docs/spec/loyalfans/notes/28-sale-kinds.md`); notes removed 2026-12-30.
 
 - accept: Socket.IO polling GETs passed the gate → refused by path (02).
 - accept: audit passed a mark-read GET → audit re-checks refused paths (02).

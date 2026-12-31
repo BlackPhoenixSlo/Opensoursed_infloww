@@ -165,7 +165,7 @@ export function FanListFilters({
         return (
           <BuiltinChip
             {...shared} filter={id} count={oweReplyCount} amber
-            title={extraTitle("Owe reply", "Chats where the fan sent the last message and we haven't replied")}
+            title={extraTitle("Owe reply", "Read chats where the fan wrote last and we haven't replied. Unread chats are under Unread.")}
           >{label}</BuiltinChip>
         );
       case "unread":

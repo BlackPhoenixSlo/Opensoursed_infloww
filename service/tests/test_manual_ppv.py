@@ -164,10 +164,11 @@ def test_unbought_streak_counts_manual_only_since_last_buy():
                 _msg(f_seq, 6, 1000, paid=False, created_at=datetime(2026, 12, 1, 10, 5)),
             ])
             await s.commit()
-            assert await manual_ppv.unbought_streak(s, _A, f_seq, emp) == 2
-            assert await manual_ppv.unbought_streak(s, _A, _F2, emp) == 2
-            assert await manual_ppv.unbought_streak(s, _A, _F3, emp) == 0
-            assert await manual_ppv.unbought_streak(s, _A, _F1 + 999, emp) == 0
+            for fan, streak in ((f_seq, 2), (_F2, 2), (_F3, 0)):
+                stats, got = await manual_ppv.manual_ppv_recent(s, _A, fan, emp)
+                assert got == streak, (fan, got)
+                assert stats == (await manual_ppv.manual_ppv_stats(s, _A, [fan], emp))[fan]
+            assert await manual_ppv.manual_ppv_recent(s, _A, _F1 + 999, emp) is None
     asyncio.run(go())
 
 

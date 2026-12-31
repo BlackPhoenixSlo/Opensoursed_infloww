@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,9 +17,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { clearIdentityMemory, wipeIdentityStorage } from "@/contexts/UserContext";
+import { clearIdentityMemory, identityKey, useOptionalUser, wipeIdentityStorage } from "@/contexts/UserContext";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { Freshness } from "@/lib/creatorFreshness";
+import { claimTabDrafts, isOthersTab } from "@/lib/draftOwner";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { CHATTER_ME_PATH } from "@/lib/bootPaths";
 import { forgetPush } from "@/lib/webPush";
@@ -72,6 +74,7 @@ interface ChatterContextValue {
   accounts: ChatterFlatAccountDTO[];
   groupedAccounts: ChatterOwnerDTO[];
   loading: boolean;
+  held: boolean;
   unreachable: boolean;
   reprobe: () => void;
   login: (username: string, password: string) => Promise<ChatterMeDTO>;
@@ -155,15 +158,28 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
   const chatterId = chatter?.chatter_id ?? null;
   const prevChatterIdRef = useRef<string | null>(null);
   const chatterConfirmed = liveConfirmed && !meQ.isPlaceholderData;
-  useEffect(() => {
+  const owner = useOptionalUser();
+  const ownerKey = identityKey(owner?.user ?? null);
+  const ownerPending = owner?.boot === "probing";
+  const settled = !!ownerKey || (!ownerPending && chatterConfirmed);
+  const who = ownerKey ? `u:${ownerKey}` : chatterId ? `c:${chatterId}` : null;
+  const [shownTo, setShownTo] = useState<string | null>(null);
+  // Someone else's tab opens only after the claim below: a screen mounted in the commit that wipes has already read their drafts.
+  const held = isOthersTab(who) && (settled
+    ? !shownTo
+    : shownTo !== who && (ownerPending || (!chatterConfirmed && meQ.fetchStatus !== "paused" && !meQ.isError)));
+  // No deps: signing in again as the same person drops the stamp without changing the principal.
+  useLayoutEffect(() => {
     if (chatterConfirmed) {
-      if (prevChatterIdRef.current && prevChatterIdRef.current !== chatterId) {
-        wipeNonChatterMemory(queryClient);
-      }
+      if (prevChatterIdRef.current && prevChatterIdRef.current !== chatterId) wipeNonChatterMemory(queryClient);
       prevChatterIdRef.current = chatterId;
     }
+    if (settled) claimTabDrafts(who, () => wipeNonChatterMemory(queryClient));
+    setShownTo(settled || !held ? who : null);
+  });
+  useEffect(() => {
     setPerfIdentity("chatter", chatterId, null, chatterConfirmed);
-  }, [chatterId, chatterConfirmed, queryClient]);
+  }, [chatterId, chatterConfirmed]);
 
   useEffect(() => {
     const refresh = () => {
@@ -250,13 +266,14 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
     chatter,
     accounts,
     groupedAccounts,
-    loading: meQ.isLoading,
+    loading: meQ.isLoading || held,
+    held,
     unreachable,
     reprobe,
     login,
     register,
     logout,
-  }), [chatter, accounts, groupedAccounts, meQ.isLoading, unreachable, reprobe, login, register, logout]);
+  }), [chatter, accounts, groupedAccounts, meQ.isLoading, held, unreachable, reprobe, login, register, logout]);
 
   return <ChatterContext.Provider value={value}>{children}</ChatterContext.Provider>;
 }

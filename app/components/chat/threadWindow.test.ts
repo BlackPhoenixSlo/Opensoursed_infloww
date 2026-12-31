@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OFMessage } from "@/lib/relay";
 import {
-  grownAnchor, includeAnchor, settleAnchor, THREAD_WINDOW, THREAD_WINDOW_INIT, THREAD_WINDOW_STEP,
+  grownAnchor, includeAnchor, settleAnchor, THREAD_ROWS_KEEP, THREAD_ROWS_MAX, THREAD_WINDOW, THREAD_WINDOW_INIT, THREAD_WINDOW_STEP,
   threadWindowReducer, windowStart, type ThreadWindow, type ThreadWindowAction,
 } from "./threadWindow";
 
@@ -87,6 +87,19 @@ describe("threadWindowReducer", () => {
     ["grow after a vanished anchor still steps from it", [settle(list), { type: "grow", messages: without(29) }], without(29), 28 - THREAD_WINDOW_STEP],
     ["emptied list: undecided again", [settle(list), settle([])], [], 0],
   ])("%s", (_, actions, messages, want) => {
+    expect(start(run(actions), messages)).toBe(want);
+  });
+
+  const shrink = (messages: OFMessage[]): ThreadWindowAction => ({ type: "shrink", messages });
+  const long = rows(200);
+  const reading = [settle(list), ...Array.from({ length: 160 }, (_, i) => settle(rows(41 + i)))];
+  it.each<[string, ThreadWindowAction[], OFMessage[], number]>([
+    ["a day of appended rows: back to the newest rows", [...reading, shrink(long)], long, 200 - THREAD_ROWS_KEEP],
+    ["history paged in, back at the bottom", [settle(long), ...Array.from({ length: 9 }, () => ({ type: "grow", messages: long }) as const), shrink(long)], long, 200 - THREAD_ROWS_KEEP],
+    ["on the way to a jump target: untouched", [settle(long), { type: "jump", id: "5" }, settle(long), shrink(long), settle(long)], long, 2],
+    ["once the jump landed: back to the newest rows", [settle(long), { type: "jump", id: "5" }, settle(long), { type: "landed" }, shrink(long), settle(long)], long, 200 - THREAD_ROWS_KEEP],
+    ["up to the limit: untouched", [settle(rows(THREAD_ROWS_MAX)), { type: "grow", messages: rows(THREAD_ROWS_MAX) }, { type: "grow", messages: rows(THREAD_ROWS_MAX) }, shrink(rows(THREAD_ROWS_MAX))], rows(THREAD_ROWS_MAX), 0],
+  ])("shrink — %s", (_, actions, messages, want) => {
     expect(start(run(actions), messages)).toBe(want);
   });
 

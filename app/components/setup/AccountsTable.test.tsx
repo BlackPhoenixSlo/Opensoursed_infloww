@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", async (original) => ({
   ...await original<typeof import("@/lib/relay")>(),
@@ -20,6 +20,7 @@ vi.mock("@/contexts/UserContext", async (orig) => ({
 }));
 
 import AccountsTable, { connectivity } from "@/components/setup/AccountsTable";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
 import AddCreatorModal from "@/components/setup/AddCreatorModal";
@@ -192,6 +193,25 @@ describe("AccountsTable — a paused account says it is paused", () => {
     );
     expect(screen.queryByText("automations paused")).not.toBeInTheDocument();
     expect(screen.queryByText(/^unlinked /)).not.toBeInTheDocument();
+  });
+});
+
+describe("AccountsTable — one copy of the creator list", () => {
+  it("shares useAccounts' entry: one key, one GET at mount and one per invalidate", async () => {
+    relayGet.mockImplementation((path: string) => Promise.resolve(path === "/admin/accounts"
+      ? { accounts: [{ id: "acct-live", has_session: true }], active_account_id: "acct-live" }
+      : path.startsWith("/health") ? { ok: true, accounts: [] } : {}));
+    const reads = () => relayGet.mock.calls.filter(([p]) => p === "/admin/accounts").length;
+    function Shell() {
+      useQuery(ownerAccountsQuery("u1"));
+      return null;
+    }
+    render(<><Shell /><AccountsTable onLink={vi.fn()} /></>, { wrapper });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^More actions for / })).toHaveLength(1));
+    expect(client.getQueryCache().findAll({ queryKey: ["accounts"] }).map((q) => q.queryKey)).toEqual([["accounts", "u1"]]);
+    expect(reads()).toBe(1);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["accounts"] }); });
+    expect(reads()).toBe(2);
   });
 });
 

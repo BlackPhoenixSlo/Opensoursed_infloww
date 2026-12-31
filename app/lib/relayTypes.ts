@@ -222,8 +222,10 @@ export interface OFMessage {
   _failedPaused?: boolean;
   _failedUpdating?: boolean;
   _failedConsent?: boolean;
+  _uncertainAt?: number;
   _tempId?: number;
   _echo?: OFMessage;
+  _was?: OFMessage;
   _isFutureScheduled?: boolean;
   _fireAt?: string;
   _scheduleJobId?: number;

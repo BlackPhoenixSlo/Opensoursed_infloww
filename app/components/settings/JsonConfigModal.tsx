@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Braces } from "lucide-react";
 
@@ -68,9 +68,8 @@ function JsonConfigModal({
 }) {
   const qc = useQueryClient();
   const { label, path, queryKey } = SURFACES[surface];
-  const [text, setText] = useState<string>("");
+  const [draft, setDraft] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
 
   const q = useQuery<{ config: unknown }>({
     queryKey: ["raw-json-config", surface, accountId],
@@ -83,12 +82,7 @@ function JsonConfigModal({
     refetchOnWindowFocus: false,
   });
 
-  useEffect(() => {
-    // Stop seeding once the user edits so a refetch cannot stomp their changes.
-    if (q.data && !dirty) {
-      setText(JSON.stringify(q.data.config ?? {}, null, 2));
-    }
-  }, [q.data, dirty]);
+  const text = draft ?? (q.isFetchedAfterMount && q.data ? JSON.stringify(q.data.config ?? {}, null, 2) : "");
 
   const save = useMutation({
     mutationFn: (config: unknown) =>
@@ -112,7 +106,7 @@ function JsonConfigModal({
   function reformat() {
     setErr(null);
     const parsed = parseOrError();
-    if (parsed) setText(JSON.stringify(parsed, null, 2));
+    if (parsed) setDraft(JSON.stringify(parsed, null, 2));
   }
 
   return (
@@ -121,12 +115,11 @@ function JsonConfigModal({
       subtitle={`acct ${accountId}`}
       text={text}
       onText={(t) => {
-        setDirty(true);
-        setText(t);
+        setDraft(t);
         if (err) setErr(null);
       }}
       error={err}
-      status={q.isLoading ? "Loading current config…" : q.isError ? <span className="text-err">Couldn&apos;t load this config.</span> : undefined}
+      status={!q.isFetchedAfterMount ? "Loading current config…" : q.isError ? <span className="text-err">Couldn&apos;t load this config.</span> : undefined}
       busy={save.isPending}
       onReformat={reformat}
       onSave={onSave}

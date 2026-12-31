@@ -8,11 +8,18 @@ export function persistJSON(key: string, value: unknown): boolean {
   }
 }
 
+export function parseJSON<T>(raw: string | null): T | null {
+  try {
+    return raw === null ? null : (JSON.parse(raw) as T);
+  } catch {
+    return null;
+  }
+}
+
 export function readJSON<T>(key: string): T | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(key);
-    return raw === null ? null : (JSON.parse(raw) as T);
+    return parseJSON<T>(window.localStorage.getItem(key));
   } catch {
     return null;
   }

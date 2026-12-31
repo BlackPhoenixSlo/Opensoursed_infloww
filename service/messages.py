@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import logging
 import os
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import csv_export
 import platforms
+from db import of_writer
 from db.engine import get_session
 from db.models import CHAT_REV_BUMP, Account, Chat, Employee, Fan, MassRun, Message, MessageMedia, Transaction
 from events import js_safe_id
@@ -119,55 +121,19 @@ def _media_duration_ms(media: dict) -> int | None:
     return int(secs * 1000) if secs > 0 else None
 
 
-def _media_to_dict(mm: MessageMedia) -> dict[str, Any]:
-    return {
-        "id": mm.media_id,
-        "type": mm.type,
-        "width": mm.width,
-        "height": mm.height,
-        "thumb_url": mm.thumb_url,
-        "source_url": mm.source_url,
-        "duration_ms": mm.duration_ms,
-    }
+def _media_json():
+    mm = MessageMedia
+    return (
+        select(func.json_group_array(func.json_object(
+            "id", mm.media_id, *(x for c in _MEDIA_COLS for x in (c, getattr(mm, c))))))
+        .where(mm.account_id == Message.account_id, mm.fan_id == Message.fan_id,
+               mm.message_id == Message.message_id)
+        .correlate(Message)
+        .scalar_subquery()
+    )
 
 
-async def _load_media_for_messages(
-    s: AsyncSession, account_id: str, fan_id: int, message_ids: list[int],
-) -> dict[int, list[dict[str, Any]]]:
-    if not message_ids:
-        return {}
-    import copy
-    import read_cache
-    tables = ("message_media",)
-    any_key = ("msg_media_any", account_id)
-    a_hit, has_any = read_cache.get(tables, any_key, s=s)
-    if not a_hit:
-        ast = read_cache.stamp(tables)
-        has_any = (await s.execute(
-            select(MessageMedia.fan_id).where(MessageMedia.account_id == account_id).limit(1)
-        )).first() is not None
-        read_cache.store(tables, any_key, has_any, ast, s=s)
-    if not has_any:
-        return {}
-    sorted_ids = tuple(sorted(set(message_ids)))
-    ckey = ("msg_media_page", account_id, int(fan_id), sorted_ids)
-    hit, cached = read_cache.get(tables, ckey, s=s)
-    if not hit:
-        st = read_cache.stamp(tables)
-        rows = (
-            await s.execute(
-                select(MessageMedia).where(
-                    MessageMedia.account_id == account_id,
-                    MessageMedia.fan_id == fan_id,
-                    MessageMedia.message_id.in_(sorted_ids),
-                )
-            )
-        ).scalars().all()
-        cached = {}
-        for mm in rows:
-            cached.setdefault(mm.message_id, []).append(_media_to_dict(mm))
-        read_cache.store(tables, ckey, cached, st, s=s)
-    return {mid: copy.deepcopy(items) for mid, items in cached.items()}
+_MEDIA_COLS = ("type", "width", "height", "thumb_url", "source_url", "duration_ms")
 
 
 async def reconcile_rest_media(
@@ -183,65 +149,54 @@ async def reconcile_rest_media(
             by_msg[mid] = media
     if not by_msg:
         return
-    existing = set(
-        (
-            await s.execute(
-                select(Message.message_id).where(
-                    Message.account_id == account_id,
-                    Message.fan_id == fan_id,
-                    Message.message_id.in_(list(by_msg.keys())),
-                )
-            )
-        ).scalars()
-    )
-    if not existing:
-        return
+    mm = MessageMedia
+    stored: dict[int, dict[int, Any]] = {}
+    for r in (await s.execute(
+        select(Message.message_id, mm.media_id, *(getattr(mm, c) for c in _MEDIA_COLS))
+        .outerjoin(mm, and_(mm.account_id == Message.account_id, mm.fan_id == Message.fan_id,
+                            mm.message_id == Message.message_id))
+        .where(
+            Message.account_id == account_id,
+            Message.fan_id == fan_id,
+            Message.message_id.in_(list(by_msg.keys())),
+        )
+    )).all():
+        stored.setdefault(r.message_id, {})[r.media_id] = r
     now = datetime.utcnow()
-    wrote = False
+    changed: list[dict[str, Any]] = []
     for mid, media in by_msg.items():
-        if mid not in existing:
+        if mid not in stored:
             continue
+        fresh: dict[int, dict[str, Any]] = {}
         for item in media:
             if not isinstance(item, dict) or not isinstance(item.get("id"), int):
                 continue
             w, h = extract_media_dims(item)
             thumb_url, source_url = media_urls(item)
-            ins = sqlite_insert(MessageMedia).values(
-                account_id=account_id,
-                fan_id=fan_id,
-                message_id=mid,
-                media_id=item["id"],
-                type=item.get("type"),
-                width=w,
-                height=h,
-                thumb_url=thumb_url,
-                source_url=source_url,
-                duration_ms=_media_duration_ms(item),
-                updated_at=now,
-            )
-            stmt = ins.on_conflict_do_update(
-                index_elements=["account_id", "fan_id", "message_id", "media_id"],
-                set_={
-                    # A REST refresh lacking dims must not null a value a client PATCH stored.
-                    "type": func.coalesce(ins.excluded.type, MessageMedia.type),
-                    "width": func.coalesce(ins.excluded.width, MessageMedia.width),
-                    "height": func.coalesce(ins.excluded.height, MessageMedia.height),
-                    "thumb_url": func.coalesce(
-                        ins.excluded.thumb_url, MessageMedia.thumb_url
-                    ),
-                    "source_url": func.coalesce(
-                        ins.excluded.source_url, MessageMedia.source_url
-                    ),
-                    "duration_ms": func.coalesce(
-                        ins.excluded.duration_ms, MessageMedia.duration_ms
-                    ),
-                    "updated_at": now,
-                },
-            )
-            await s.execute(stmt)
-            wrote = True
-    if wrote:
-        await s.commit()
+            vals = {
+                "type": item.get("type"), "width": w, "height": h, "thumb_url": thumb_url,
+                "source_url": source_url, "duration_ms": _media_duration_ms(item),
+            }
+            row = fresh.setdefault(item["id"], dict.fromkeys(_MEDIA_COLS))
+            row.update((c, v) for c, v in vals.items() if v is not None)
+        for media_id, row in fresh.items():
+            old = stored[mid].get(media_id)
+            if old is None or any(v is not None and v != getattr(old, c) for c, v in row.items()):
+                changed.append(dict(account_id=account_id, fan_id=fan_id, message_id=mid,
+                                    media_id=media_id, updated_at=now, **row))
+    if not changed:
+        return
+    for i in range(0, len(changed), 50):
+        ins = sqlite_insert(MessageMedia).values(changed[i:i + 50])
+        await s.execute(ins.on_conflict_do_update(
+            index_elements=["account_id", "fan_id", "message_id", "media_id"],
+            set_={
+                # A REST refresh lacking dims must not null a value a client PATCH stored.
+                **{c: func.coalesce(ins.excluded[c], getattr(MessageMedia, c)) for c in _MEDIA_COLS},
+                "updated_at": ins.excluded.updated_at,
+            },
+        ))
+    await s.commit()
 
 
 async def stamp_rest_media_dims(
@@ -548,7 +503,7 @@ async def list_messages(
     st = read_cache.stamp(tables, account_id=account_id, fan_id=fan_id)
     async with get_session() as s:
         q = (
-            select(Message)
+            select(Message, _media_json())
             .where(Message.account_id == account_id, Message.fan_id == fan_id)
             .where(*seed_where())
             .order_by(Message.message_id.desc())
@@ -556,18 +511,15 @@ async def list_messages(
         )
         if before_id is not None:
             q = q.where(Message.message_id < before_id)
-        rows = (await s.execute(q)).scalars().all()
-        media_by_msg = await _load_media_for_messages(
-            s, account_id, fan_id, [m.message_id for m in rows]
-        )
-        items = [row_to_dict(m, media_by_msg.get(m.message_id, [])) for m in rows]
+        rows = (await s.execute(q)).all()
+        items = [row_to_dict(m, sorted(json.loads(media), key=lambda i: i["id"])) for m, media in rows]
         next_before = items[-1]["message_id"] if len(items) == limit else None
         out = {
             "messages": items,
             "limit": limit,
             "next_before_id": next_before,
         }
-        if not has_expiring_placeholder(rows):
+        if not has_expiring_placeholder(m for m, _ in rows):
             read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
         return out
 
@@ -746,62 +698,59 @@ async def _filter_unchanged_reconcile(
     fence: Fence | None,
     keep_newer: bool,
 ) -> tuple[list[dict], list[tuple[int, int, _ChatFp]], list[tuple[int, int, _ChatFp]]]:
+    import read_batch
     from attribution import is_mass_placeholder_msg_id, is_synthetic_msg_id, mass_placeholder_msg_id_clause
     from read_flip import unread_is_ours
     fan_ids, ours = [fid for fid, _, _ in dirty_fps], unread_is_ours(own)
     try:
-        async with get_session() as s:
-            chat_rows = (await s.execute(
-                select(Chat.fan_id, Chat.unread_count, Chat.last_message_id)
-                .where(Chat.account_id == own, Chat.fan_id.in_(fan_ids))
-            )).all()
-            chat_map = {r.fan_id: (r.unread_count, r.last_message_id) for r in chat_rows}
-            need_chat: list[bool] = []
-            for fid, _, fp in dirty_fps:
-                cur = chat_map.get(fid)
-                if cur is None:
-                    need_chat.append(True)
-                    continue
-                if fence is not None:
-                    need_chat.append(False)
-                    continue
-                cur_unread, cur_mid = cur
-                head_mid = fp.head.last_message_id if fp.head else None
-                is_synth = cur_mid is not None and is_synthetic_msg_id(cur_mid)
-                unread_diff = not ours and cur_unread != fp.unread and (
-                    not (keep_newer and head_mid is not None)
-                    or cur_mid is None or is_synth or cur_mid <= head_mid
-                )
-                head_diff = head_mid is not None and (cur_mid is None or is_synth or cur_mid < head_mid)
-                need_chat.append(unread_diff or head_diff)
-            if any(need_chat):
-                return dirty_chats, dirty_fps, []
-            msg_ids: set[int] = set()
-            msg_fids: set[int] = set()
-            outbound_fids: set[int] = set()
-            for fid, _, fp in dirty_fps:
-                if fp.lm_id is not None and fp.from_id is not None:
-                    msg_ids.add(int(fp.lm_id))
-                    msg_fids.add(fid)
-                    if str(fp.from_id) == own:
-                        outbound_fids.add(fid)
-            existing_msgs: set[tuple[int, int]] = set()
-            stub_fans: set[int] = set()
-            if msg_ids or outbound_fids:
-                all_fids = msg_fids | outbound_fids
-                conds = []
-                if msg_ids:
-                    conds.append(Message.message_id.in_(msg_ids))
-                if outbound_fids:
-                    conds.append(and_(Message.fan_id.in_(outbound_fids), mass_placeholder_msg_id_clause(Message.message_id)))
-                for mf, mm in (await s.execute(
-                    select(Message.fan_id, Message.message_id).where(
-                        Message.account_id == own, Message.fan_id.in_(all_fids), or_(*conds)
-                    )
-                )).all():
-                    existing_msgs.add((mf, mm))
-                    if is_mass_placeholder_msg_id(mm):
-                        stub_fans.add(mf)
+        chat_rows = await read_batch.rows(
+            "reconcile_chats", select(Chat.fan_id, Chat.unread_count, Chat.last_message_id)
+            .where(Chat.account_id == own, Chat.fan_id.in_(fan_ids)))
+        chat_map = {fid: (unread, mid) for fid, unread, mid in chat_rows}
+        need_chat: list[bool] = []
+        for fid, _, fp in dirty_fps:
+            cur = chat_map.get(fid)
+            if cur is None:
+                need_chat.append(True)
+                continue
+            if fence is not None:
+                need_chat.append(False)
+                continue
+            cur_unread, cur_mid = cur
+            head_mid = fp.head.last_message_id if fp.head else None
+            is_synth = cur_mid is not None and is_synthetic_msg_id(cur_mid)
+            unread_diff = not ours and cur_unread != fp.unread and (
+                not (keep_newer and head_mid is not None)
+                or cur_mid is None or is_synth or cur_mid <= head_mid
+            )
+            head_diff = head_mid is not None and (cur_mid is None or is_synth or cur_mid < head_mid)
+            need_chat.append(unread_diff or head_diff)
+        if any(need_chat):
+            return dirty_chats, dirty_fps, []
+        msg_ids: set[int] = set()
+        msg_fids: set[int] = set()
+        outbound_fids: set[int] = set()
+        for fid, _, fp in dirty_fps:
+            if fp.lm_id is not None and fp.from_id is not None:
+                msg_ids.add(int(fp.lm_id))
+                msg_fids.add(fid)
+                if str(fp.from_id) == own:
+                    outbound_fids.add(fid)
+        existing_msgs: set[tuple[int, int]] = set()
+        stub_fans: set[int] = set()
+        if msg_ids or outbound_fids:
+            all_fids = msg_fids | outbound_fids
+            conds = []
+            if msg_ids:
+                conds.append(Message.message_id.in_(msg_ids))
+            if outbound_fids:
+                conds.append(and_(Message.fan_id.in_(outbound_fids), mass_placeholder_msg_id_clause(Message.message_id)))
+            for mf, mm in await read_batch.rows(
+                "reconcile_messages", select(Message.fan_id, Message.message_id).where(
+                    Message.account_id == own, Message.fan_id.in_(all_fids), or_(*conds))):
+                existing_msgs.add((mf, mm))
+                if is_mass_placeholder_msg_id(mm):
+                    stub_fans.add(mf)
     except Exception:  # noqa: BLE001
         return dirty_chats, dirty_fps, []
     write_chats: list[dict] = []
@@ -826,7 +775,7 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
     # OF's unreadMessagesCount is read-state truth; a fence (read_flip.capture, pre-fetch) lets read_flip settle unread+head, else keep_newer_unread keeps ours for a DM stored after OF's snapshot.
     import time
     import permission_cache
-    from db import engine as db_engine, of_writer  # noqa: PLC0415
+    from db import engine as db_engine  # noqa: PLC0415
     import read_flip  # noqa: PLC0415
     own = str(account_id)
     queue_flag = platforms.for_account(own).unsends_mass_by_record
@@ -901,7 +850,6 @@ _MUTE_SEEN: dict[tuple[str, int], bool] = {}
 
 async def _sync_mutes(own: str, of_chats: list[dict]) -> None:
     # OF sends no event for a mute made in its own app; the listed row is the only signal (owe-reply badge reads Fan.is_muted).
-    from db import of_writer  # noqa: PLC0415
     changed: dict[int, bool] = {}
     for c in of_chats:
         fan_id, muted = (c.get("withUser") or {}).get("id"), c.get("isMutedNotifications")
@@ -922,6 +870,16 @@ async def _sync_mutes(own: str, of_chats: list[dict]) -> None:
         accounts_admin_api.amber_refresh(own)
 
 
+async def _mutes_unmoved(conn, items: list) -> list | None:
+    for own, changed in items:
+        rows = await conn.execute(select(Fan.fan_id, Fan.is_muted).where(
+            Fan.account_id == own, Fan.fan_id.in_(list(changed))))
+        if any(cur is not changed[f] for f, cur in rows):
+            return None
+    return [0] * len(items)
+
+
+@of_writer.no_lock_when(_mutes_unmoved)
 async def _write_mutes(conn, items: list) -> list:
     out = []
     for own, changed in items:
@@ -1074,7 +1032,6 @@ async def mark_chat_read(account_id: str, fan_id: int) -> dict[str, Any]:
     best-effort cache of OF that the next OF read corrects."""
     assert_account_owned(account_id)
     # Read state goes through the OF-cache writer, in order with this chat's queued DMs.
-    from db import of_writer  # noqa: PLC0415
     import read_flip  # noqa: PLC0415
     from unread_ours import write_read  # noqa: PLC0415
     key, at = (account_id, int(fan_id)), read_flip.now_ms()
@@ -1100,6 +1057,15 @@ def _after_clear(account_id: str, fan_id: int, fut: asyncio.Future, at: int) -> 
             read_flip.ours_cleared(account_id, int(fan_id), at)
 
 
+async def _none_unread(conn, items: list) -> list | None:
+    for account_id, fan_id in items:
+        if (await conn.execute(select(Chat.unread_count).where(
+                Chat.account_id == account_id, Chat.fan_id == fan_id, Chat.unread_count > 0))).first():
+            return None
+    return [False] * len(items)
+
+
+@of_writer.no_lock_when(_none_unread)
 async def _clear_unread(conn, items: list) -> list:
     out = []
     for account_id, fan_id in items:

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider, focusManager, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, dehydrate, focusManager, hydrate, useQuery } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", async (orig) => ({ ...(await orig<typeof import("@/lib/relay")>()), relay: { get: vi.fn(), post: vi.fn() }, relayFocus: () => null }));
 vi.mock("@/lib/perfLog", () => ({
@@ -76,6 +76,7 @@ import type { RosterSource } from "@/hooks/useAccountRow";
 import { ModelGroupsContext, type ModelGroupsHandle } from "@/lib/modelGroups";
 import { controlWaitsHeld } from "@/lib/controlWait";
 import { perfError } from "@/lib/perfLog";
+import { snapshotOptions } from "@/lib/persistPolicy";
 
 const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
@@ -2193,5 +2194,186 @@ describe("chat.list error rows carry the HTTP status when the error has one", ()
     await act(async () => { await h.result.current.loadMore("loadmore").catch(() => {}); });
     await until("failed", () => h.result.current.isError);
     expect(errorMeta().at(-1)).toStrictEqual({ message: "relay 429", status: 429 });
+  });
+});
+
+describe("All Creators reload preserves every visible chat without a paging gap", () => {
+  const makeCreatorRows = (accountIds: string[], perCreator: number) => {
+    const byAcct = new Map<string, OFChatItem[]>();
+    const baseMs = Date.parse("2026-08-25T12:00:00Z");
+    accountIds.forEach((aid, ai) => {
+      const rows = Array.from({ length: perCreator }, (_, i) => {
+        const ts = new Date(baseMs - (i * accountIds.length + ai) * 60_000).toISOString();
+        return { ...row((ai + 1) * 1000 + i + 1, ts), __accountId: aid } as OFChatItem;
+      });
+      byAcct.set(aid, rows);
+    });
+    return (aid: string, offset: number) => {
+      const all = byAcct.get(aid) ?? [];
+      const slice = all.slice(offset, offset + 25);
+      return { list: slice, hasMore: offset + 25 < all.length };
+    };
+  };
+
+  function reloadWithinStaleWindow(advanceMs = 5_000) {
+    const snap = JSON.parse(JSON.stringify(dehydrate(client, snapshotOptions(() => Date.now()))));
+    vi.advanceTimersByTime(advanceMs);
+    client.clear();
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    hydrate(client, snap);
+    relayGet.mockClear();
+  }
+
+  it("restores chats 26-50 on reload within 30 s and scrolls to all 80 without a gap", async () => {
+    const ids = ["acct-a", "acct-b"];
+    mockScope = { kind: "all" };
+    mockAccounts = ids.map((id) => ({ id }));
+    serve = makeCreatorRows(ids, 40);
+
+    const before = renderHook(() => useChatList(), { wrapper });
+    await until("initial 50 rows", () => before.result.current.data.length === 50 && !before.result.current.isFetching);
+    const visibleBefore = before.result.current.data.map((c) => `${c.__accountId}:${c.withUser.id}`);
+    before.unmount();
+
+    reloadWithinStaleWindow();
+    const after = renderHook(() => useChatList(), { wrapper });
+    await until("refetched all 50 page-0 rows", () => after.result.current.data.length === 50 && !after.result.current.isFetching);
+    expect(after.result.current.data.map((c) => `${c.__accountId}:${c.withUser.id}`)).toEqual(visibleBefore);
+
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("scrolled to all 80 rows", () => after.result.current.data.length === 80 && !after.result.current.isFetching);
+    expect(new Set(after.result.current.data.map((c) => `${c.__accountId}:${c.withUser.id}`)).size).toBe(80);
+  });
+
+  it("8 Creators (200 rows on page 0): scrolling mid-refetch queues page 1 and loads all 240 without a gap", async () => {
+    const ids = Array.from({ length: 8 }, (_, i) => `acct-${i}`);
+    mockScope = { kind: "all" };
+    mockAccounts = ids.map((id) => ({ id }));
+    const realServe = makeCreatorRows(ids, 30);
+    serve = realServe;
+
+    const before = renderHook(() => useChatList(), { wrapper });
+    await until("initial 200 rows", () => before.result.current.data.length === 200 && !before.result.current.isFetching);
+    before.unmount();
+
+    reloadWithinStaleWindow();
+    let releaseHead!: () => void;
+    const headGate = new Promise<void>((r) => { releaseHead = r; });
+    const origImpl = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation(async (path: string, ctx?: { accountId?: string }) => {
+      if (path.startsWith("/api/of/v2/chats") && !isThreadRead(path)) {
+        const offset = Number(new URLSearchParams(path.split("?")[1] ?? "").get("offset") ?? 0);
+        if (offset === 0) await headGate;
+      }
+      return origImpl(path, ctx);
+    });
+
+    const after = renderHook(() => useChatList(), { wrapper });
+    await until("refetch in flight", () => chatCalls().some((c) => c.offset === 0));
+    expect(after.result.current.data.length).toBe(25);
+    act(() => { void after.result.current.loadMore("scroll"); });
+    await settle(10);
+    expect(chatCalls().some((c) => c.offset > 0)).toBe(false);
+
+    releaseHead();
+    await until("all 240 rows after queued scroll", () => after.result.current.data.length === 240 && !after.result.current.isFetching);
+    expect(new Set(after.result.current.data.map((c) => `${c.__accountId}:${c.withUser.id}`)).size).toBe(240);
+  });
+
+  it("if the post-reload head refetch fails (partial 503), loadMore repairs page 0 instead of skipping to offset 25", async () => {
+    const ids = ["acct-a", "acct-b"];
+    mockScope = { kind: "all" };
+    mockAccounts = ids.map((id) => ({ id }));
+    const realServe = makeCreatorRows(ids, 40);
+    serve = realServe;
+
+    const before = renderHook(() => useChatList(), { wrapper });
+    await until("initial 50 rows", () => before.result.current.data.length === 50 && !before.result.current.isFetching);
+    before.unmount();
+
+    reloadWithinStaleWindow();
+    serve = () => { throw new RelayError(503, {}); };
+    const after = renderHook(() => useChatList(), { wrapper });
+    await until("mount refetch settled partial", () => after.result.current.failed.size === 2 && !after.result.current.isFetching);
+    expect(after.result.current.data.length).toBe(25);
+    expect(client.getQueryData<{ pages: { hasMore: boolean }[] }>(["chats", "all", "acct-a,acct-b", null, null, null, 25])!.pages[0].hasMore).toBe(false);
+    expect(after.result.current.hasMore).toBe(true);
+    expect(after.result.current.autoReadBlocked).toBe(true);
+
+    relayGet.mockClear();
+    for (const caller of ["autofill", "fill", "search", "auto"] as const) {
+      await act(async () => { await after.result.current.loadMore(caller); });
+    }
+    await settle(50);
+    expect(chatCalls()).toEqual([]);
+
+    serve = realServe;
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("page 0 repaired to 50", () => after.result.current.data.length === 50 && !after.result.current.isFetching);
+    expect(chatCalls().every((c) => c.offset === 0)).toBe(true);
+    expect(after.result.current.autoReadBlocked).toBe(false);
+
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("page 1 loaded to 80", () => after.result.current.data.length === 80 && !after.result.current.isFetching);
+    expect(new Set(after.result.current.data.map((c) => `${c.__accountId}:${c.withUser.id}`)).size).toBe(80);
+  });
+
+  it("single Creator (25 rows on page 0): reload within 30 s skips refetching page 0 and scrolls to all 40", async () => {
+    mockScope = { kind: "model", accountId: "acct-a" };
+    mockAccounts = [{ id: "acct-a" }];
+    serve = makeCreatorRows(["acct-a"], 40);
+
+    const before = renderHook(() => useChatList(), { wrapper });
+    await until("initial 25 rows", () => before.result.current.data.length === 25 && !before.result.current.isFetching);
+    before.unmount();
+
+    reloadWithinStaleWindow();
+    const after = renderHook(() => useChatList(), { wrapper });
+    await settle(20);
+    expect(chatCalls()).toEqual([]);
+    expect(after.result.current.data.length).toBe(25);
+
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("all 40 rows", () => after.result.current.data.length === 40 && !after.result.current.isFetching);
+    expect(new Set(after.result.current.data.map((c) => c.withUser.id)).size).toBe(40);
+  });
+
+  it("snapshot cut to 25 rows, one Creator 503 on reload: scrolling twice loads offsets 25 then 50", async () => {
+    const ids = ["acct-a", "acct-b", "acct-c"];
+    mockScope = { kind: "all" };
+    mockAccounts = ids.map((id) => ({ id }));
+    const realServe = makeCreatorRows(ids, 60);
+    serve = realServe;
+
+    const before = renderHook(() => useChatList(), { wrapper });
+    await until("initial 75 rows", () => before.result.current.data.length === 75 && !before.result.current.isFetching);
+    before.unmount();
+
+    reloadWithinStaleWindow();
+    serve = (aid, offset) => {
+      if (aid === "acct-c") throw new RelayError(503, {});
+      return realServe(aid, offset);
+    };
+
+    const after = renderHook(() => useChatList(), { wrapper });
+    await until("mount refetch settled with acct-c failed", () =>
+      after.result.current.failed.has("acct-c") && !after.result.current.isFetching && after.result.current.data.length >= 50);
+
+    relayGet.mockClear();
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("offset 25 rendered", () => !after.result.current.isFetching && after.result.current.data.length >= 100);
+    expect(chatCalls().map((c) => c.offset)).toEqual([25, 25, 25]);
+
+    relayGet.mockClear();
+    await act(async () => { await after.result.current.loadMore("scroll"); });
+    await until("offset 50 rendered", () => !after.result.current.isFetching && after.result.current.data.length >= 120);
+    expect(chatCalls().map((c) => c.offset)).toEqual([50, 50, 50]);
+
+    const healthyIds = new Set(
+      after.result.current.data
+        .filter((c) => c.__accountId === "acct-a" || c.__accountId === "acct-b")
+        .map((c) => `${c.__accountId}:${c.withUser.id}`),
+    );
+    expect(healthyIds.size).toBe(120);
   });
 });

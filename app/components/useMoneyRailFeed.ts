@@ -25,12 +25,11 @@ import {
 import { MONEY_ROWS_CAP, MONEY_TYPES, isMoney, type MoneyTypeKey } from "@/lib/notifText";
 import { readMoneyList } from "@/lib/moneyLists";
 import { chatDetailQuery } from "@/lib/chatDetailQuery";
+import { createStoredValue, readStored } from "@/lib/storageSync";
 import {
   SEEN_KEY,
-  readSeenTs,
   resolveRailAccounts,
   unseenCountOf,
-  writeSeenTs,
   type NotificationItem,
   type NotificationUser,
   type RailSettings,
@@ -40,7 +39,6 @@ const DETAIL_ROWS_LOOKAHEAD = 3;
 const DETAIL_ROWS_MAX = 12;
 const DETAIL_REFRESH_MIN_GAP_MS = 10_000;
 const CACHED_ROW_FRESH_MS = 60_000;
-export const SEEN_WRITE_THROTTLE_MS = 15_000;
 const LIST_STALE_MS = 5 * 60_000;
 const LIST_SAFETY_POLL_MS = 10 * 60_000;
 const LIST_ROOTS = ["notif-list"] as const;
@@ -197,10 +195,9 @@ function useTabVisible(): boolean {
   return visible;
 }
 
-interface StoredFeed {
-  seenTs: number;
-  hydrated: boolean;
-}
+const SEEN_EVENT = "chatterly:money-rail:seen";
+const parseSeenTs = (raw: string | null) => (Number(raw) > 0 && Number.isFinite(Number(raw)) ? Number(raw) : null);
+const seenStore = createStoredValue<number | null>(SEEN_KEY, SEEN_EVENT, null, parseSeenTs, String);
 
 type RailCandidate = Pick<AccountMeta, "id" | "platform" | "live_check"> & { session_dead_at?: string | null };
 
@@ -260,46 +257,10 @@ export function useMoneyRailFeed({
   activeAccounts: readonly RailCandidate[];
   open: boolean;
 }) {
-  const [stored, setStored] = useState<StoredFeed>({ seenTs: 0, hydrated: false });
   // No useScope() on purpose: the rail watches every active model so money on another model is never missed.
-  const { seenTs, hydrated } = stored;
-  const liveSeenRef = useRef(0);
-  const persistedSeenRef = useRef(0);
-  const pendingSeenRef = useRef(0);
-  const lastSeenWriteAtRef = useRef(0);
-  const seenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flushSeen = useCallback(() => {
-    if (seenTimerRef.current) {
-      clearTimeout(seenTimerRef.current);
-      seenTimerRef.current = null;
-    }
-    const ts = pendingSeenRef.current;
-    if (ts <= 0) return;
-    pendingSeenRef.current = 0;
-    if (ts > readSeenTs()) {
-      writeSeenTs(ts);
-      lastSeenWriteAtRef.current = Date.now();
-    }
-  }, []);
-  useEffect(() => {
-    let seen = readSeenTs();
-    if (!seen) {
-      seen = Date.now();
-      writeSeenTs(seen);
-      lastSeenWriteAtRef.current = seen;
-    }
-    persistedSeenRef.current = seen;
-    liveSeenRef.current = Math.max(liveSeenRef.current, seen);
-    setStored({ seenTs: seen, hydrated: true });
-  }, []);
-  useEffect(() => {
-    window.addEventListener("pagehide", flushSeen);
-    return () => {
-      window.removeEventListener("pagehide", flushSeen);
-      flushSeen();
-    };
-  }, [flushSeen]);
-  
+  const [seenTs, writeSeenTs] = seenStore.use();
+  const hydrated = seenTs !== null;
+
   const targetAccountIds = useMemo<string[]>(
     () => resolveRailAccounts(settings, railCandidates(activeAccounts)),
     [settings, activeAccounts],
@@ -316,20 +277,8 @@ export function useMoneyRailFeed({
       if (focusManager.isFocused()) bumpHistory();
       else missedWhileHiddenRef.current = true;
     };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === SEEN_KEY) {
-        const ts = readSeenTs();
-        persistedSeenRef.current = Math.max(persistedSeenRef.current, ts);
-        liveSeenRef.current = Math.max(liveSeenRef.current, ts);
-        setStored((s) => (s.seenTs === ts ? s : { ...s, seenTs: ts }));
-      }
-    };
     window.addEventListener("chatterly:notif-history", bump);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("chatterly:notif-history", bump);
-      window.removeEventListener("storage", onStorage);
-    };
+    return () => window.removeEventListener("chatterly:notif-history", bump);
   }, [bumpHistory]);
 
   // Not gated on open (a collapsed rail still renders live rows); keys match the bell's so both share one cache entry.
@@ -376,23 +325,14 @@ export function useMoneyRailFeed({
 
   const showingRows = hydrated && visible && (open ? settings.bigRows : settings.smallRows) > 0;
   const newestTs = merged[0]?.ts ?? 0;
-  const effectiveSeenTs = Math.max(seenTs, liveSeenRef.current, showingRows ? newestTs : 0);
-  if (effectiveSeenTs > liveSeenRef.current) liveSeenRef.current = effectiveSeenTs;
-  const unseen = unseenCountOf(merged, effectiveSeenTs);
+  const unseen = seenTs === null ? 0 : unseenCountOf(merged, Math.max(seenTs, showingRows ? newestTs : 0));
   useEffect(() => {
-    if (!showingRows || merged.length === 0) return;
-    const newest = merged[0]?.ts ?? 0;
-    if (newest > persistedSeenRef.current) {
-      persistedSeenRef.current = newest;
-      pendingSeenRef.current = Math.max(pendingSeenRef.current, newest);
-      const wait = SEEN_WRITE_THROTTLE_MS - (Date.now() - lastSeenWriteAtRef.current);
-      if (wait <= 0) {
-        flushSeen();
-      } else if (!seenTimerRef.current) {
-        seenTimerRef.current = setTimeout(flushSeen, wait);
-      }
-    }
-  }, [showingRows, merged, flushSeen]);
+    if (seenTs !== null && !(showingRows && newestTs > seenTs)) return;
+    const uncached = parseSeenTs(readStored(SEEN_KEY));
+    if (seenTs !== null) writeSeenTs(Math.max(newestTs, uncached ?? 0));
+    else if (uncached === null) writeSeenTs(Math.max(newestTs, Date.now()));
+    else window.dispatchEvent(new Event(SEEN_EVENT));
+  }, [showingRows, newestTs, seenTs, writeSeenTs]);
 
   const rawDetailTargets = useMemo(() => {
     const want = (open ? settings.bigRows : settings.smallRows) + DETAIL_ROWS_LOOKAHEAD;

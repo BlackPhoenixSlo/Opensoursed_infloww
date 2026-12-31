@@ -87,10 +87,13 @@ describe("chatDrafts", () => {
     expect(stored(1)?.text).toBe("one");
   });
 
-  it("a site-data wipe from another tab does not lose the draft: leaving the page writes it back", () => {
+  it.each([
+    ["leaving the page", () => window.dispatchEvent(new Event("pagehide"))],
+    ["hiding the tab", hide],
+  ])("a site-data wipe from another tab does not lose the draft: %s writes it back", (_, go) => {
     typed("7", { 1: "one" });
     sessionStorage.clear();
-    window.dispatchEvent(new Event("pagehide"));
+    go();
     expect(stored(1)?.text).toBe("one");
   });
 

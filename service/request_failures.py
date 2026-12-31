@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
+from sqlalchemy import insert
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Match
 
@@ -135,12 +136,12 @@ async def flush(before: datetime | None = None) -> int:
                         log.exception("request_failures employee lookup failed (actor=%s)", actor)
                         emps[actor, acct] = None
             async with get_session() as s:
-                for (_m, actor, acct, method, path, status), b in rows:
-                    s.add(RequestFailure(first_at=b["first_at"], last_at=b["last_at"],
-                                         employee_id=emps[actor, acct], account_id=acct, method=method,
-                                         path=path, status=status,
-                                         count=b["count"], detail=b["detail"],
-                                         chatter_id=actor.chatter_id if actor else None))
+                vals = [dict(first_at=b["first_at"], last_at=b["last_at"], employee_id=emps[actor, acct],
+                             account_id=acct, method=method, path=path, status=status, count=b["count"],
+                             detail=b["detail"], chatter_id=actor.chatter_id if actor else None)
+                        for (_m, actor, acct, method, path, status), b in rows]
+                for i in range(0, len(vals), 50):
+                    await s.execute(insert(RequestFailure.__table__).values(vals[i:i + 50]))
         if time.monotonic() - _last_prune >= PRUNE_EVERY_S:
             _last_prune = time.monotonic()
             await prune()

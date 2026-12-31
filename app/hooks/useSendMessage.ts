@@ -40,7 +40,7 @@ export { EXECUTOR_MAX_MINUTES };
 
 export type SendSettled = { sent: true } | { sent: false; failure?: SendFailure };
 
-export type SendStatus = "sent" | "scheduled" | "failed";
+export type SendStatus = "sent" | "scheduled" | "failed" | "uncertain";
 
 export interface SendOutcome {
   tempId: number;
@@ -201,7 +201,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
 
   const report = useCallback((ending: Promise<SendSettled | undefined>) => {
     void ending.then(
-      (ended) => onSettled?.(ended?.sent ? "sent" : "failed"),
+      (ended) => onSettled?.(ended?.sent ? "sent" : ended?.failure?.uncertain ? "uncertain" : "failed"),
       () => onSettled?.("failed"),
     );
   }, [onSettled]);
@@ -402,7 +402,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       _uploading: uploading || undefined,
       text: input.text,
       fromUser: { id: fromUserId ?? -1, name: fromUserName ?? "you" },
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(relayNow()).toISOString(),
       media,
       mediaCount: media.length,
       price: input.price ?? 0,
@@ -498,7 +498,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
 
   const scheduleOp = useRef<RetainedOps | null>(null);
   const schedule = useCallback(
-    async (input: SendOpts, scheduledAt: string, accountId: string, fanId: FanId): Promise<void> => {
+    async (input: SendOpts, scheduledAt: string, accountId: string, fanId: FanId): Promise<SendSettled & { error?: unknown }> => {
       if (input.uploads?.length) throw new Error("Wait for the upload to finish before scheduling");
       const platform = cellMode() ? (() => {
         const row = cachedAccountRow(qc, roster(), accountId);
@@ -506,7 +506,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       })() : null;
       const fireAt = new Date(scheduledAt).getTime();
       const localPath = "/api/of/v2/scheduled-sends";
-      const outcome = await trackScriptSend(accountId, fanId, input.script, async () => {
+      return trackScriptSend(accountId, fanId, input.script, async () => {
         let waited = false;
         if (cellMode()) {
           const gen = identityGen;
@@ -560,7 +560,6 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         if (isLocal) qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
         return { sent: true } as const;
       });
-      if (!outcome.sent) throw outcome.error;
     },
     [qc, employeeId, roster],
   );
@@ -574,11 +573,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         return;
       }
       if (input.scheduledAt) {
-        try {
-          await schedule(input, input.scheduledAt, accountId, fanId);
-        } catch (err) {
-          onSettled?.("failed");
-          throw err;
+        const outcome = await schedule(input, input.scheduledAt, accountId, fanId)
+          .catch((error: unknown): SendSettled & { error?: unknown } => ({ sent: false, error }));
+        if (!outcome.sent) {
+          onSettled?.(outcome.failure?.uncertain ? "uncertain" : "failed");
+          throw outcome.error;
         }
         onSettled?.("scheduled");
         return;
@@ -599,14 +598,14 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         return { sent: false };
       }
       if (entry.uncertain) {
-        onSettled?.("failed");
+        onSettled?.("uncertain");
         return { sent: false, failure: UNCERTAIN };
       }
       const { input } = entry;
       const failure = scriptSendBlock(accountId, fanId, input.script);
       if (failure) {
         if (failure.uncertain) failLocal(tempId, failure);
-        onSettled?.("failed");
+        onSettled?.(failure.uncertain ? "uncertain" : "failed");
         return { sent: false, failure };
       }
       const perf = startSendPerf(accountId, hasMedia(entry), true, tempId);

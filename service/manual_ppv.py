@@ -101,19 +101,20 @@ async def manual_ppv_stats(s, account_id: str, fan_ids: Iterable[int], automatio
             for r in rows}
 
 
-async def unbought_streak(s, account_id: str, fan_id: int, automation_emp_id: int | None) -> int:
-    where = _manual_where(account_id, [fan_id], s.get_bind().dialect.name, automation_emp_id)
-    last = (await s.execute(
-        select(Message.created_at, Message.message_id)
-        .where(*where, bought_clause())
-        .order_by(Message.created_at.desc(), Message.message_id.desc())
-        .limit(1)
-    )).first()
-    q = select(func.count()).select_from(Message).where(*where)
-    if last is not None:
-        last_at, last_id = last
-        q = q.where(or_(
-            Message.created_at > last_at,
-            and_(Message.created_at == last_at, Message.message_id > last_id),
-        ))
-    return int((await s.execute(q)).scalar() or 0)
+async def manual_ppv_recent(s, account_id: str, fan_id: int, automation_emp_id: int | None) -> tuple[Stats, int] | None:
+    bought = case((bought_clause(), 1), else_=0)
+    rows = (
+        select(Message.price_cents.label("price"), bought.label("bought"),
+               func.sum(bought).over(order_by=(Message.created_at.desc(), Message.message_id.desc()),
+                                     rows=(None, 0)).label("bought_since"))
+        .where(*_manual_where(account_id, [fan_id], s.get_bind().dialect.name, automation_emp_id))
+        .subquery()
+    )
+    c = rows.c
+    r = (await s.execute(select(
+        func.count(), func.sum(c.bought), func.max(c.price), func.min(c.price),
+        func.sum(case((c.bought_since == 0, 1), else_=0)),
+    ))).one()
+    if not r[0]:
+        return None
+    return Stats(*(int(v) for v in r[:4])), int(r[4])

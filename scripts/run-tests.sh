@@ -61,6 +61,9 @@ checks() {
   )
   [ -f "$ROOT/scripts/tests/test_db_schema.py" ] && script_tests+=("$ROOT/scripts/tests/test_db_schema.py")
   [ -f "$ROOT/scripts/tests/test_wt_setup.py" ] && script_tests+=("$ROOT/scripts/tests/test_wt_setup.py")
+  [ -f "$ROOT/scripts/tests/test_wt_share_blocks.py" ] && script_tests+=("$ROOT/scripts/tests/test_wt_share_blocks.py")
+  [ -f "$ROOT/scripts/tests/test_worktree_footprint.py" ] && script_tests+=("$ROOT/scripts/tests/test_worktree_footprint.py")
+  [ -f "$ROOT/scripts/tests/test_site_alarm.py" ] && script_tests+=("$ROOT/scripts/tests/test_site_alarm.py")
   "$CPY" -m pytest -q ${PYTEST_XDIST_SCOPE[@]+"${PYTEST_XDIST_SCOPE[@]}"} "${script_tests[@]}" || rc=1
   [ -d "$ROOT/scripts/feature-videos" ] && { "$CPY" -m pytest -q "$ROOT/scripts/feature-videos" || rc=1; }
   if [ -f "$ROOT/scripts/tests/test_on_founder.py" ]; then

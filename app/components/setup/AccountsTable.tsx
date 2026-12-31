@@ -14,7 +14,7 @@ import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/Account
 import { EmptyState, HB_TABLE, HbPager } from "@/components/ui/infloww";
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
 import { PlatformLogo } from "@/components/shell/PlatformBadge";
-import { fetchAccounts, type AccountsResp } from "@/hooks/useAccounts";
+import { ownerAccountsQuery, type AccountsResp } from "@/hooks/useAccounts";
 import {
   DEFAULT_PLATFORM, PLATFORM_NAME, accountPlatform, hasSession, isPlatform, platformRow, type AccountPlatform, type Platform,
 } from "@/lib/platform";
@@ -172,11 +172,10 @@ export default function AccountsTable({ onLink, onAdd, children }: {
   const { page, pageSize, set, setPage, clamp, ...filters } =
     usePagedFilters<CreatorFilters & { pageSize: number }>({ ...NO_FILTERS, pageSize: PAGE_SIZES[0] });
 
-  const accountsQ = useQuery<AccountsResp>({
-    queryKey: ["accounts"],
-    queryFn: fetchAccounts,
-    staleTime: 30_000,
-  });
+  const owner = useOptionalUser();
+  const user = owner?.user;
+  const accountsQuery = ownerAccountsQuery(user?.user_id);
+  const accountsQ = useQuery<AccountsResp>({ ...accountsQuery, staleTime: 30_000, enabled: !owner?.loading });
 
   const healthQ = useQuery<HealthAllResp>({
     queryKey: ["health-all"],
@@ -193,13 +192,12 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     retry: (n, err) => n < 2 && !(err instanceof RelayError && err.status < 500),
   });
 
-  const user = useOptionalUser()?.user;
   const canSwitch = !isChatterOnly(user, useOptionalChatter()?.chatter);
   const translateM = useMutation({
     mutationFn: ({ id, translate }: { id: string; translate: boolean }) =>
       relay.patch<unknown>(`/admin/accounts/${encodeURIComponent(id)}`, { translate }),
     onSuccess: (_data, { id, translate }) => {
-      qc.setQueryData<AccountsResp>(["accounts"], (old) => old && {
+      qc.setQueryData<AccountsResp>(accountsQuery.queryKey, (old) => old && {
         ...old, accounts: old.accounts.map((a) => (a.id === id ? { ...a, translate } : a)),
       });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -321,7 +319,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
               </tr>
             </thead>
             <tbody>
-              {accountsQ.isLoading && <SkeletonRows cols={COLUMNS.length} cellClassName={HB_TABLE.td} />}
+              {accountsQ.isPending && <SkeletonRows cols={COLUMNS.length} cellClassName={HB_TABLE.td} />}
               {accountsQ.error && message(<div className="h-12 leading-[48px] text-err" title={EXTRA_LABEL}>{(accountsQ.error as Error).message}</div>)}
               {accountsQ.data && total === 0 && message(<EmptyState size="sm" />)}
               {shown.map((it) => {

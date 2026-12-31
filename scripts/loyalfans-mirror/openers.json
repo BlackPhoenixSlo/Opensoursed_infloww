@@ -1,0 +1,585 @@
+{
+ "home/state-main-menu": {
+  "click": [
+   "app-header .user-avatar-wrapper"
+  ],
+  "settled": "app-menu-model div.user-menu.active",
+  "reset": "nav",
+  "gone": "app-menu-model div.user-menu.active"
+ },
+ "home/state-language": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model section.lang-btn"
+  ],
+  "settled": "app-select-language",
+  "reset": "nav"
+ },
+ "home/state-notifications-menu": {
+  "click": [
+   "button.mat-mdc-menu-trigger.notifications"
+  ],
+  "settled": ".mat-mdc-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".mat-mdc-menu-panel"
+ },
+ "home/state-messages-menu": {
+  "click": [
+   "button.message-notifications"
+  ],
+  "settled": "app-messages-notifications .messages-list",
+  "reset": "key:Escape",
+  "gone": "app-messages-notifications .messages-list"
+ },
+ "home/state-media-cloud": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)"
+  ],
+  "settled": "mat-dialog-container .file-actions",
+  "reset": "mat-dialog-container button.lf-close.close-modal",
+  "gone": "mat-dialog-container .file-actions"
+ },
+ "home/state-media-cloud-new-folder": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)",
+   "mat-dialog-container button.new-folder",
+   ".mat-mdc-menu-panel button:nth-child(1)"
+  ],
+  "settled": "app-create-folder-modal form",
+  "reset": "app-create-folder-modal button.lf-close",
+  "gone": "app-create-folder-modal"
+ },
+ "home/state-media-cloud-file-type": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)",
+   "mat-dialog-container button.lf-sort-down"
+  ],
+  "settled": "app-media-cloud-filters",
+  "reset": "key:Escape",
+  "gone": "app-media-cloud-filters"
+ },
+ "home/state-media-cloud-item-menu": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)",
+   "mat-dialog-container button.lf-more"
+  ],
+  "settled": ".mat-mdc-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".mat-mdc-menu-panel"
+ },
+ "home/state-media-cloud-select": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)",
+   "mat-dialog-container label.item"
+  ],
+  "settled": "mat-dialog-container button.lf-delete-outline",
+  "reset": "mat-dialog-container button.lf-close.btn-bg-unset",
+  "gone": "mat-dialog-container button.lf-delete-outline"
+ },
+ "home/state-media-cloud-list-view": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(18)",
+   "mat-dialog-container button.lf-grid-small-outline"
+  ],
+  "settled": "mat-dialog-container button.lf-align-left",
+  "reset": "nav",
+  "gone": "mat-dialog-container button.lf-grid-outline"
+ },
+ "home/state-mass-message": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(13)"
+  ],
+  "settled": "app-mass-message",
+  "reset": "app-mass-message button.mat-mdc-tooltip-trigger.lf-close",
+  "gone": "app-mass-message"
+ },
+ "home/state-mass-message-send-to": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(13)",
+   "app-mass-message input.ng-star-inserted"
+  ],
+  "settled": ".audience-suggestions-panel",
+  "reset": "key:Escape",
+  "gone": ".audience-suggestions-panel"
+ },
+ "home/state-mass-message-smart-segment": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(13)",
+   "app-mass-message button.lf-plus.add"
+  ],
+  "settled": ".smart-segment-modal-panel",
+  "reset": ".smart-segment-modal-panel button.btn-text",
+  "gone": ".smart-segment-modal-panel"
+ },
+ "home/state-mass-message-schedule": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(13)",
+   "app-mass-message i[class*=\"calendar\"]"
+  ],
+  "settled": ".dtp-dialog",
+  "reset": ".dtp-dialog button.btn-transparent",
+  "gone": ".dtp-dialog"
+ },
+ "home/state-mass-message-price": {
+  "click": [
+   "app-header .user-avatar-wrapper",
+   "app-menu-model .wrapper > :nth-child(13)",
+   "app-mass-message i.lf-lock"
+  ],
+  "settled": "app-set-lcm-price .dialog-body",
+  "reset": "app-set-lcm-price button.cancel-btn",
+  "gone": "app-set-lcm-price"
+ },
+ "home/state-post-create": {
+  "click": [
+   "app-create-post .create-post-body"
+  ],
+  "settled": "app-create-post-modal",
+  "reset": "nav",
+  "gone": "app-create-post-modal"
+ },
+ "home/state-post-create-pricing": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal i.lf-dollar"
+  ],
+  "settled": ".create-post_body_price",
+  "reset": "nav",
+  "gone": ".create-post_body_price"
+ },
+ "home/state-post-create-schedule": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal i[class*='calendar']"
+  ],
+  "settled": ".dtp-dialog",
+  "reset": ".dtp-dialog button.btn-transparent",
+  "gone": ".dtp-dialog"
+ },
+ "home/state-post-create-expiration": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal i.lf-expiring"
+  ],
+  "settled": ".expiration-date-dialog",
+  "reset": ".expiration-date-dialog button.btn-text",
+  "gone": ".expiration-date-dialog"
+ },
+ "home/state-post-create-poll": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal i.lf-poll"
+  ],
+  "settled": ".poll-addon_options",
+  "reset": "nav",
+  "gone": ".poll-addon_options"
+ },
+ "home/state-post-create-labels": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal button.labels"
+  ],
+  "settled": ".labels-modal-panel",
+  "reset": "nav",
+  "gone": ".labels-modal-panel"
+ },
+ "home/state-post-menu": {
+  "click": [
+   ".post-header button.lf-more"
+  ],
+  "settled": ".mat-mdc-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".mat-mdc-menu-panel"
+ },
+ "messages/state-filters": {
+  "click": [
+   "i.lf-sort-down"
+  ],
+  "settled": ".messages-filter-menu",
+  "reset": "key:Escape",
+  "gone": ".messages-filter-menu"
+ },
+ "messages/state-unread": {
+  "click": [
+   "i.lf-sort-down",
+   ".messages-filter-menu mat-radio-button:nth-child(2) input"
+  ],
+  "settled": ".messages-inbox div.no-messages",
+  "reset": "nav"
+ },
+ "messages/state-without-reply": {
+  "click": [
+   "i.lf-sort-down",
+   ".messages-filter-menu mat-radio-button:nth-child(3) input",
+   "i.lf-sort-down"
+  ],
+  "settled": ".messages-filter-menu mat-radio-button:nth-child(3).mat-mdc-radio-checked",
+  "reset": "key:Escape",
+  "gone": ".messages-filter-menu"
+ },
+ "messages/state-empty-filter": {
+  "click": [
+   "i.lf-sort-down",
+   ".messages-filter-menu mat-radio-button:nth-child(6) input",
+   "key:Escape"
+  ],
+  "settled": ".no-messages",
+  "reset": "nav",
+  "gone": ".no-messages"
+ },
+ "messages/state-more-menu": {
+  "click": [
+   "button.lf-more.cursor-pointer"
+  ],
+  "settled": ".mat-mdc-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".mat-mdc-menu-panel"
+ },
+ "messages/state-lists-panel": {
+  "click": [
+   "i.lf-pencil-edit"
+  ],
+  "settled": "mat-dialog-container",
+  "reset": "key:Escape",
+  "gone": "mat-dialog-container"
+ },
+ "schedule/state-filters": {
+  "click": [
+   "app-schedule button.ng-star-inserted:nth-child(3)"
+  ],
+  "settled": "app-schedule button.ng-star-inserted:nth-child(3).active",
+  "reset": "nav",
+  "gone": "app-schedule button.ng-star-inserted:nth-child(3).active"
+ },
+ "schedule/state-add": {
+  "click": [
+   "app-schedule i.lf-plus"
+  ],
+  "settled": ".add-new-scheduled-event",
+  "reset": "key:Escape",
+  "gone": ".add-new-scheduled-event"
+ },
+ "schedule/state-view-switch": {
+  "click": [
+   "app-schedule button.lf-calendar-days"
+  ],
+  "settled": "app-schedule",
+  "reset": "nav",
+  "gone": "app-schedule"
+ },
+ "fans/state-create-list": {
+  "click": [
+   "button.lf-plus-outline.btn-action"
+  ],
+  "settled": ".create-user-list-modal",
+  "reset": ".create-user-list-modal button.btn-text",
+  "gone": ".create-user-list-modal"
+ },
+ "fans/state-sort-lists": {
+  "click": [
+   "button.without-styles.lf-sort-down"
+  ],
+  "settled": ".cdk-overlay-pane",
+  "reset": "nav"
+ },
+ "fans/followers/state-filter": {
+  "click": [
+   "button.lf-sort-down.btn-action:not(.without-styles)"
+  ],
+  "settled": ".cdk-overlay-pane",
+  "reset": "nav"
+ },
+ "manage-labels/state-create": {
+  "click": [
+   "button.action-btn.lf-plus-outline"
+  ],
+  "settled": ".create-label-panel",
+  "reset": ".create-label-panel button.btn-cancel",
+  "gone": ".create-label-panel"
+ },
+ "analytics/state-period": {
+  "click": [
+   "button.lf-arrow-down-solid"
+  ],
+  "settled": ".cdk-overlay-pane",
+  "reset": "nav"
+ },
+ "analytics/state-add-widget": {
+  "click": [
+   "div.add-widget"
+  ],
+  "settled": "mat-dialog-container",
+  "reset": "nav"
+ },
+ "subscription-discounts/state-create": {
+  "click": [
+   "button.lf-plus.responsive"
+  ],
+  "settled": ".new-campaign-dialog-panel",
+  "reset": ".new-campaign-dialog-panel button.btn-text",
+  "gone": ".new-campaign-dialog-panel"
+ },
+ "settings/account/delegated-account/state-add": {
+  "click": [
+   "button.btn-primary.ng-star-inserted"
+  ],
+  "settled": ".add-delegated-account-dialog",
+  "reset": ".add-delegated-account-dialog button.lf-close",
+  "gone": ".add-delegated-account-dialog"
+ },
+ "settings/earnings/statements/state-period": {
+  "click": [
+   "app-settings input:not(app-header *)"
+  ],
+  "settled": ".cdk-overlay-pane",
+  "reset": "nav",
+  "gone": ".cdk-overlay-pane"
+ },
+ "settings/messages/messages-automation/state-add": {
+  "click": [
+   "mat-select"
+  ],
+  "settled": "mat-option",
+  "reset": "key:Escape",
+  "gone": "mat-option"
+ },
+ "settings/messages/message-price-rules/state-add": {
+  "click": [
+   "i.lf-pencil-edit"
+  ],
+  "settled": ".message-price-rule-add-dialog",
+  "reset": ".message-price-rule-add-dialog button.btn-bg-unset",
+  "gone": ".message-price-rule-add-dialog"
+ },
+ "settings/messages/individual-prices/state-edit": {
+  "click": [
+   "button.icon-btn i.lf-pencil-edit"
+  ],
+  "settled": ".individual-price-dialog",
+  "reset": "key:Escape",
+  "gone": ".individual-price-dialog"
+ },
+ "settings/profile/state-change-photo": {
+  "click": [
+   ".cover-actions button",
+   ".mat-mdc-menu-panel button:nth-child(1)"
+  ],
+  "settled": ".galleryModal",
+  "reset": "key:Escape",
+  "gone": ".galleryModal"
+ },
+ "settings/profile/state-change-cover": {
+  "click": [
+   ".cover-actions button",
+   ".mat-mdc-menu-panel button:nth-child(2)"
+  ],
+  "settled": ".galleryModal",
+  "reset": "key:Escape",
+  "gone": ".galleryModal"
+ },
+ "image-store/state-create-bundle": {
+  "click": [
+   "button.btn-gray.mat-mdc-menu-trigger",
+   ".mat-mdc-menu-panel button:nth-child(2)"
+  ],
+  "settled": ".create-bundle-dialog",
+  "reset": "nav",
+  "gone": ".create-bundle-dialog"
+ },
+ "messages/thread/state-options": {
+  "click": [
+   ".conversation-sidebar .avatar-holder .edit-menu-item"
+  ],
+  "settled": ".conversation-layout-menu",
+  "reset": "key:Escape",
+  "gone": ".conversation-layout-menu"
+ },
+ "messages/thread/state-info-sidebar": {
+  "click": [],
+  "settled": ".conversation-sidebar.active"
+ },
+ "messages/thread/state-info-sidebar-edit": {
+  "click": [
+   ".conversation-sidebar .avatar-holder .edit-menu-item",
+   ".conversation-layout-menu button"
+  ],
+  "settled": ".conversation-sidebar .edit-sidebar-actions",
+  "reset": ".edit-sidebar-actions .save-button",
+  "gone": ".conversation-sidebar .edit-sidebar-actions"
+ },
+ "messages/thread/state-media-files": {
+  "click": [
+   ".accordionContainer > :last-child .list-item"
+  ],
+  "settled": ".media-files-header",
+  "reset": ".media-files-header .lf-back",
+  "gone": ".media-files-header"
+ },
+ "messages/thread/state-theme": {
+  "click": [
+   ".accordionContainer > :nth-child(1) .list-item"
+  ],
+  "settled": ".conversation-theme-dialog",
+  "reset": "key:Escape",
+  "gone": ".conversation-theme-dialog"
+ },
+ "messages/thread/state-rename": {
+  "click": [
+   ".accordionContainer .list-item:has(.lf-schedule-now-outline)"
+  ],
+  "settled": ".rename-dialog app-rename-user",
+  "reset": "key:Escape",
+  "gone": ".rename-dialog app-rename-user"
+ },
+ "messages/thread/state-delete-confirm": {
+  "click": [
+   ".accordionContainer .list-item:has(.lf-delete-outline)"
+  ],
+  "settled": ".confirmDialog",
+  "reset": "key:Escape",
+  "gone": ".confirmDialog"
+ },
+ "messages/thread/state-private-notes": {
+  "click": [
+   "app-private-notes .lf-fullscreen-outline"
+  ],
+  "settled": ".private-notes-dialog",
+  "reset": ".private-notes-dialog .lf-close-outline",
+  "gone": ".private-notes-dialog"
+ },
+ "messages/thread/state-individual-price": {
+  "click": [
+   ".messages-actions button.btn-green2"
+  ],
+  "settled": ".individual-message-price",
+  "reset": ".individual-message-price button.btn-bg-unset",
+  "gone": ".individual-message-price"
+ },
+ "messages/thread/state-emoji-picker": {
+  "click": [
+   "app-message-input app-emoji-button button"
+  ],
+  "settled": "app-emoji-picker",
+  "reset": "key:Escape",
+  "gone": "app-emoji-picker"
+ },
+ "messages/thread/state-locked-media": {
+  "click": [
+   "app-message-input .media-actions button:has(> .lf-lock)"
+  ],
+  "settled": ".set-lcm-price-dialog",
+  "reset": "key:Escape",
+  "gone": ".set-lcm-price-dialog"
+ },
+ "messages/thread/state-media-cloud-picker": {
+  "click": [
+   "app-message-input .media-actions button:has(> .lf-mediacloud)"
+  ],
+  "settled": "app-media-cloud-modal",
+  "reset": "key:Escape",
+  "gone": "app-media-cloud-modal"
+ },
+ "messages/thread/state-message-menu": {
+  "click": [
+   "app-message:nth-last-child(1 of .own) .message-text",
+   "app-message:nth-last-child(1 of .own) button.message-option"
+  ],
+  "settled": ".options-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".options-menu-panel"
+ },
+ "messages/thread/state-message-reply": {
+  "click": [
+   "app-message:nth-last-child(1 of .own) .message-text",
+   "app-message:nth-last-child(1 of .own) button.message-option",
+   ".options-menu-panel .menu-group:first-child button"
+  ],
+  "settled": "app-reply-preview",
+  "reset": "app-message-input .reply-preview button.lf-close",
+  "gone": "app-reply-preview"
+ },
+ "messages/thread/state-message-edit": {
+  "click": [
+   "app-message:nth-last-child(1 of .own) .message-text",
+   "app-message:nth-last-child(1 of .own) button.message-option",
+   ".options-menu-panel button:has(.lf-pencil-edit-outline)"
+  ],
+  "settled": "app-message-input .send-message > .lf-close",
+  "reset": "app-message-input .send-message > .lf-close",
+  "gone": "app-message-input .send-message > .lf-close"
+ },
+ "messages/thread/state-message-delete": {
+  "click": [
+   "app-message:nth-last-child(1 of .own) .message-text",
+   "app-message:nth-last-child(1 of .own) button.message-option",
+   ".options-menu-panel .menu-group:last-child button:last-of-type"
+  ],
+  "settled": ".message-delete .message-box",
+  "reset": ".message-delete .actions .btn-white",
+  "gone": ".message-delete"
+ },
+ "messages/thread/state-reaction-picker": {
+  "click": [
+   "app-message:nth-last-child(1 of .own) .message-text",
+   "app-message:nth-last-child(1 of .own) app-emoji-button button"
+  ],
+  "settled": ".emoji-button-reaction-menu-panel .reaction-menu-wrapper",
+  "reset": "key:Escape",
+  "gone": ".emoji-button-reaction-menu-panel .reaction-menu-wrapper"
+ },
+ "home/state-post-create-fundraising": {
+  "click": [
+   "app-create-post .create-post-body",
+   "app-create-post-modal i.lf-fundraising"
+  ],
+  "settled": "app-fundraising-target-dialog mat-dialog-content",
+  "reset": "app-fundraising-target-dialog button.btn-transparent",
+  "gone": "app-fundraising-target-dialog"
+ },
+ "public-profile/state-post-menu": {
+  "click": [
+   ".post-header button.lf-more"
+  ],
+  "settled": ".mat-mdc-menu-panel",
+  "reset": "key:Escape",
+  "gone": ".mat-mdc-menu-panel"
+ },
+ "fans/state-empty": {
+  "click": [],
+  "settled": "app-empty-list .swiper-slide-active",
+  "reset": "nav"
+ },
+ "subscription-discounts/state-empty": {
+  "click": [],
+  "settled": "app-promotional-campaigns-page div.empty",
+  "reset": "nav"
+ },
+ "settings/messages/messages-automation/state-preview": {
+  "click": [],
+  "settled": "app-message-automation-preview .automation-preview",
+  "reset": "nav"
+ },
+ "settings/earnings/statements/state-empty": {
+  "click": [],
+  "settled": "app-statements .table-wrapper div.empty",
+  "reset": "nav"
+ },
+ "home/state-phone-menu": {
+  "click": [
+   "app-header .user-avatar-wrapper"
+  ],
+  "settled": "app-menu-model div.user-menu.active",
+  "reset": "nav",
+  "gone": "app-menu-model div.user-menu.active"
+ }
+}

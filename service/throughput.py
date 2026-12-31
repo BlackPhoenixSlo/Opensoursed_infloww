@@ -144,7 +144,7 @@ def _requeue(rows: list[tuple[tuple[int, str, str], list]]) -> int:
 
 
 async def flush(before: int | None = None, *, busy_ms: int | None = None) -> int:
-    from sqlalchemy import text
+    from sqlalchemy import insert, text
 
     from db.engine import get_session
     from db.models import ThroughputMinute
@@ -157,10 +157,11 @@ async def flush(before: int | None = None, *, busy_ms: int | None = None) -> int
                 if busy_ms is not None:
                     await s.execute(text(f"PRAGMA busy_timeout = {int(busy_ms)}"))
                 try:
-                    s.add_all(ThroughputMinute(minute=_dt(m), kind=kind, grp=grp,
-                                               n=r[0], n4xx=r[1], n5xx=r[2], n403=r[3], n429=r[4],
-                                               hist=json.dumps(r[5], separators=(",", ":")) if r[5] else None)
-                              for (m, kind, grp), r in rows)
+                    vals = [dict(minute=_dt(m), kind=kind, grp=grp, n=r[0], n4xx=r[1], n5xx=r[2], n403=r[3], n429=r[4],
+                                 hist=json.dumps(r[5], separators=(",", ":")) if r[5] else None)
+                            for (m, kind, grp), r in rows]
+                    for i in range(0, len(vals), 50):
+                        await s.execute(insert(ThroughputMinute.__table__).values(vals[i:i + 50]))
                     await s.commit()
                 except BaseException:
                     await s.rollback()

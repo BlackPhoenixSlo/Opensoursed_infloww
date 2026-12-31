@@ -5,15 +5,14 @@ import { usePathname } from "next/navigation";
 
 import { BELOW_LG, PHONE } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useRailSettings } from "@/hooks/useRailSettings";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { onMessagesProSurface, parseSurfaces, railVisibleOn, surfaceOf } from "@/lib/moneyRailStorage";
+import { onMessagesProSurface, parseSurfaces, railVisibleOn, surfaceOf, useRailSettings } from "@/lib/moneyRailStorage";
 
 const railPanel = lazyModule(() => import("./MoneyRailPanel"));
 
 export function MoneyRailRestoreButton() {
   const surface = surfaceOf(usePathname());
-  const { settings, commit } = useRailSettings();
+  const [settings, commit] = useRailSettings();
   const showHere = () => {
     if (!settings) return;
     commit({
@@ -42,7 +41,7 @@ export function MoneyRailRestoreButton() {
 export function MoneyRail() {
   const surface = surfaceOf(usePathname());
   const narrow = useMediaQuery(onMessagesProSurface(surface) ? BELOW_LG : PHONE);
-  const { settings, commit } = useRailSettings();
+  const [settings, commit] = useRailSettings();
   const show = !narrow && !!settings && railVisibleOn(settings, surface);
   const panel = useLazyModule(railPanel, show);
   if (!settings || !show || !panel) return null;

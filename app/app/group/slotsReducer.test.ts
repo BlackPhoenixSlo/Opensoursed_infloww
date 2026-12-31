@@ -101,6 +101,21 @@ describe("slotsReducer: hydrate", () => {
   });
 });
 
+describe("slotsReducer: a set opened before hydrate", () => {
+  const hydrate = (held: GroupSlot[] = []): Action =>
+    ({ type: "hydrate", slots: [s(1), s(2)], heldElsewhere: [{ slots: held }] });
+  const replace: Action = { type: "replace", slots: [s(7), s(8), s(9)] };
+  it.each<[string, Action[], GroupSlot[], number]>([
+    ["a replace wins over the restored list", [replace, hydrate()], [s(7), s(8), s(9)], 0],
+    ["a replace still gives up fans an older tab holds", [replace, hydrate([s("8")])], [s(7), s(9)], 0],
+    ["an add after the replace stays", [replace, add(5), hydrate()], [s(7), s(8), s(9), s(5)], 3],
+    ["an empty replace does not block the restore", [{ type: "replace", slots: [] }, hydrate()], [s(1), s(2)], 1],
+    ["a lone add does not block the restore", [add(5), hydrate()], [s(1), s(2)], 1],
+  ])("%s", (_name, actions, want, active) => {
+    expect(fold(initialSlotsState, actions)).toMatchObject({ hydrated: true, slots: want, active });
+  });
+});
+
 describe("slotsReducer: the shown pane follows the fan", () => {
   const cur = [s(1), s(2), s(3), s(4)];
   it.each<[string, number, Action, number]>([

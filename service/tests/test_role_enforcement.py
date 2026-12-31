@@ -2109,7 +2109,7 @@ def case_role_and_agency_reads_share_one_fresh_checkout():
             assert r.status_code == 200, (r.status_code, r.text)
         _with_fake_of(check)
         assert counts == {"roles": 1, "agency": 0, "mirror": 0}, counts
-        assert len(agency_queries) == 2, agency_queries
+        assert len(agency_queries) == 1, agency_queries
     finally:
         server._resolve_account_id = resolve
         permissions.get_session, agency_ctx.get_session, employees.get_session = originals
@@ -2187,7 +2187,7 @@ def case_single_agency_role_guard_reads_current_allowlist():
         asyncio.run(change(True))
         r = CHATTER_A.get(f"{ME}?account_id={account_id}",
                           headers={"X-Account-Id": account_id})
-        assert r.status_code == 403 and r.json() == {"detail": "not your account"}, r.text
+        assert r.status_code == 403 and r.text == "not your account", r.text
     finally:
         server._resolve_account_id = resolve
         asyncio.run(change(False))
@@ -2459,8 +2459,13 @@ def case_events_strip_reply_text_for_creators_whose_chats_the_role_does_not_gran
     import chatters
     import events
 
+    from types import SimpleNamespace
+
     class _Req:
         headers: dict = {}
+
+        def __init__(self):
+            self.state = SimpleNamespace(ring_mark_before_identity=events.ring_mark())
 
         async def is_disconnected(self) -> bool:
             return False

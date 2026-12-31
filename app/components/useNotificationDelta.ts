@@ -75,46 +75,21 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
   }
 }
 
-type PendingMoneyEntry = { key: readonly unknown[]; rows: NotificationItem[]; seen: Set<string> };
-const pendingMoneySeeds = new Map<QueryClient, Map<string, PendingMoneyEntry>>();
-let moneyFlushBound = false;
-
-function flushMoneySeeds(): void {
-  if (!pendingMoneySeeds.size) return;
-  const batches = [...pendingMoneySeeds.entries()];
-  pendingMoneySeeds.clear();
-  for (const [qc, byKey] of batches) {
-    for (const { key, rows } of byKey.values()) {
-      try {
-        const prev = qc.getQueryData<NotificationItem[]>(key);
-        if (!prev) continue;
-        const merged: NotificationItem[] = [];
-        for (let i = rows.length - 1; i >= 0; i--) merged.push(rows[i]);
-        qc.setQueryData(key, [...merged, ...prev].slice(0, MONEY_ROWS_CAP));
-      } catch (err) {
-        console.error("[notif-delta] flush money seed failed", err);
-        void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
-      }
-    }
-  }
-}
+type LiveRow = NotificationItem & { alsoIds?: readonly string[] };
 
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const key = moneyListKey(n.accountId, n.typeKey);
   if (!key) return;
-  const prev = qc.getQueryData<NotificationItem[]>(key);
+  const prev = qc.getQueryData<LiveRow[]>(key);
   const ids = idsOf(n);
-  if (prev?.some((r) => ids.includes(String(r.id)))) return;
-  const batching = !!eventBus.inBatch?.() && typeof eventBus.onBatchEnd === "function";
-  const k = batching ? key.join("\0") : "";
-  const byKey = batching ? pendingMoneySeeds.get(qc) : undefined;
-  const entry = byKey?.get(k);
-  if (entry && ids.some((id) => entry.seen.has(id))) return;
+  if (prev?.some((r) => ids.includes(String(r.id)) || r.alsoIds?.some((id) => ids.includes(id)))) return;
   noteMoneyArrival(n.accountId, n.id);
   if (!prev) return;
-  const row: NotificationItem = {
+  const alsoIds = (n.ownIds ?? ids).filter((id) => id !== n.id);
+  const row: LiveRow = {
     id: n.id,
+    ...(alsoIds.length > 0 && { alsoIds }),
     type: n.rawType,
     text: n.historyText ?? n.text,
     createdAt: new Date(n.createdMs).toISOString(),
@@ -122,24 +97,6 @@ function seedMoneyList(qc: QueryClient, n: Arrival): void {
     replacePairs: n.replacePairs,
     ...amountOf(n),
   };
-  if (batching) {
-    if (!moneyFlushBound) {
-      moneyFlushBound = true;
-      eventBus.onBatchEnd(flushMoneySeeds);
-    }
-    let map = byKey;
-    if (!map) {
-      map = new Map();
-      pendingMoneySeeds.set(qc, map);
-    }
-    if (entry) {
-      entry.rows.push(row);
-      for (const id of ids) entry.seen.add(id);
-    } else {
-      map.set(k, { key, rows: [row], seen: new Set(ids) });
-    }
-    return;
-  }
   qc.setQueryData(key, [row, ...prev].slice(0, MONEY_ROWS_CAP));
 }
 

@@ -13,6 +13,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import of_pacing
+import read_batch
 import send_ops
 import smart_message_extras as extras
 from attribution import write_outbound_attribution
@@ -132,8 +133,8 @@ async def _last_crawl(account_id: str) -> datetime | None:
     snap_at = select(func.max(SubscriberSnapshot.seen_at)).where(
         SubscriberSnapshot.account_id == aid
     ).scalar_subquery()
-    async with get_session() as s:
-        return (await s.execute(select(func.coalesce(crawl_at, snap_at)))).scalar()
+    ((crawled,),) = await read_batch.rows("last_crawl", select(func.coalesce(crawl_at, snap_at)))
+    return crawled
 
 
 async def last_crawl_was_empty(account_id: str) -> bool:
@@ -173,17 +174,16 @@ async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
     if not hit:
         st = read_cache.stamp(tables)
         found: list[tuple[int, datetime | None]] = []
-        async with get_session() as s:
-            for i in range(0, len(sorted_ids), 400):
-                chunk = sorted_ids[i:i + 400]
-                rows = (await s.execute(
-                    select(SubscriberSnapshot.fan_id, SubscriberSnapshot.expired_at).where(
-                        SubscriberSnapshot.account_id == aid,
-                        SubscriberSnapshot.fan_id.in_(chunk),
-                        SubscriberSnapshot.seen_at == crawl,
-                        SubscriberSnapshot.renew_on.is_(False),
-                    ))).all()
-                found.extend((int(r[0]), r[1]) for r in rows)
+        for i in range(0, len(sorted_ids), 400):
+            chunk = sorted_ids[i:i + 400]
+            rows = await read_batch.rows(
+                "renew_off", select(SubscriberSnapshot.fan_id, SubscriberSnapshot.expired_at).where(
+                    SubscriberSnapshot.account_id == aid,
+                    SubscriberSnapshot.fan_id.in_(chunk),
+                    SubscriberSnapshot.seen_at == crawl,
+                    SubscriberSnapshot.renew_on.is_(False),
+                ))
+            found.extend((int(r[0]), r[1]) for r in rows)
         pairs = tuple(found)
         read_cache.store(tables, key, pairs, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return {fid for fid, exp in pairs if exp is None or exp > now}

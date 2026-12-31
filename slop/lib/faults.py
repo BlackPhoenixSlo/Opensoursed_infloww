@@ -247,17 +247,21 @@ def _chatter_access_ignored() -> None:
 
 
 def _chatter_identity_cache_stale() -> None:
-    """The chatter identity cache (service/chatter_identity_cache.py) with
-    invalidation and TTL disabled: the bug class is any write site that misses the
-    invalidation. A Chatter Access restriction leaves the chatter's cached identity
-    in place, so the chatter keeps a Creator taken away from it (the TTL is pinned
-    so the run does not depend on when the entry was loaded). Only the own-Agency
-    isolation check's restriction probe (its direct read) can see it."""
-    import chatter_identity_cache
+    """A chatter's first loaded identity (chatters.cached_identity) is kept for the
+    whole run: the bug class is an identity cache that no longer follows commits.
+    A Chatter Access restriction leaves the chatter's identity in place, so the
+    chatter keeps a Creator taken away from it. Only the own-Agency isolation
+    check's restriction probe (its direct read) can see it."""
+    import chatters
 
-    assert hasattr(chatter_identity_cache, "invalidate") and hasattr(chatter_identity_cache, "TTL_S")
-    chatter_identity_cache.invalidate = lambda: None
-    chatter_identity_cache.TTL_S = float("inf")
+    real, held = chatters.cached_identity, {}
+
+    async def stale(chatter_id, grant_gen=None):
+        if chatter_id not in held:
+            held[chatter_id] = await real(chatter_id, grant_gen)
+        return held[chatter_id]
+
+    chatters.cached_identity = stale
 
 
 def _reports_ignore_of_earnings() -> None:

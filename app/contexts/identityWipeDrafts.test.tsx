@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { QueryClient, QueryClientProvider, onlineManager, useQuery } from "@tanstack/react-query";
 
+import AuthGate from "@/components/auth/AuthGate";
 import ChatterLogin from "@/components/auth/ChatterLogin";
 import SecurityPersonalTab from "@/components/settings/SecurityPersonalTab";
 import { ChatterProvider, useChatter } from "@/contexts/ChatterContext";
 import { clearIdentityMemory, UserProvider, useUser, wipeIdentityStorage } from "@/contexts/UserContext";
 import { REVALIDATE_COOLDOWN_MS } from "@/contexts/userSessionReducer";
 import { AUTH_SNAPSHOT_KEY, writeAuthSnapshot } from "@/lib/authSnapshot";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { resetInline } from "@/lib/inlineBoot";
 import { applyScript, chatDraftKey } from "@/lib/ofMirrorChat";
 import { massDraftKey, tickMassList } from "@/lib/ofMirrorMass";
@@ -17,6 +20,7 @@ import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/messages-pro",
   useRouter: () => ({ replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(""),
 }));
@@ -27,6 +31,8 @@ vi.mock("@/lib/webPush", async (importOriginal) => ({
 }));
 
 const ALICE = { user_id: "u1", username: "alice" };
+const BOB = { user_id: "u2", username: "bob" };
+const DANA = { chatter_id: "c2", username: "dana", display_name: null, color: null, owners: [] };
 const CAROL = { chatter_id: "c1", username: "carol", display_name: null, color: null, owners: [] };
 
 const VAULT_PICK_KEY = vaultPickKey("100", "messages/chat/state-vault", "42");
@@ -395,5 +401,286 @@ describe("identity draft sweep without loading chatDrafts", () => {
     expectDraftsGone(window.sessionStorage);
     expectDraftsGone(window.localStorage);
     expectNonDraftsKept();
+  });
+});
+
+describe("a tab whose session ended and that then becomes someone", () => {
+  type Session = { owner?: typeof ALICE; chatter?: typeof CAROL };
+  const OWNER_KEY = "oi:draft-owner";
+  const A_QUERY = ["messages", "100", 7];
+  let session: Session;
+  let login: ReturnType<typeof useUser>["login"];
+
+  function Who() {
+    const { user, boot, login: ownerLogin } = useUser();
+    const { chatter, loading } = useChatter();
+    login = ownerLogin;
+    return <span data-testid="who">{user?.username ?? chatter?.username ?? (boot === "settled" && !loading ? "nobody" : "loading")}</span>;
+  }
+
+  function mountTab() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <UserProvider><ChatterProvider><Who /></ChatterProvider></UserProvider>
+      </QueryClientProvider>,
+    );
+    return { qc, unmount: view.unmount };
+  }
+
+  const shows = (name: string) => waitFor(() => expect(screen.getByTestId("who")).toHaveTextContent(name));
+  const otherTabSignsIn = (next: Session) => {
+    session = next;
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: AUTH_SNAPSHOT_KEY })); });
+  };
+
+  async function expiredTabOf(first: Session, name: string) {
+    session = first;
+    const before = mountTab();
+    await shows(name);
+    seedAllDrafts(false);
+    before.unmount();
+    session = {};
+    const { qc } = mountTab();
+    await shows("nobody");
+    qc.setQueryData(A_QUERY, [{ id: 1 }]);
+    expectDraftsKept(window.sessionStorage);
+    return qc;
+  }
+
+  async function answer(url: string): Promise<Response> {
+    if (url === "/auth/me") return session.owner ? jsonRes(session.owner) : jsonRes(null, 401);
+    if (url === "/chatter/me") return session.chatter ? jsonRes(session.chatter) : jsonRes(null, 401);
+    if (url === "/auth/login") return jsonRes(BOB);
+    return jsonRes([]);
+  }
+
+  beforeEach(() => {
+    session = {};
+    fetchMock.mockImplementation(answer);
+  });
+
+  it.each<[string, Session, string, Session, string, string]>([
+    ["owner -> another owner", { owner: ALICE }, "alice", { owner: BOB }, "bob", "u:u2"],
+    ["chatter -> another chatter", { chatter: CAROL }, "carol", { chatter: DANA }, "dana", "c:c2"],
+    ["owner -> chatter", { owner: ALICE }, "alice", { chatter: CAROL }, "carol", "c:c1"],
+    ["chatter -> owner", { chatter: CAROL }, "carol", { owner: ALICE }, "alice", "u:u1"],
+  ])("%s, signed in from another tab: drafts and cached reads of the first are gone", async (_name, first, firstName, next, nextName, stamp) => {
+    const qc = await expiredTabOf(first, firstName);
+    otherTabSignsIn(next);
+    await shows(nextName);
+    expectDraftsGone(window.sessionStorage);
+    expect(qc.getQueryData(A_QUERY)).toBeUndefined();
+    expect(window.sessionStorage.getItem(OWNER_KEY)).toBe(stamp);
+    expectNonDraftsKept();
+  });
+
+  it.each<[string, Session, string]>([
+    ["owner", { owner: ALICE }, "alice"],
+    ["chatter", { chatter: CAROL }, "carol"],
+  ])("the same %s signing in again from another tab keeps every draft", async (_name, who, name) => {
+    const qc = await expiredTabOf(who, name);
+    otherTabSignsIn(who);
+    await shows(name);
+    expectDraftsKept(window.sessionStorage);
+    expect(qc.getQueryData(A_QUERY)).toEqual([{ id: 1 }]);
+    expectNonDraftsKept();
+  });
+
+  it("a browser with both cookies: /chatter/me answering before /auth/me does not take the owner's drafts", async () => {
+    session = { owner: ALICE, chatter: CAROL };
+    const before = mountTab();
+    await shows("alice");
+    seedAllDrafts(false);
+    before.unmount();
+    writeAuthSnapshot(null);
+    let answerOwner!: () => void;
+    fetchMock.mockImplementation((url: string) => (url === "/auth/me"
+      ? new Promise<Response>((r) => { answerOwner = () => r(jsonRes(ALICE)); })
+      : answer(url)));
+    mountTab();
+    await shows("carol");
+    expectDraftsKept(window.sessionStorage);
+    await act(async () => { answerOwner(); });
+    await shows("alice");
+    expectDraftsKept(window.sessionStorage);
+  });
+
+  it("a password sign-in as someone else wipes the memory once", async () => {
+    await expiredTabOf({ owner: ALICE }, "alice");
+    const wiped = vi.fn();
+    registerIdentityReset(wiped);
+    await act(async () => { await login("bob", "secret-pw"); });
+    await shows("bob");
+    expectDraftsGone(window.sessionStorage);
+    expect(wiped).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(OWNER_KEY)).toBe("u:u2");
+  });
+
+  it("a live chatter change wipes the memory once and leaves the tab stamped for the new chatter", async () => {
+    session = { chatter: CAROL };
+    mountTab();
+    await shows("carol");
+    seedAllDrafts(false);
+    const wiped = vi.fn();
+    registerIdentityReset(wiped);
+    otherTabSignsIn({ chatter: DANA });
+    await shows("dana");
+    expectDraftsGone(window.sessionStorage);
+    expect(wiped).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(OWNER_KEY)).toBe("c:c2");
+  });
+});
+
+describe("the gate of a reloaded tab, /auth/me and /chatter/me answered one by one", () => {
+  const OWNER_KEY = "oi:draft-owner";
+  const READ = ["messages", "100", 7];
+  const json401 = () => jsonRes(null, 401);
+  const waiting = new Map<string, () => void>();
+  const answers = new Map<string, () => Response>();
+  let mounts: { pick: number[]; read: string }[];
+
+  function Shell() {
+    const [pick] = useState(() => loadVaultPick(window.sessionStorage, VAULT_PICK_KEY).ids);
+    const { data } = useQuery({ queryKey: READ, queryFn: () => new Promise<string>(() => {}), staleTime: Infinity });
+    const [first] = useState(() => ({ pick, read: data ?? "loading" }));
+    if (!mounts.includes(first)) mounts.push(first);
+    return <div>SHELL {data ?? "loading"} {pick.length}</div>;
+  }
+
+  async function reload(stamp: string | null, seed: (qc: QueryClient) => void = () => {}) {
+    seedAllDrafts(false);
+    if (stamp) window.sessionStorage.setItem(OWNER_KEY, stamp);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(READ, "read of the last person");
+    seed(qc);
+    render(
+      <QueryClientProvider client={qc}>
+        <UserProvider><ChatterProvider><AuthGate><Shell /></AuthGate></ChatterProvider></UserProvider>
+      </QueryClientProvider>,
+    );
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  }
+
+  const answer = (url: string, res: () => Response) => act(async () => {
+    answers.set(url, res);
+    waiting.get(url)?.();
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  const shell = () => screen.queryByText(/^SHELL/)?.textContent ?? null;
+
+  beforeEach(() => {
+    mounts = [];
+    waiting.clear();
+    answers.clear();
+    fetchMock.mockImplementation((url: string) => {
+      if (url !== "/auth/me" && url !== "/chatter/me") return Promise.resolve(jsonRes([]));
+      return new Promise<Response>((resolve, reject) => {
+        waiting.set(url, () => { try { resolve(answers.get(url)!()); } catch (e) { reject(e); } });
+      });
+    });
+  });
+
+  it.each(["c:c1", "u:u1"])("stamp of %s, chatter answered first: closed until /auth/me answers, then open with nothing of theirs", async (stamp) => {
+    await reload(stamp);
+    await answer("/chatter/me", () => jsonRes(DANA));
+    expect(shell()).toBeNull();
+    expectDraftsKept(window.sessionStorage);
+    await answer("/auth/me", json401);
+    expect(shell()).toBe("SHELL loading 0");
+    expect(mounts).toEqual([{ pick: [], read: "loading" }]);
+    expectDraftsGone(window.sessionStorage);
+    expect(window.sessionStorage.getItem(OWNER_KEY)).toBe("c:c2");
+    expectNonDraftsKept();
+  });
+
+  it.each([["the same person", "c:c2"], ["nobody", null]])("stamp of %s: open as soon as /chatter/me answers, drafts kept", async (_name, stamp) => {
+    await reload(stamp);
+    await answer("/chatter/me", () => jsonRes(DANA));
+    expect(shell()).toBe("SHELL read of the last person 1");
+    await answer("/auth/me", json401);
+    expect(shell()).toBe("SHELL read of the last person 1");
+    expect(mounts).toHaveLength(1);
+    expectDraftsKept(window.sessionStorage);
+  });
+
+  it("an owner over someone else's stamp opens with nothing of theirs, a painted one too", async () => {
+    writeAuthSnapshot(BOB);
+    await reload("u:u1");
+    expect(shell()).toBe("SHELL loading 0");
+    expect(mounts).toEqual([{ pick: [], read: "loading" }]);
+    expectDraftsGone(window.sessionStorage);
+  });
+
+  const restored = (qc: QueryClient) => qc.setQueryData(["chatter", "self"], DANA, { updatedAt: Date.now() - 60_000 });
+
+  it("a chatter restored from the saved cache over someone else's stamp waits for the live read", async () => {
+    await reload("c:c1", restored);
+    await answer("/auth/me", json401);
+    expect(shell()).toBeNull();
+    await answer("/chatter/me", () => jsonRes(DANA));
+    expect(shell()).toBe("SHELL loading 0");
+    expectDraftsGone(window.sessionStorage);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["failed", () => answer("/chatter/me", () => jsonRes({}, 502))],
+    ["paused offline", async () => {}],
+  ])("that live read %s: the gate does not stay loading", async (name, chatterRead) => {
+    if (name === "paused offline") onlineManager.setOnline(false);
+    try {
+      await reload("c:c1", restored);
+      await answer("/auth/me", json401);
+      await chatterRead();
+      expect(shell()).toMatch(/^SHELL/);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("a live read that pauses, then resumes, never closes a shell already open", async () => {
+    onlineManager.setOnline(false);
+    try {
+      await reload("c:c1", restored);
+      await answer("/auth/me", json401);
+      expect(shell()).toMatch(/^SHELL/);
+      onlineManager.setOnline(true);
+      await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+      expect(waiting.has("/chatter/me")).toBe(true);
+      expect(shell()).toMatch(/^SHELL/);
+      await answer("/chatter/me", () => jsonRes(DANA));
+      expect(mounts).toHaveLength(1);
+      expectDraftsGone(window.sessionStorage);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("/auth/me slow over someone else's stamp: a signed-in chatter waits on the skeleton, never on the sign-in form", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 20 });
+    try {
+      await reload("c:c1");
+      await answer("/chatter/me", () => jsonRes(DANA));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+      expect(document.querySelector("[data-auth-blocked]")).toBeNull();
+      expect(shell()).toBeNull();
+      await answer("/auth/me", json401);
+      expect(shell()).toBe("SHELL loading 0");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["502", () => jsonRes({}, 502)],
+    ["403", () => jsonRes({}, 403)],
+    ["no network", (): Response => { throw new TypeError("Failed to fetch"); }],
+  ])("/auth/me fails at boot (%s): the chatter gets the tab without the last person's drafts", async (_name, res) => {
+    await reload("c:c1");
+    await answer("/chatter/me", () => jsonRes(DANA));
+    await answer("/auth/me", res);
+    expect(shell()).toBe("SHELL loading 0");
+    expectDraftsGone(window.sessionStorage);
+    expect(window.sessionStorage.getItem(OWNER_KEY)).toBe("c:c2");
   });
 });

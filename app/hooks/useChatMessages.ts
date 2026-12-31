@@ -13,7 +13,7 @@ import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
-import { absorbEcho, appendMsg, awaitingEcho, carryOptimisticMeta, dropMsg, dropTombstoned, failMsg, reconcileMsg, sameSend, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
+import { absorbRow, appendMsg, awaitingEcho, claimEcho, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { chatUpKey } from "@/lib/perfUpstream";
 import { watchWire, wireNow, wireTiming } from "@/lib/perfResource";
@@ -465,29 +465,17 @@ export function mergeTopPage(
 ): OFMessage[] {
   if (prev.length === 0) return fresh;
   const prevById = new Map(prev.map((m) => [String(m.id), m]));
-  const pending = prev.filter(awaitingEcho);
-  const absorbed = new Set<number>();
-  const matchesPoll = (p: OFMessage, m: OFMessage) =>
-    p.fromUser?.id != null && m.fromUser?.id != null && sameUserId(p.fromUser.id, m.fromUser.id) && sameSend(p, m)
-    && Date.parse(toUtcIso(m.createdAt)) >= Date.parse(toUtcIso(p.createdAt)) - 60_000;
-  const freshMerged = fresh.map((m, idx) => {
+  const waiting = prev.filter(awaitingEcho);
+  const claimed = new Set<OFMessage>();
+  const freshMerged = fresh.map((m) => {
     const had = prevById.get(String(m.id));
-    if (had?._tempId != null) return carryOptimisticMeta(had, m);
-    if (!had && pending.length > 0 && m.fromUser?.id != null) {
-      const cands = pending.filter((p) => !absorbed.has(p._tempId!) && matchesPoll(p, m));
-      if (cands.length > 0) {
-        const hasUncertain = cands.some((p) => p._failedUncertain);
-        const unseenMatches = hasUncertain
-          ? fresh.slice(idx).filter((u) => !prevById.has(String(u.id)) && cands.some((p) => matchesPoll(p, u))).length
-          : cands.length;
-        if (!hasUncertain || cands.length <= unseenMatches) {
-          const hit = cands.find((p) => !p._failed) ?? cands[0];
-          absorbed.add(hit._tempId!);
-          return absorbEcho(hit, m);
-        }
-      }
-    }
-    return m;
+    if (had?._tempId != null) return absorbRow(had, m);
+    const bubble = had ? undefined : claimEcho(
+      waiting.filter((p) => !claimed.has(p) && sameUserId(p.fromUser?.id, m.fromUser?.id)), m,
+    );
+    if (!bubble) return m;
+    claimed.add(bubble);
+    return absorbRow(bubble, m);
   });
   const freshIds = new Set(freshMerged.map((m) => String(m.id)));
   let minFreshId = Infinity;
@@ -504,7 +492,7 @@ export function mergeTopPage(
   const older: OFMessage[] = [];
   const tail: OFMessage[] = [];
   for (const m of prev) {
-    if (m._head || freshIds.has(String(m.id)) || (m._tempId != null && absorbed.has(m._tempId))) continue;
+    if (m._head || freshIds.has(String(m.id)) || claimed.has(m)) continue;
     const id = numericMessageId(m.id);
     if (id >= MASS_PLACEHOLDER_MIN && id < MASS_PLACEHOLDER_END) {
       const at = Date.parse(toUtcIso(m.createdAt));

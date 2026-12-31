@@ -11,7 +11,7 @@ import { useChatMessages } from "@/hooks/useChatMessages";
 import { useAccountCan } from "@/hooks/useAccountRow";
 import { ofUserNameQuery } from "@/hooks/useOFUser";
 import { useSendMessage } from "@/hooks/useSendMessage";
-import { describeLoadError, relay, type OFChatItem, type OFMessage } from "@/lib/relay";
+import { describeLoadError, relay, type OFMessage } from "@/lib/relay";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
@@ -55,22 +55,6 @@ export function GroupPane({
 
   const handle = useChatMessages({ accountId, fanId, enabled: true });
   const platform = useAccountPlatform(accountId);
-
-  const chat: OFChatItem = useMemo(
-    () => ({
-      withUser: {
-        id: fanId,
-        name: userQ.data?.name,
-        username: userQ.data?.username,
-        avatar: userQ.data?.avatar ?? null,
-        customNickname: userQ.data?.customNickname ?? null,
-      },
-      __accountId: accountId,
-      hasUnread: false,
-    }),
-    [accountId, fanId, userQ.data?.name, userQ.data?.username, userQ.data?.avatar, userQ.data?.customNickname],
-  );
-  void chat;
 
   const sender = useSendMessage({
     accountId,

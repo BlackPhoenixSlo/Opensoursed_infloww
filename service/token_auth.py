@@ -9,10 +9,11 @@ from typing import Any, Iterable, NamedTuple
 from sqlalchemy import select, update
 from starlette.routing import Match
 
+import commit_cache
 import owner_tokens
 import report_files
 import toolbox_decide as td
-from agency_scope import agency_account_ids
+from agency_scope import account_ids_json
 from db.engine import get_session
 from db.models import OwnerToken, User
 
@@ -133,25 +134,30 @@ async def _touch(token_id: int, now: datetime) -> None:
         log.debug("owner token last_used_at bump skipped (non-fatal)", exc_info=True)
 
 
-async def resolve(token: str) -> Owner | None:
+async def _load(digest: str):
     async with get_session() as s:
-        found = (await s.execute(
-            select(OwnerToken, User).join(User, User.id == OwnerToken.user_id)
-            .where(OwnerToken.token_sha256 == owner_tokens.digest(token))
+        return (await s.execute(
+            select(OwnerToken, User, account_ids_json(User.id)).join(User, User.id == OwnerToken.user_id)
+            .where(OwnerToken.token_sha256 == digest)
         )).first()
-        if found is None:
-            return None
-        tok, user = found
-        now = datetime.utcnow()
-        verdict = owner_tokens.verdict(
-            created_at=tok.created_at, expires_at=tok.expires_at, revoked_at=tok.revoked_at,
-            valid_after=user.sessions_valid_after, last_used_at=tok.last_used_at, now=now,
-        )
-        if verdict == "refuse":
-            return None
-        access = "read" if owner_tokens.is_read_token(token) or tok.access != td.FULL_ACCESS else td.FULL_ACCESS
-        owner = Owner(user.id, user.username, frozenset(await agency_account_ids(s, user.id)), tok.id, tok.name,
-                      access)
+
+
+async def resolve(token: str) -> Owner | None:
+    digest = owner_tokens.digest(token)
+    found = await commit_cache.read(("owner_token", digest), lambda: _load(digest),
+                                    ("owner_tokens", "users", "user_accounts"))
+    if found is None:
+        return None
+    tok, user, accounts = found
+    now = datetime.utcnow()
+    verdict = owner_tokens.verdict(
+        created_at=tok.created_at, expires_at=tok.expires_at, revoked_at=tok.revoked_at,
+        valid_after=user.sessions_valid_after, last_used_at=tok.last_used_at, now=now,
+    )
+    if verdict == "refuse":
+        return None
+    access = "read" if owner_tokens.is_read_token(token) or tok.access != td.FULL_ACCESS else td.FULL_ACCESS
+    owner = Owner(user.id, user.username, frozenset(json.loads(accounts)), tok.id, tok.name, access)
     if verdict == "touch":
         await _touch(owner.token_id, now)
     return owner

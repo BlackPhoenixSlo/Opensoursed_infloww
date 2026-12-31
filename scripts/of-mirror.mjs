@@ -2341,6 +2341,7 @@ function titleFor(main, { section, sub, label }) {
   return parts.length ? `${head}: ${parts.join(" › ")}` : head;
 }
 
+const flat = (css) => css.replace(/translateZ\(0(?:px)?\)/g, "translate(0)").replace(/translate3d\(([^(),]+),([^(),]+),\s*0(?:px)?\)/g, "translate($1,$2)");
 
 function copyAssets() {
   const queue = [...assets];
@@ -2355,9 +2356,12 @@ function copyAssets() {
       continue;
     }
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
-    if (!file.endsWith(".css")) continue;
+    if (!file.endsWith(".css")) {
+      fs.copyFileSync(src, dst);
+      continue;
+    }
     const css = fs.readFileSync(src, "utf8");
+    fs.writeFileSync(dst, flat(css));
     for (const m of css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) {
       const ref = m[1].split(/[?#]/)[0];
       if (!ref || /^(data:|#|[a-z]+:\/\/|\/)/i.test(ref)) continue;

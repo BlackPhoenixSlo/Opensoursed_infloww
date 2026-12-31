@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { liveHeadFetched, prefetchChatMessages } from "@/hooks/useChatMessages";
@@ -8,6 +8,7 @@ import {
   attachRqBounds,
   DEFAULT_INACTIVE_CAP,
   INACTIVE_FAMILY_CAPS,
+  OPENED_SEEDS_CAP,
   trimInactiveQueries,
 } from "./rqBounds";
 
@@ -128,5 +129,53 @@ describe("rqBounds", () => {
     expect(qc2.getQueryData(["messages", "a1", 0])).toBeUndefined();
     expect(qc2.getQueryData(["custom-paused", "a1", 0])).toEqual({ ok: true });
     qc2.clear();
+  });
+
+  it("keeps few saved copies of chats already opened with live history, and every copy a chat still needs", async () => {
+    const getSpy = vi.spyOn(relay, "get").mockImplementation(async () => ({ list: [{ id: 10, text: "hi" }], hasMore: false }));
+    const qc = new QueryClient();
+    let now = 1_000;
+    const used = new Map<string, number>();
+    const stopUse = qc.getQueryCache().subscribe((e) => { used.set(e.query.queryHash, ++now); });
+    const stop = attachRqBounds(qc, (q) => used.get(q.queryHash) ?? 0);
+    const seedKey = (fan: number) => ["messages-local-seed", "a1", fan, 30];
+    const warm = (fan: number) => qc.setQueryData(seedKey(fan), { messages: [{ message_id: fan }] });
+    const openAndClose = (fan: number) => new QueryObserver(qc, { queryKey: seedKey(fan), staleTime: Infinity }).subscribe(() => {})();
+    const kept = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i).filter((f) => qc.getQueryData(seedKey(f))).length;
+    try {
+      for (let f = 0; f < 60; f++) {
+        await prefetchChatMessages(qc, "a1", f, { yieldOnOpen: false });
+        warm(f);
+        openAndClose(f);
+      }
+      for (let f = 100; f < 130; f++) {
+        await prefetchChatMessages(qc, "a1", f, { yieldOnOpen: false });
+        warm(f);
+      }
+      for (let f = 200; f < 230; f++) {
+        warm(f);
+        openAndClose(f);
+      }
+      await Promise.resolve();
+      expect(kept(0, 60)).toBe(OPENED_SEEDS_CAP);
+      expect(qc.getQueryData(seedKey(59))).toBeDefined();
+      expect(kept(100, 30)).toBe(30);
+      expect(kept(200, 30)).toBe(30);
+
+      warm(59);
+      for (let f = 300; f < 330; f++) {
+        await prefetchChatMessages(qc, "a1", f, { yieldOnOpen: false });
+        warm(f);
+        openAndClose(f);
+      }
+      await Promise.resolve();
+      expect(qc.getQueryData(seedKey(58))).toBeUndefined();
+      expect(qc.getQueryData(seedKey(59))).toBeDefined();
+    } finally {
+      stop();
+      stopUse();
+      getSpy.mockRestore();
+      qc.clear();
+    }
   });
 });

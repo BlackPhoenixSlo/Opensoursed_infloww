@@ -89,13 +89,12 @@ async def _advance_chat_preview(
 
 async def _manual_yield_seconds(account_id: str) -> int:
     try:
-        from db.models import AccountAiConfig
-        async with get_session() as s:
-            cfg = await s.get(AccountAiConfig, str(account_id))
+        import webhook_dispatch
+        raw = await webhook_dispatch.raw_config(account_id)
     except Exception:
         log.debug("manual_yield_seconds read failed", exc_info=True)
         return _DEFAULT_MANUAL_YIELD_S
-    return manual_yield_s(cfg.webhook_config_json if cfg else None)
+    return manual_yield_s(raw)
 
 
 # Above real OF message_ids (sorts newest) and below JS 2**53 so ids round-trip the frontend as distinct React keys.

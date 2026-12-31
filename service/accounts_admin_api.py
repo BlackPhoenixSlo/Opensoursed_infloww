@@ -471,14 +471,40 @@ _owe_shown: dict[str, int] = {}
 _owed_good: dict[str, tuple[int, dict[int, int], str]] = {}
 
 
-async def owed_counts(aid: str) -> tuple[int, dict[int, int]]:
-    import owed_chats
+async def _owed_split(aid: str) -> dict[str, Any] | None:
     cfg = await split_inbox.config(aid)
-    split = cfg if cfg["group_count"] > 1 else None
-    key = json.dumps(split, sort_keys=True)
+    return cfg if cfg["group_count"] > 1 else None
+
+
+def _fresh_owed(aid: str, key: str) -> tuple[int, dict[int, int]] | None:
     held = _owed_memo.get(aid)
     if held is not None and held[3] == key and _time_mod.monotonic() - held[0] < OWED_TTL_S:
         return held[1], held[2]
+    return None
+
+
+async def _warm_owed(ids: list[str]) -> None:
+    import owed_chats
+    try:
+        stale = {}
+        for aid in ids:
+            if (held_window(aid) or {}).get("fetched_at") is None:
+                continue
+            split = await _owed_split(aid)
+            if _fresh_owed(aid, json.dumps(split, sort_keys=True)) is None:
+                stale[aid] = split
+        await owed_chats.owed_counts_many(stale)
+    except Exception:  # noqa: BLE001 — each account then counts on its own
+        log.warning("roster-counts: owed warm failed", exc_info=True)
+
+
+async def owed_counts(aid: str) -> tuple[int, dict[int, int]]:
+    import owed_chats
+    split = await _owed_split(aid)
+    key = json.dumps(split, sort_keys=True)
+    fresh = _fresh_owed(aid, key)
+    if fresh is not None:
+        return fresh
     _owed_memo[aid] = token = (float("-inf"), 0, {}, key)
     try:
         n, by_group = await owed_chats.owed_counts(aid, split)
@@ -659,21 +685,34 @@ async def _full_ai_active_ids(ids: list[str]) -> list[str] | None:
         return []
     try:
         from datetime import datetime
-        from sqlalchemy import select
-        from ai_reply_inbox import ai_reply_where
+        from sqlalchemy import func, literal, select, union_all
+        import read_cache
+        from ai_reply_inbox import AI_REPLY_WINDOW, ai_reply_where
         from automation_registry import kind_family
         from db.engine import get_session
         from db.models import AutomationRule, Message
+        now = datetime.utcnow()
+        tables = ("automation_rules", "messages.tx_credit", "messages.unsent")
+        key = ("full_ai_active", tuple(sorted(scoped)))
+        hit, held = read_cache.get(tables, key)
+        if hit and now < held[0]:
+            return list(held[1])
+        st = read_cache.stamp(tables)
         async with get_session() as s:
-            enabled = (await s.execute(select(AutomationRule.account_id).distinct().where(
-                AutomationRule.account_id.in_(scoped),
-                AutomationRule.kind.in_(kind_family("full_ai_chat")),
-                AutomationRule.is_enabled.is_(True),
-            ))).scalars().all()
-            recent = (await s.execute(select(Message.account_id).distinct().where(
-                *ai_reply_where(datetime.utcnow()), Message.account_id.in_(scoped),
-            ))).scalars().all()
-        return sorted({str(a) for a in enabled} | {str(a) for a in recent})
+            rows = (await s.execute(union_all(
+                select(Message.account_id, func.max(Message.created_at)).where(
+                    *ai_reply_where(now), Message.account_id.in_(scoped),
+                ).group_by(Message.account_id),
+                select(AutomationRule.account_id, literal(None)).where(
+                    AutomationRule.account_id.in_(scoped),
+                    AutomationRule.kind.in_(kind_family("full_ai_chat")),
+                    AutomationRule.is_enabled.is_(True),
+                ),
+            ))).all()
+        active = sorted({str(aid) for aid, _ in rows})
+        until = min((at + AI_REPLY_WINDOW for _, at in rows if at is not None), default=datetime.max)
+        read_cache.store(tables, key, (until, active), st)
+        return list(active)
     except Exception:  # noqa: BLE001 — extra flag must not fail roster counts
         log.warning("roster-counts: full_ai check failed", exc_info=True)
         return None
@@ -718,10 +757,10 @@ async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
 
 async def _no_chatter(ids: list[str]) -> list[str]:
     from datetime import datetime, timedelta
-    from sqlalchemy import select
+    from sqlalchemy import exists, select
     import read_cache
     from db.engine import get_session
-    from db.models import Chatter, ChatterAccountAccess as Grant, ChatterUser, Message, UserAccount
+    from db.models import Account, Chatter, ChatterAccountAccess as Grant, ChatterUser, Message, UserAccount
     utables = ("user_accounts", "chatter_users", "chatters", "chatter_account_access")
     ukey = ("no_chatter_unreached", tuple(sorted(set(ids))))
     hit, unreached = read_cache.get(utables, ukey)
@@ -741,14 +780,9 @@ async def _no_chatter(ids: list[str]) -> list[str]:
     if not unreached:
         return []
     since = datetime.utcnow() - timedelta(hours=24)
-    out = []
     async with get_session() as s:
-        for aid in unreached:
-            hit = (await s.execute(select(Message.message_id).where(
-                Message.account_id == aid, Message.direction == "in", Message.created_at >= since).limit(1))).first()
-            if hit is not None:
-                out.append(aid)
-    return out
+        return list((await s.execute(select(Account.id).where(Account.id.in_(unreached), exists().where(
+            Message.account_id == Account.id, Message.direction == "in", Message.created_at >= since)))).scalars())
 
 
 async def _group_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -873,6 +907,7 @@ async def admin_accounts_roster_counts(
 
     from automations._common import warm_of_restricted_ids
     await warm_of_restricted_ids(ids)
+    await _warm_owed(ids)
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
     return _roster_answer(await _shown_counts(counts),

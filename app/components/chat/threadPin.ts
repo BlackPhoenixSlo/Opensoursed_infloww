@@ -15,6 +15,16 @@ export function atBottom(distance: number): boolean {
   return distance < AT_BOTTOM_PX;
 }
 
+export function rowClearsOlderSentinel(row: Element, container: Element): boolean {
+  return container.getBoundingClientRect().top - row.getBoundingClientRect().top > 2 * SENTINEL_MARGIN_PX;
+}
+
+export function centeringLeavesBottom(row: Element, container: HTMLElement): boolean {
+  const r = row.getBoundingClientRect(), c = container.getBoundingClientRect();
+  const up = (c.top + c.bottom) / 2 - (r.top + r.bottom) / 2;
+  return !atBottom(distanceFromBottom(container) + Math.min(up, container.scrollTop));
+}
+
 export type AfterRender =
   | { kind: "initial" }
   | { kind: "pin" }

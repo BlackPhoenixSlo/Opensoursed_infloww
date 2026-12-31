@@ -17,6 +17,7 @@ import { runIdentityResets } from "@/lib/identityReset";
 import { setPerfIdentity } from "@/lib/perfIdentity";
 import { staleGuards } from "@/lib/staleTab";
 import { noteSendInput } from "@/lib/sendPerf";
+import { relayNow, setRelayOffset } from "@/lib/ageClock";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { snapshotOptions } from "@/lib/persistPolicy";
@@ -1445,4 +1446,94 @@ describe("useSendMessage chat.send timing", () => {
     const ops = vi.mocked(relay.post).mock.calls.map(([, , ctx]) => ctx?.opId);
     expect(ops[1]).toBe(ops[0]);
   });
+});
+
+describe("useSendMessage onSettled uncertain status", () => {
+  it("reports uncertain on a 502 and on retry of an uncertain entry without re-posting, and failed on a 400", async () => {
+    const onSettled = vi.fn();
+    const { result } = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: stubHandle(), onSettled }),
+      { wrapper },
+    );
+
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(502, "Bad Gateway"));
+    let uncertainTempId = 0;
+    await act(async () => { uncertainTempId = (await result.current.send({ text: "lost ack" }))!.tempId; });
+    await act(async () => { await Promise.resolve(); });
+    expect(onSettled).toHaveBeenLastCalledWith("uncertain");
+
+    await act(async () => { await result.current.retry(uncertainTempId); });
+    expect(onSettled).toHaveBeenLastCalledWith("uncertain");
+    expect(relay.post).toHaveBeenCalledTimes(1);
+
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "OF said no" } }));
+    await act(async () => { await result.current.send({ text: "refused" }); });
+    await act(async () => { await Promise.resolve(); });
+    expect(onSettled).toHaveBeenLastCalledWith("failed");
+  });
+
+  it("reports uncertain when retry is blocked by an uncertain script step", async () => {
+    const onSettled = vi.fn();
+    const script = { scriptId: "uncertain-test-99001", scriptStep: 1 };
+    const { result } = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: stubHandle(), onSettled }),
+      { wrapper },
+    );
+
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "OF said no" } }));
+    let retryableTempId = 0;
+    await act(async () => { retryableTempId = (await result.current.send({ text: "step", script }))!.tempId; });
+    await act(async () => { await Promise.resolve(); });
+    expect(onSettled).toHaveBeenLastCalledWith("failed");
+
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(502, "Bad Gateway"));
+    await act(async () => { await result.current.send({ text: "step", script }); });
+    await act(async () => { await Promise.resolve(); });
+    expect(onSettled).toHaveBeenLastCalledWith("uncertain");
+
+    onSettled.mockClear();
+    await act(async () => { await result.current.retry(retryableTempId); });
+    expect(onSettled).toHaveBeenCalledWith("uncertain");
+    expect(relay.post).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a lost answer", new TypeError("Failed to fetch"), "uncertain"],
+    ["a refusal", new RelayError(400, { detail: { message: "OF said no" } }), "failed"],
+  ] as const)("a schedule ending in %s reports its outcome and still throws", async (_name, error, status) => {
+    const onSettled = vi.fn();
+    const { result } = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle(), onSettled }), { wrapper },
+    );
+    vi.mocked(relay.post).mockRejectedValueOnce(error);
+    await act(async () => {
+      await expect(result.current.send({ text: "later", scheduledAt: new Date(Date.now() + 60_000).toISOString() })).rejects.toBe(error);
+    });
+    expect(onSettled.mock.calls).toEqual([[status]]);
+  });
+
+  it("a schedule refused before any request reports failed", async () => {
+    const onSettled = vi.fn();
+    const { result } = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle(), onSettled }), { wrapper },
+    );
+    const uploads = [{ file: new File(["x"], "a.jpg"), previewUrl: null, done: Promise.resolve([]), cancel: () => {} }];
+    await act(async () => {
+      await expect(result.current.send({ text: "", uploads, scheduledAt: new Date(Date.now() + 60_000).toISOString() })).rejects.toThrow();
+    });
+    expect(onSettled.mock.calls).toEqual([["failed"]]);
+  });
+});
+
+it("stamps the bubble with server time when the PC clock is off", async () => {
+  setRelayOffset(10 * 60_000);
+  try {
+    const hookHandle = stubHandle();
+    const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }), { wrapper });
+    await act(async () => { await result.current.send({ text: "hi" }); });
+    const bubble = vi.mocked(hookHandle.appendLocal).mock.calls[0][0];
+    expect(Math.abs(Date.parse(bubble.createdAt) - relayNow())).toBeLessThan(5_000);
+  } finally {
+    setRelayOffset(0);
+  }
 });

@@ -647,7 +647,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     expect(screen.getByText("Synthetic follow-up")).toBeInTheDocument();
   });
 
-  it("Escape closes the list until the draft changes, and closes only the list", async () => {
+  it("Escape closes the list while extending the token, reopens on backspace below it, and closes only the list", async () => {
     routeScripts();
     const user = userEvent.setup();
     await renderComposer({ fanId: 501 }, ownerCache());
@@ -664,7 +664,9 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     expect(textbox().value).toBe("/synth");
 
     await user.type(textbox(), "e");
+    expect(screen.queryByText("Synthetic opener")).not.toBeInTheDocument();
 
+    await user.type(textbox(), "{Backspace}{Backspace}");
     expect(await screen.findByText("Synthetic opener")).toBeInTheDocument();
   });
 

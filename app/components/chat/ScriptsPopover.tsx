@@ -475,6 +475,7 @@ export function ScriptsPopover({
           fanSent={overlay.hover.row.reply ? sent.byId.get(overlay.hover.row.reply.id) : undefined}
           now={now}
           previewRef={previewRef}
+          ownerRef={rootRef}
           onKeepOpen={clearHideTimer}
           onLeave={scheduleHide}
           onOpenMedia={onOpenMedia}
@@ -485,6 +486,7 @@ export function ScriptsPopover({
           media={overlay.lightbox.media}
           index={overlay.lightbox.index}
           accountId={accountId}
+          ownerRef={rootRef}
           onIndex={(index) => overlayDispatch({ type: "setLightboxIndex", index })}
           onClose={() => overlayDispatch({ type: "closeLightbox" })}
         />

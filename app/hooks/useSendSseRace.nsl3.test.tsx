@@ -192,6 +192,10 @@ describe("NSL3 SSE-before-HTTP-ack & poll-race reconciliation guards", () => {
     msg(id, { text: "hi", createdAt: at, mediaCount: 0, price: 0, ...extra });
   const pendingHi = (id: number, at: string) => opt(id, { text: "hi", createdAt: at, mediaCount: 0, price: 0 });
   const ids = (l: OFMessage[] | undefined) => (l ?? []).map((r) => r.id);
+  const marks = (l: OFMessage[]) => l.filter((m) => m._failedUncertain).map((m) => m._tempId);
+  const viaEcho = (list: OFMessage[], row: OFMessage) => insertOutboundEcho(list, row);
+  const viaPoll = (list: OFMessage[], row: OFMessage) => mergeTopPage(list, [fanMsg, row]);
+  const PATHS = [["live echo", viaEcho], ["poll", viaPoll]] as const;
 
   it("identical sends: two pending with partial poll, full poll + acks, and first settled + second pending stay two bubbles", () => {
     const partial = mergeTopPage([fanMsg, pendingHi(-1, T), pendingHi(-2, T2)], [fanMsg, hi(100, T)]);
@@ -360,13 +364,74 @@ describe("NSL3 SSE-before-HTTP-ack & poll-race reconciliation guards", () => {
     expect(afterAck.some((m) => m.id === 101)).toBe(true);
 
     const twoUncertain = failMsg(failMsg([fanMsg, pendingHi(-1, T), pendingHi(-2, T2)], -1, UNCERTAIN), -2, UNCERTAIN);
-    const afterAmbiguousPoll = mergeTopPage(twoUncertain, [fanMsg, hi(100, T2)]);
-    expect(afterAmbiguousPoll.filter((m) => m._failedUncertain).map((m) => m._tempId)).toEqual([-1, -2]);
+    const oneArrived = mergeTopPage(twoUncertain, [fanMsg, hi(100, T)]);
+    expect(ids(oneArrived)).toEqual([1, 100, -2]);
+    expect(marks(oneArrived)).toEqual([-2]);
+    const bothArrived = mergeTopPage(oneArrived, [fanMsg, hi(100, T), hi(101, T2)]);
+    expect(ids(bothArrived)).toEqual([1, 100, 101]);
+    expect(marks(bothArrived)).toEqual([]);
 
     const soloUncertain = failMsg([fanMsg, pendingHi(-1, T)], -1, UNCERTAIN);
     const afterSoloPoll = mergeTopPage(soloUncertain, [fanMsg, hi(100, T)]);
     expect(ids(afterSoloPoll)).toEqual([1, 100]);
     expect(afterSoloPoll.some((m) => m._failedUncertain)).toBe(false);
+  });
+
+  it.each(PATHS)("%s: an old identical message never settles a new send", (_path, arrive) => {
+    const after = arrive([fanMsg, pendingHi(-1, T)], hi(50, "2026-12-29T10:00:00Z"));
+    expect(ids(after)).toEqual([1, 50, -1]);
+    expect(marks(failMsg(after, -1, UNCERTAIN))).toEqual([-1]);
+  });
+
+  it.each(PATHS)("%s: an identical message long after the timeout leaves the unconfirmed mark", (_path, arrive) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-29T12:00:30Z"));
+    try {
+      const uncertain = failMsg([fanMsg, pendingHi(-1, T)], -1, UNCERTAIN);
+      expect(marks(arrive(uncertain, hi(100, "2026-12-29T12:10:00Z")))).toEqual([-1]);
+      expect(marks(arrive(uncertain, hi(100, "2026-12-29T12:01:30Z")))).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each(PATHS)("%s: a row with an unreadable date still settles the send", (_path, arrive) => {
+    expect(ids(arrive([fanMsg, pendingHi(-1, T)], hi(100, "soon"))).sort()).toEqual([1, 100]);
+  });
+
+  it.each([
+    ["refused", { reason: "refused" }],
+    ["timed out", UNCERTAIN],
+  ] as const)("an echo given to the wrong twin goes to its owner on the ack; the other twin %s stays visible", (_name, failure) => {
+    const both = [fanMsg, pendingHi(-1, T), pendingHi(-2, T2)];
+    const lost = expect.objectContaining({ id: -1, _tempId: -1, _failed: true });
+
+    const ackFirst = reconcileMsg(insertOutboundEcho(both, hi(100, T2)), -2, hi(100, T2));
+    expect(ids(ackFirst)).toEqual([1, -1, 100]);
+    expect(failMsg(ackFirst, -1, failure)).toEqual([fanMsg, lost, expect.objectContaining({ id: 100, _tempId: -2 })]);
+
+    const failFirst = reconcileMsg(failMsg(insertOutboundEcho(both, hi(100, T2)), -1, failure), -2, hi(100, T2));
+    expect(ids(failFirst)).toEqual([1, -1, 100]);
+    expect(failFirst[1]).toEqual(lost);
+  });
+
+  it("an echo its first taker turns out not to own settles the other waiting send", () => {
+    const both = [fanMsg, pendingHi(-1, T), pendingHi(-2, T2)];
+    const crossed = insertOutboundEcho(insertOutboundEcho(both, hi(100, T)), hi(101, T2));
+    const acked = reconcileMsg(crossed, -2, hi(100, T));
+    expect(ids(acked).sort()).toEqual([1, 100, 101]);
+    expect(echoSettled(acked, -1)).toBe(true);
+
+    const refused = failMsg(insertOutboundEcho(both, hi(100, T)), -1, { reason: "refused" });
+    expect(ids(refused)).toEqual([1, -1, 100]);
+    expect(echoSettled(refused, -2)).toBe(true);
+  });
+
+  it.each(PATHS)("%s: a file still uploading is never settled by another captionless file, and its failed upload keeps Retry", (_path, arrive) => {
+    const file = (id: number) => [{ id, files: {} }] as unknown as OFMessage["media"];
+    const uploading = opt(-1, { createdAt: T, media: file(-1_000_000_000), mediaCount: 1, price: 0, _uploading: true });
+    const after = arrive([fanMsg, uploading], msg(100, { createdAt: T2, media: file(5000), mediaCount: 1, price: 0 }));
+    expect(ids(after)).toContain(-1);
+    expect(failMsg(after, -1, { reason: "Upload failed" }).find((m) => m.id === -1)).toMatchObject({ _failed: true });
   });
 
   it("distinct captionless media IDs never cross-absorb and SSE prefers pending over uncertain", () => {

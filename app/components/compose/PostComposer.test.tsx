@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import { PostComposer } from "@/components/compose/PostComposer";
+import { ifConfirm } from "@/components/ui/ifConfirm";
 import { RelayError } from "@/lib/relay";
 
 const postSpy = vi.fn(async (..._a: unknown[]) => ({}));
@@ -16,7 +17,7 @@ vi.mock("@/contexts/ScopeContext", () => {
 });
 const roster = vi.hoisted(() => {
   const base = () => ["acct1", "acct2", "acct3"].map((id) => ({ id, nickname: id.toUpperCase(), color: "#fff", platform: "onlyfans" }));
-  return { base, list: base() };
+  return { base, list: base(), excluded: ["acct3"] };
 });
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => roster.list, usePlatformAccounts: () => roster.list, useUngroupedPlatformAccounts: () => roster.list,
@@ -28,8 +29,11 @@ vi.mock("@/hooks/useAccountRow", async (importOriginal) => {
   return { ...actual, useAccountRow, useAccountCan: (id: string | null, cap: never) => actual.rowCan(useAccountRow(id) as never, cap) };
 });
 vi.mock("@/hooks/useAllModelsInclude", () => {
-  const include = { isIncluded: (id: string) => id !== "acct3", toggle: () => {} };
-  return { useAllModelsInclude: () => include };
+  return { useAllModelsInclude: () => ({ isIncluded: (id: string) => !roster.excluded.includes(id), toggle: () => {} }) };
+});
+vi.mock("@/components/ui/ifConfirm", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/components/ui/ifConfirm")>();
+  return { ...mod, ifConfirm: vi.fn(mod.ifConfirm) };
 });
 vi.mock("@/components/chat/VaultPicker", () => ({ VaultPicker: () => null }));
 vi.mock("@/components/chat/TagCreatorsPicker", async (importOriginal) => ({
@@ -46,6 +50,7 @@ afterEach(() => {
   postSpy.mockImplementation(async () => ({}));
   vi.restoreAllMocks();
   roster.list = roster.base();
+  roster.excluded = ["acct3"];
 });
 
 const TEXT = "What's on your feed today?";
@@ -93,6 +98,25 @@ describe("PostComposer — all-models fan-out", () => {
     const free = { text: "hello all", media_files: [], price: 0, posted_at: null };
     expect(posted()).toEqual([["acct1", free], ["acct2", free]]);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["includes another Creator", [], []],
+    ["swaps one Creator for another", ["acct2"], []],
+    ["leaves the list as it was", ["acct3"], ["acct1", "acct2"]],
+  ])("another window %s while the confirm is up", async (_name, excluded, want) => {
+    let ok!: (v: boolean) => void;
+    vi.mocked(ifConfirm).mockImplementationOnce(() => new Promise((r) => { ok = r; }));
+    const onClose = vi.fn();
+    const view = renderWithProviders(<PostComposer open onClose={onClose} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "hello" } });
+    fireEvent.click(screen.getByLabelText(/Post from ALL models/));
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/ }));
+    await waitFor(() => expect(ifConfirm).toHaveBeenLastCalledWith("Post from 2 models?"));
+    roster.excluded = excluded;
+    view.rerender(<PostComposer open onClose={onClose} />);
+    await act(async () => { ok(true); await new Promise((r) => setTimeout(r, 20)); });
+    expect(posted().map((p) => p[0])).toEqual(want);
   });
 
   it("a partial failure's retry re-posts only the failed model", async () => {

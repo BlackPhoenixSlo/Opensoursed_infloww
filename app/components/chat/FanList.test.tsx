@@ -10,7 +10,7 @@ import { relayNow } from "@/lib/ageClock";
 import { UNREAD_VIEW_MAX_AGE_MS } from "@/lib/chatsCache";
 import { AllPlatformsContext, PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { renderWithProviders, settled } from "@/test-utils";
-import { UNREAD_REFRESH_PATH, cachedUnreadView } from "@/hooks/useChatList";
+import { UNREAD_REFRESH_PATH, cachedUnreadView, chatsQueryKey } from "@/hooks/useChatList";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { rosterCountsKey } from "@/hooks/useRosterCounts";
@@ -290,6 +290,18 @@ describe("FanList", () => {
     await userEvent.setup().click(more);
     expect(rows()).toBe(ROW_RENDER_STEP + 50);
     expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+  });
+
+  it.each([
+    ["a numeric string, the selection a number", String, (id: number) => id],
+    ["a number, the selection a numeric string", (id: number) => id, String],
+  ])("marks and reveals the open Fan's row when the list id is %s", async (_, listId, selectedId) => {
+    serveChats(CHATS.map((c) => ({ ...c, withUser: { ...c.withUser, id: listId(Number(c.withUser.id)) } })) as OFChatItem[]);
+    renderWithProviders(<FanList selected={{ accountId: ACCOUNT_ID, fanId: selectedId(FANS[1].id), chat: CHATS[1] }} onSelect={vi.fn()} />);
+    const row = await rowOf("Fixture Fan Two");
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([row]);
+    expect(await rowOf("Fixture Fan One")).not.toHaveAttribute("aria-current");
   });
 
   it("marks the selected Fan's row aria-current, and no other row", async () => {
@@ -846,6 +858,53 @@ describe("FanList", () => {
     expect(screen.getByText("2 owed · scanned all 4")).toBeInTheDocument();
   });
 
+  it("Owe reply with only unread fan-last chats points to Unread once", async () => {
+    const user = userEvent.setup();
+    serveChats(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+    expect(screen.getByRole("button", { name: "Unread 2" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Owe reply" }));
+
+    const empty = await screen.findAllByText("No read chats awaiting reply. Unread chats are under Unread.");
+    expect(empty).toHaveLength(1);
+    expect(screen.queryByText("No conversations found")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No replies needed/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unread 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Owe reply" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Owe reply under a search with no match says no conversations were found", async () => {
+    const user = userEvent.setup();
+    serveChatsSearchable(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+    await user.click(screen.getByRole("button", { name: "Owe reply" }));
+    await screen.findByText("No read chats awaiting reply. Unread chats are under Unread.");
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.type(screen.getByPlaceholderText("Search…"), "Three");
+    expect(await screen.findByText("No conversations found")).toBeInTheDocument();
+    expect(screen.queryByText(/No read chats awaiting reply/)).not.toBeInTheDocument();
+  });
+
+  it("Owe reply claims no more than the pages scanned so far while more are left", async () => {
+    const user = userEvent.setup();
+    let answerPageTwo: (body: unknown) => void = () => {};
+    const pageTwo = new Promise((resolve) => { answerPageTwo = resolve; });
+    routeRelay("/api/of/v2/chats?", (path) => (new URLSearchParams(path.split("?")[1]).get("offset") === "0"
+      ? { list: CHATS, hasMore: true }
+      : pageTwo));
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+    await user.click(screen.getByRole("button", { name: "Owe reply" }));
+
+    expect(await screen.findByText("No read chats awaiting reply so far. Unread chats are under Unread.")).toBeInTheDocument();
+    await act(async () => { answerPageTwo({ list: [], hasMore: false }); });
+    expect(await screen.findByText("No read chats awaiting reply. Unread chats are under Unread.")).toBeInTheDocument();
+  });
+
   it("All Models keeps filling Owe reply while a Creator's pages fail", async () => {
     scopeKind = "all";
     ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
@@ -885,7 +944,7 @@ describe("FanList", () => {
 
       expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Fixture Fan Three/ })).not.toBeInTheDocument();
-      expect(screen.queryByText(/No replies needed/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No read chats awaiting reply/)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Owe reply 1" })).toHaveAttribute("aria-pressed", "true");
       expect(owedAsked()).toEqual(["/admin/chats/recent?limit=100&account_id=100000001&owed=true"]);
     });
@@ -1957,6 +2016,30 @@ describe("FanList", () => {
     expect(relayGet.mock.calls.filter(([path]) => String(path).includes("/api/of/v2/vault/"))).toEqual([]);
   });
 
+  it.each([
+    ["a number", (id: number) => id],
+    ["a numeric string (Privacy, Fansly)", String],
+  ])("resting the pointer on the open chat's own row reads nothing; the next row still warms: list id is %s", async (_, listId) => {
+    serveChats(CHATS.map((c) => ({ ...c, withUser: { ...c.withUser, id: listId(Number(c.withUser.id)) } })) as OFChatItem[]);
+    const [open, other] = [FANS[2], FANS[1]];
+    for (const fan of [open, other]) routeRelay(`/api/of/v2/chats/${fan.id}/messages`, () => ({ list: [], hasMore: false }));
+    renderWithProviders(<FanList selected={{ accountId: ACCOUNT_ID, fanId: open.id, chat: CHATS[2] }} onSelect={vi.fn()} />);
+    const row = await rowOf(open.name);
+    const reads = (id: string | number) => relayGet.mock.calls.filter(([path]) => String(path).includes(`/${id}/messages`) || String(path).includes(`/${ACCOUNT_ID}/${id}?`)).length;
+    const before = reads(open.id);
+
+    for (let i = 0; i < 3; i++) {
+      fireEvent.mouseEnter(row);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      fireEvent.mouseLeave(row);
+    }
+    expect(reads(open.id) - before).toBe(0);
+
+    const otherBefore = reads(other.id);
+    fireEvent.mouseEnter(await rowOf(other.name));
+    await vi.waitFor(() => expect(reads(other.id)).toBeGreaterThan(otherBefore));
+  });
+
   it("pressing a row and then clicking it reads its thread once: the opened chat joins the press's warm-up", async () => {
     serveChats(CHATS);
     const fan = FANS[2];
@@ -2271,6 +2354,36 @@ describe("FanList", () => {
         expect(chatRequests()).toEqual([0, 25, 50, 75].map((o) => [pageUrl(o), { refresh: false }]));
       } finally {
         layout.forEach((spy) => spy.mockRestore());
+      }
+    });
+
+    it.each([["108px", [0, 25]], ["0px", [0]]])("room left for the Buys & tips rail (%s) does not count as rows when the first page is short", async (paddingBottom, pages) => {
+      routeRelay("/api/of/v2/chats?", (path) => ({
+        list: path.includes("offset=0") ? CHATS : [], hasMore: path.includes("offset=0"),
+      }));
+      const real = window.getComputedStyle.bind(window);
+      const spies = [
+        vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body),
+        vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600),
+        vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(700),
+        vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+          const style = real(el, pseudo);
+          return new Proxy(style, {
+            get: (t, k) => {
+              if (k === "paddingBottom") return paddingBottom;
+              const v = Reflect.get(t, k, t);
+              return typeof v === "function" ? v.bind(t) : v;
+            },
+          });
+        }),
+      ];
+      try {
+        renderFanList();
+        await rowOf("Fixture Fan Three");
+        await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+        expect(chatRequests()).toEqual(pages.map((o) => [pageUrl(o), { refresh: false }]));
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
       }
     });
 
@@ -2868,6 +2981,96 @@ describe("FanList", () => {
       expect(shownFans()).toHaveLength(3);
     });
 
+    describe("a restored list cut to its newest rows", () => {
+      const reads = () => chatRequests().map(([path]) => offsetOf(String(path)));
+      let down = true;
+
+      async function renderCut(held?: Promise<void>) {
+        scopeKind = "all";
+        ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+        down = !held;
+        routeRelay("/api/of/v2/chats?", async (_path, ctx) => {
+          await held;
+          if (down) throw new RelayError(503, {});
+          return { list: ctx?.accountId === ACCOUNT_ID ? [CHATS[2], answered(FAN_FOUR, 90)] : [], hasMore: false };
+        });
+        serveAccounts();
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        qc.setQueryData(chatsQueryKey("all", `${ACCOUNT_ID},${OTHER_ACCOUNT.id}`), {
+          pages: [{ rows: [{ ...CHATS[2], __accountId: ACCOUNT_ID }], hasMore: false, moreAccounts: [], scanned: 2, session: "before", truncated: true }],
+          pageParams: [0],
+        });
+        renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+        await rowOf("Fixture Fan Three");
+        await vi.waitFor(() => expect(reads()).toEqual([0, 0]));
+        await pause();
+      }
+
+      it("a healthy reload shows no \"Load more\" under a group's skeleton", async () => {
+        serveSplit(2, { [FANS[2].id]: 1, [FAN_FOUR.id]: 2 });
+        let answer!: () => void;
+        await renderCut(new Promise<void>((resolve) => { answer = resolve; }));
+        await chooseInbox(userEvent.setup(), "Inbox 2");
+        expect(await screen.findByRole("list", { name: "Loading conversations" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Load more conversations" })).not.toBeInTheDocument();
+        answer();
+        expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+      });
+
+      const layout: { mockRestore: () => void }[] = [];
+      beforeEach(() => {
+        layout.push(
+          vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body),
+          vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600),
+          vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(0),
+        );
+      });
+      afterEach(() => { layout.splice(0).forEach((spy) => spy.mockRestore()); });
+
+      it("every Creator failing: offers \"Load more\", never \"End of inbox.\", and reads again only on a scroll or click", async () => {
+        await renderCut();
+        expect(screen.getByRole("button", { name: "Load more conversations" })).toBeInTheDocument();
+        expect(screen.queryByText("End of inbox.")).not.toBeInTheDocument();
+        reachEnd();
+        await pause();
+        expect(reads()).toEqual([0, 0]);
+
+        scrollDown();
+        reachEnd();
+        await pause();
+        reachEnd();
+        await pause();
+        expect(reads()).toEqual([0, 0, 0, 0]);
+
+        down = false;
+        fireEvent.click(screen.getByRole("button", { name: "Load more conversations" }));
+        expect(await rowOf("Fixture Fan Four")).toBeInTheDocument();
+        await pause();
+        expect(reads()).toEqual([0, 0, 0, 0, 0, 0]);
+        expect(screen.getByText("End of inbox.")).toBeInTheDocument();
+      });
+
+      it("every Creator failing: Owe reply settles and offers to keep scanning", async () => {
+        await renderCut();
+        fireEvent.click(screen.getByRole("button", { name: /^Owe reply/ }));
+        expect(await screen.findByRole("button", { name: /0 owed · keep scanning/ })).toBeInTheDocument();
+        reachEnd();
+        await pause();
+        expect(reads()).toEqual([0, 0]);
+      });
+
+      it("every Creator failing: a Split Inbox group with no match settles on its empty line", async () => {
+        serveSplit(2, { [FANS[2].id]: 1 });
+        await renderCut();
+        await chooseInbox(userEvent.setup(), "Inbox 2");
+        expect(await screen.findByText("No conversations found")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Load more conversations" })).toBeInTheDocument();
+        reachEnd();
+        await pause();
+        expect(reads()).toEqual([0, 0]);
+      });
+    });
+
     it("Owe reply with no match after the scan cap offers one page per click", async () => {
       routeRelay("/api/of/v2/chats?", (path) => {
         const offset = offsetOf(path);
@@ -2879,6 +3082,7 @@ describe("FanList", () => {
       await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
 
       const more = await screen.findByRole("button", { name: /0 owed · keep scanning/ });
+      expect(screen.getByText("No read chats awaiting reply so far. Unread chats are under Unread.")).toBeInTheDocument();
       expect(nextPages().map(([o, c]) => [o, c])).toEqual([[25, "fill"], [50, "fill"], [75, "fill"]]);
       await user.click(more);
       await screen.findByRole("button", { name: /scanned 5 · 0 owed · keep scanning/ });

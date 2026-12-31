@@ -48,10 +48,13 @@ import { cachedAccountRow, useRosterRef, type RosterSourceLike } from "./useAcco
 import { enrichWithUsers } from "./fanNames";
 import { seedThreadHeads, type ThreadHead } from "./useChatMessagesLocal";
 import {
-  initialLoadMore, listCaller, listPriority, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
+  initialLoadMore, isExplicitCaller, listCaller, listPriority, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
 } from "./chatListLoadMore";
 
 const PAGE_SIZE = CHATS_PAGE;
+const CHATS_STALE_MS = 30_000;
+const chatsStaleTime = (query: { state: { data?: InfiniteData<StampedPage> } }) =>
+  query.state.data?.pages[0]?.truncated ? 0 : CHATS_STALE_MS;
 export const UNREAD_REFRESH_PATH = "/api/of/v2/chats/unread-refresh";
 export const UNREAD_CLICK_REPAINT_MS = 6_000;
 
@@ -68,6 +71,7 @@ export function shareChatPages(prev: unknown, next: unknown): unknown {
     if (pg === was) return was;
     let same = !!was && was.hasMore === pg.hasMore && was.session === pg.session && was.scanned === pg.scanned &&
       !was.partial === !pg.partial &&
+      !was.truncated === !pg.truncated &&
       replaceEqualDeep(was.splitVersions, pg.splitVersions) === was.splitVersions &&
       replaceEqualDeep(was.missing, pg.missing) === was.missing &&
       replaceEqualDeep(was.cellCursors, pg.cellCursors) === was.cellCursors &&
@@ -381,7 +385,7 @@ async function fetchCellsPage(
             const param = cached.pageParams[i];
             const cursor = typeof param === "object" ? param.cellCursors[id] ?? param.offset : param;
             const rows = page.rows.filter((row) => row.__accountId === id);
-            if (cursor === cursorOf(id) && rows.length) {
+            if (!page.truncated && cursor === cursorOf(id) && rows.length) {
               cachedRows = rows;
               break;
             }
@@ -470,7 +474,7 @@ export function prefetchModelChatList(
     // MUST mirror useChatList's infinite-query config: same key, a missing getNextPageParam fails the list to load.
     getNextPageParam: (lastPage: StampedPage, allPages: StampedPage[]) =>
       lastPage.hasMore ? allPages.length * limit : undefined,
-    staleTime: 30_000,
+    staleTime: chatsStaleTime,
     structuralSharing: commitChatPages(qc, queryKey, shareChatPages),
   });
 }
@@ -866,7 +870,7 @@ export function useChatList(params: ChatListParams = {}) {
           cellCursors: typeof param === "object" ? param.cellCursors : undefined, queryKey: ctx.queryKey },
       );
     },
-    staleTime: 30_000,
+    staleTime: chatsStaleTime,
     refetchOnWindowFocus: false,
     placeholderData: (prev, prevQuery) => {
       if (gated) return undefined;
@@ -960,11 +964,17 @@ export function useChatList(params: ChatListParams = {}) {
   const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
   const failed = useMemo(() => cellMap || q.isPlaceholderData ? NO_FAILED : unsettled, [cellMap, q.isPlaceholderData, unsettled]);
 
+  const head = q.isPlaceholderData ? undefined : q.data?.pages[0];
+  const autoReadBlocked = q.isError || (!!head?.truncated && !!head.partial);
+
   const nextPage = (p: Pending) =>
     q.fetchNextPage({ cancelRefetch: false }).finally(() => step({ type: "taken", pending: p }));
 
   const loadMore = (caller: ListCaller, visibleRows?: number): Promise<unknown> => {
     const state = qc.getQueryState<InfiniteData<StampedPage>>(queryKey);
+    if (state?.data?.pages[0]?.truncated && state.fetchStatus === "idle") {
+      return isExplicitCaller(caller) || !autoReadBlocked ? q.refetch() : Promise.resolve();
+    }
     const busy: Busy = !state || state.fetchStatus === "idle" ? "idle" : state.fetchMeta?.fetchMore ? "next" : "walk";
     const started = step({
       type: "request", caller, busy, hasMore: !!q.hasNextPage, failed: state?.status === "error",
@@ -1002,7 +1012,8 @@ export function useChatList(params: ChatListParams = {}) {
     loadKey: keyHash,
     settled: (accountId: string | null) => !unsettled.has(accountId ?? ""),
     pages: q.data?.pages.map((p) => p.rows.filter(includesChat)),
-    hasMore: !!q.hasNextPage,
+    hasMore: !!q.hasNextPage || !!head?.truncated,
+    autoReadBlocked,
     scanned: q.data?.pages.reduce((sum, p) => sum + (p.scanned ?? p.rows.length), 0) ?? 0,
     loadMore,
     isFetchingMore: q.isFetchingNextPage,

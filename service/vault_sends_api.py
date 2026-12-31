@@ -286,6 +286,7 @@ async def admin_vault_wall_media(
         prev_oldest = state.oldest_post_published_at if state else None
         prev_backfilled = bool(state.fully_backfilled) if state else False
         prev_total = int(state.scanned_posts_total) if state else 0
+        prev_scan_at = state.last_scan_at if state else None
 
     if prev_newest is None and prev_oldest is None:
         mode = "first"
@@ -396,28 +397,33 @@ async def admin_vault_wall_media(
     from db import account_purge
     from db.models import Account
 
-    async with account_purge.write_guard(account_id), get_session() as s:
-        await s.execute(
-            sqlite_insert(Account)
-            .values(id=account_id, is_active_default=False)
-            # wall_media FKs accounts.id, which may not exist if import_legacy never ran.
-            .on_conflict_do_nothing(index_elements=["id"])
-        )
-        if new_rows:
-            ins = sqlite_insert(WallMedia).values(new_rows)
+    if (mode == "refresh" and not new_rows
+            and (new_newest, new_oldest, new_fully_backfilled) == (prev_newest, prev_oldest, prev_backfilled)):
+        account_purge.check_write(account_id)
+        last_scan_at = prev_scan_at if incomplete_refresh else now
+    else:
+        async with account_purge.write_guard(account_id), get_session() as s:
             await s.execute(
-                ins.on_conflict_do_update(
-                    index_elements=["account_id", "media_id"],
-                    # MAX keeps the paid signal for media seen in both a free and a paid wall post.
-                    set_={"price_cents": func.max(WallMedia.price_cents, ins.excluded.price_cents)},
-                )
+                sqlite_insert(Account)
+                .values(id=account_id, is_active_default=False)
+                # wall_media FKs accounts.id, which may not exist if import_legacy never ran.
+                .on_conflict_do_nothing(index_elements=["id"])
             )
-        last_scan_at, new_newest = (await s.execute(
-            sqlite_insert(WallScanState)
-            .values(account_id=account_id, **scan_state)
-            .on_conflict_do_update(index_elements=["account_id"], set_=scan_state)
-            .returning(WallScanState.last_scan_at, WallScanState.newest_post_published_at)
-        )).one()
+            if new_rows:
+                ins = sqlite_insert(WallMedia).values(new_rows)
+                await s.execute(
+                    ins.on_conflict_do_update(
+                        index_elements=["account_id", "media_id"],
+                        # MAX keeps the paid signal for media seen in both a free and a paid wall post.
+                        set_={"price_cents": func.max(WallMedia.price_cents, ins.excluded.price_cents)},
+                    )
+                )
+            last_scan_at, new_newest = (await s.execute(
+                sqlite_insert(WallScanState)
+                .values(account_id=account_id, **scan_state)
+                .on_conflict_do_update(index_elements=["account_id"], set_=scan_state)
+                .returning(WallScanState.last_scan_at, WallScanState.newest_post_published_at)
+            )).one()
 
     import read_cache
     wm_tables = ("wall_media",)

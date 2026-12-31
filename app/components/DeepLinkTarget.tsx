@@ -25,7 +25,7 @@ export function DeepLinkTarget() {
         .catch(() => (alive() ? walkMod.preload() : null))
         .then(
           (m) => { if (m && alive()) m.startDeepLinkWalk(window.location.hash, alive); },
-          (e: unknown) => { if (alive()) throw e; },
+          (e: unknown) => { if (alive() && navigator.onLine !== false) throw e; },
         );
     };
     // pushState to the same route fires no hashchange, so a click on a #go= link restarts the walk.

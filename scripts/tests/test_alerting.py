@@ -313,19 +313,60 @@ def test_failed_page_stays_pending_then_retries(env):
     assert len((tmp / "curl.log").read_text().splitlines()) == 3
 
 
-@pytest.mark.parametrize("key,age,pages", [("route-x", 1700, 0), ("route-x", 1801, 1), ("steal", 1801, 0)])
-def test_only_a_dead_site_pages_again_every_half_hour(env, key, age, pages):
-    e, tmp = env
+def paged_ago(tmp, key, age):
     state = tmp / "state" / key
     state.write_text("bad\n")
     old = time.time() - age
     os.utime(state, (old, old))
-    script = f'. "{WATCHDOG}"; transition {key} 1 crit "Site not answering" "b"'
+    return state
+
+
+def still_down_pages(tmp):
+    sent = tmp / "curl.log.stdin"
+    return sent.read_text().count("STILL DOWN: Site not answering") if sent.exists() else 0
+
+
+@pytest.mark.parametrize("key,age,again,pages", [("web", 1700, 1800, 0), ("web", 1801, 1800, 1), ("route-x", 1801, "", 0)])
+def test_a_page_repeats_only_when_the_caller_gives_an_interval(env, key, age, again, pages):
+    e, tmp = env
+    state = paged_ago(tmp, key, age)
+    script = f'. "{WATCHDOG}"; transition {key} 1 crit "Site not answering" "b" {again}'
     for _ in range(2):
         subprocess.run(["bash", "-c", script], env={**e, "STUB_HTTP_CODE": "200"}, capture_output=True, timeout=30)
-    sent = (tmp / "curl.log.stdin").read_text() if (tmp / "curl.log.stdin").exists() else ""
-    assert sent.count("STILL DOWN: Site not answering") == pages
+    assert still_down_pages(tmp) == pages
     assert state.read_text().strip() == "bad"
+
+
+def test_a_failed_repeat_is_tried_again_the_next_minute(env):
+    e, tmp = env
+    paged_ago(tmp, "route", 1801)
+    script = f'. "{WATCHDOG}"; transition route 1 crit "Site not answering" "b" 1800'
+    for code in ("500", "200", "200"):
+        subprocess.run(["bash", "-c", script], env={**e, "STUB_HTTP_CODE": code}, capture_output=True, timeout=30)
+    assert still_down_pages(tmp) == 2
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a 0400 file")
+def test_an_unwritable_state_file_does_not_page_every_minute(env):
+    e, tmp = env
+    paged_ago(tmp, "route", 1801).chmod(0o400)
+    script = f'. "{WATCHDOG}"; transition route 1 crit "Site not answering" "b" 1800'
+    for _ in range(3):
+        subprocess.run(["bash", "-c", script], env={**e, "STUB_HTTP_CODE": "200"}, capture_output=True, timeout=30)
+    assert still_down_pages(tmp) == 0
+
+
+@pytest.mark.parametrize("var,key", [("PUBLIC_URL", "route"), ("PUBLIC_URLS", "route-https___a.invalid_")])
+def test_both_site_checks_page_again(env, var, key):
+    e, tmp = env
+    paged_ago(tmp, key, 1801)
+    (tmp / "fastt" / "watchdog.env").write_text(CHANNELS["whatsapp"] + f'{var}="https://a.invalid/"\n')
+    watchdog = tmp / "vps-watchdog.sh"
+    watchdog.write_text(WATCHDOG.read_text().replace("/proc/", f"{tmp}/"))
+    shutil.copy(NOTIFY, tmp / "notify.sh")
+    subprocess.run(["bash", str(watchdog)], env={**e, "STUB_HTTP_CODE": "502", "STUB_WHATSAPP_CODE": "200"},
+                   capture_output=True, timeout=30)
+    assert still_down_pages(tmp) == 1
 
 
 SYSTEMCTL_STUB = """#!/usr/bin/env bash

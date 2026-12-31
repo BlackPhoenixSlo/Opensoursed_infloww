@@ -44,7 +44,7 @@ export function createDraftChannel(initial: string): DraftChannel {
 
 export interface SlashController {
   get(): string | null;
-  dismiss(): void;
+  dismiss(sticky: boolean): void;
   reset(): void;
   subscribe(fn: () => void): () => void;
   attach(): () => void;
@@ -62,7 +62,7 @@ export function createSlashController(channel: DraftChannel): SlashController {
   const sync = (text: string) => apply({ type: "text", text });
   return {
     get: () => activeSlashQuery(state),
-    dismiss: () => apply({ type: "dismiss" }),
+    dismiss: (sticky) => apply({ type: "dismiss", sticky }),
     reset: () => apply({ type: "reset" }),
     subscribe(fn) {
       listeners.add(fn);

@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { eventBus } from "@/lib/events";
 import { ALL_FILTER, mapOfTypeToKey, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
 
 export type NotifCounts = Readonly<Record<string, number>>;
@@ -74,92 +73,25 @@ export function sameNotifCounts(a: NotifCounts | undefined, b: NotifCounts): boo
   return true;
 }
 
-const pendingCounts = new WeakMap<QueryClient, Map<string, NotifCounts>>();
-const pendingReads = new WeakMap<QueryClient, Map<string, RowMatch[]>>();
-const activeNotifClients = new Set<QueryClient>();
-let notifFlusherBound = false;
-
-function bindNotifFlusher(): boolean {
-  if (!eventBus?.inBatch?.() || !eventBus?.onBatchEnd) return false;
-  if (!notifFlusherBound) {
-    notifFlusherBound = true;
-    eventBus.onBatchEnd(flushPendingNotifCounts);
-  }
-  return true;
-}
-
-function applyReadMatches(qc: QueryClient, accountId: string, matches: readonly RowMatch[]): void {
-  for (const q of qc.getQueryCache().findAll({ queryKey: ["notif-list", accountId] })) {
-    const old = q.state.data;
-    if (!Array.isArray(old)) continue;
-    let next: readonly ReadableRow[] = old;
-    for (const m of matches) next = readRows(next, m);
-    if (next !== old) qc.setQueryData<readonly ReadableRow[]>(q.queryKey, next);
-  }
-}
-
-function flushPendingNotifCounts(): void {
-  if (!activeNotifClients.size) return;
-  const clients = [...activeNotifClients];
-  activeNotifClients.clear();
-  for (const qc of clients) {
-    const countsByAcct = pendingCounts.get(qc);
-    pendingCounts.delete(qc);
-    if (countsByAcct) {
-      for (const [accountId, next] of countsByAcct) {
-        const cur = qc.getQueryData<NotifCounts>(countKey(accountId));
-        if (!sameNotifCounts(cur, next)) qc.setQueryData<NotifCounts>(countKey(accountId), next);
-      }
-    }
-    const readsByAcct = pendingReads.get(qc);
-    pendingReads.delete(qc);
-    if (readsByAcct) {
-      for (const [accountId, matches] of readsByAcct) applyReadMatches(qc, accountId, matches);
-    }
-  }
-}
-
-function currentCounts(qc: QueryClient, accountId: string): NotifCounts | undefined {
-  const staged = pendingCounts.get(qc);
-  return staged?.has(accountId) ? staged.get(accountId) : qc.getQueryData<NotifCounts>(countKey(accountId));
-}
-
-function commitCounts(qc: QueryClient, accountId: string, next: NotifCounts): void {
-  if (bindNotifFlusher()) {
-    let byAcct = pendingCounts.get(qc);
-    if (!byAcct) pendingCounts.set(qc, (byAcct = new Map()));
-    byAcct.set(accountId, next);
-    activeNotifClients.add(qc);
-    return;
-  }
-  qc.setQueryData<NotifCounts>(countKey(accountId), next);
-}
-
 export function applyCountEvent(qc: QueryClient, accountId: string, ev: CountEvent): void {
-  const cur = currentCounts(qc, accountId);
+  const cur = qc.getQueryData<NotifCounts>(countKey(accountId));
   if (cur === undefined) return;
   const parsed = parseNotifCounts(cur);
   const next = countsAfter(parsed, ev);
-  if (!sameNotifCounts(parsed, next)) commitCounts(qc, accountId, next);
+  if (!sameNotifCounts(parsed, next)) qc.setQueryData<NotifCounts>(countKey(accountId), next);
 }
 
 export function writeCounts(qc: QueryClient, accountId: string, raw: unknown): void {
   const next = parseNotifCounts(raw);
-  if (!sameNotifCounts(currentCounts(qc, accountId), next)) commitCounts(qc, accountId, next);
+  const key = countKey(accountId);
+  if (!sameNotifCounts(qc.getQueryData<NotifCounts>(key), next)) qc.setQueryData<NotifCounts>(key, next);
 }
 
 export function markListRowsRead(qc: QueryClient, accountId: string, match: RowMatch): void {
-  if (bindNotifFlusher()) {
-    let byAcct = pendingReads.get(qc);
-    if (!byAcct) pendingReads.set(qc, (byAcct = new Map()));
-    const list = byAcct.get(accountId);
-    if (("tab" in match && match.tab === ALL_FILTER) || !list) {
-      byAcct.set(accountId, [match]);
-    } else if (!(list.length === 1 && "tab" in list[0] && list[0].tab === ALL_FILTER)) {
-      list.push(match);
-    }
-    activeNotifClients.add(qc);
-    return;
+  for (const q of qc.getQueryCache().findAll({ queryKey: ["notif-list", accountId] })) {
+    const old = q.state.data;
+    if (!Array.isArray(old)) continue;
+    const next = readRows<ReadableRow>(old, match);
+    if (next !== old) qc.setQueryData<readonly ReadableRow[]>(q.queryKey, next);
   }
-  applyReadMatches(qc, accountId, [match]);
 }

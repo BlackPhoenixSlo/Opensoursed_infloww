@@ -303,10 +303,8 @@ def case_chatter_pass_before_actors_valid_after_refused() -> None:
 
 def case_owner_pass_before_actors_valid_after_refused() -> None:
     import asyncio
-    from types import SimpleNamespace
     from unittest.mock import patch
 
-    import agency_copy
     import auth
     stamp, t = _iat_split()
     with _role("control", key=True):
@@ -315,20 +313,12 @@ def case_owner_pass_before_actors_valid_after_refused() -> None:
         new, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t + 0.2), t)
 
     def applied(valid_after, claims) -> bool:
-        row = SimpleNamespace(id="u1", username="own", sessions_valid_after=None, actors_valid_after=valid_after,
-                              is_admin=False, created_at=stamp)
+        row = auth._OwnerSession("u1", "own", False, None, valid_after, stamp, stamp, frozenset({"a1"}), False)
 
-        class _S:
-            async def execute(self, _q):
-                return SimpleNamespace(scalars=lambda: [row])
-
-        async def ids(*_a):
-            return frozenset({"a1"})
-
-        async def missing(*_a):
-            return False
-        with patch.object(auth, "account_ids_for", ids), patch.object(agency_copy, "owner_missing", missing):
-            return asyncio.run(auth.apply_actor(_S(), claims))
+        async def owner(*_a, **_k):
+            return row
+        with patch.object(auth, "_get_owner_session", owner):
+            return asyncio.run(auth.apply_actor(claims))
     assert not applied(stamp, old), "owner pass minted before the device logout lived"
     assert applied(stamp, new), "fresh renew after the device logout refused"
     assert applied(None, old), "no actors_valid_after must refuse nothing"

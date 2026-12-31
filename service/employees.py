@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, delete, desc, func, or_, select, text, union
 from sqlalchemy.orm import aliased
 
+import commit_cache
 import events
 import login_sessions
 from account_security import clear_two_factor_values, link_login, revoke_if_unlinked, revoke_sessions
@@ -877,6 +878,16 @@ def _warn_chatter_header_ignored_once() -> None:
     )
 
 
+async def may_act_as(user, employee_id: int) -> bool:
+    async def _load() -> tuple | None:
+        async with get_session() as s:
+            row = (await s.execute(select(Employee.user_id).where(Employee.id == employee_id))).one_or_none()
+        return None if row is None else tuple(row)
+
+    owner = await commit_cache.read(("employee_owner", employee_id), _load, ("employees",))
+    return owner is not None and (owner[0] == user.id or user.is_admin)
+
+
 async def resolve_outbound_employee_id(
     request: Request,
     account_id: str | None,
@@ -887,9 +898,7 @@ async def resolve_outbound_employee_id(
     if user is not None:
         if emp_id_raw and emp_id_raw.isdigit():
             emp_id = int(emp_id_raw)
-            async with get_session() as s:
-                owned = await s.get(Employee, emp_id)
-            if owned is not None and (owned.user_id == user.id or user.is_admin):
+            if await may_act_as(user, emp_id):
                 return emp_id
         return await get_owner_employee_id(user)
     from chatters import get_request_chatter as _grc
@@ -948,34 +957,32 @@ async def resolve_chatter_employee_id(
         )
         return None
     import permission_cache
-    ckey = ("chatter_emp", chatter_id, account_id, tuple(sorted(owner_user_ids)))
-    if (cached := permission_cache.get(ckey)) is not None:
-        return cached
-    gen = permission_cache.generation()
-    try:
-        async with get_session() as s:
-            holders = await _sorted_holder_owner_ids(s, account_id, owner_user_ids)
-            if not holders:
-                log.warning(
-                    "chatter→emp: no owner in chatter's linked set holds "
-                    "account=%s (chatter=%s, owners=%s) — chatter.account_ids "
-                    "is inconsistent with user_accounts table",
-                    account_id, chatter_id, sorted(owner_user_ids),
-                )
-                return None
-            owner_id = holders[0]
-    except Exception:
-        log.exception(
-            "chatter→emp: resolution failed (chatter=%s account=%s)",
-            chatter_id, account_id,
-        )
-        return None
-    emp_id = await get_or_create_mirror_employee(
+    hkey = ("chatter_holder", chatter_id, account_id, tuple(sorted(owner_user_ids)))
+    owner_id = permission_cache.get(hkey)
+    if owner_id is None:
+        gen = permission_cache.generation()
+        try:
+            async with get_session() as s:
+                holders = await _sorted_holder_owner_ids(s, account_id, owner_user_ids)
+        except Exception:
+            log.exception(
+                "chatter→emp: resolution failed (chatter=%s account=%s)",
+                chatter_id, account_id,
+            )
+            return None
+        if not holders:
+            log.warning(
+                "chatter→emp: no owner in chatter's linked set holds "
+                "account=%s (chatter=%s, owners=%s) — chatter.account_ids "
+                "is inconsistent with user_accounts table",
+                account_id, chatter_id, sorted(owner_user_ids),
+            )
+            return None
+        owner_id = holders[0]
+        permission_cache.store(hkey, owner_id, gen)
+    return await get_or_create_mirror_employee(
         chatter_id, owner_id, display_name=display_name, color=color,
     )
-    if emp_id is not None:
-        permission_cache.store(ckey, emp_id, gen)
-    return emp_id
 
 
 async def _sorted_holder_owner_ids(
@@ -1032,7 +1039,15 @@ async def backfill_agency_rows() -> int:
     return len(owners)
 
 
+def _own_mirror_id(chatter_id: str, owner_user_id: str) -> int | None:
+    from chatters import get_request_chatter
+    me = get_request_chatter()
+    return me.mirror_ids.get(owner_user_id) if me is not None and me.id == chatter_id else None
+
+
 async def mirror_id(s, chatter_id: str, owner_user_id: str) -> int | None:
+    if (known := _own_mirror_id(chatter_id, owner_user_id)) is not None:
+        return known
     return (await s.execute(
         select(Employee.id).where(
             Employee.chatter_id == chatter_id,
@@ -1046,7 +1061,19 @@ async def existing_employee_id(s, chatter_key: str, owner_user_ids: Iterable[str
     owners = sorted(owner_user_ids)
     if len(owners) > 1:
         owners = await _sorted_holder_owner_ids(s, account_id, owners) if account_id else []
-    return await mirror_id(s, chatter_key, owners[0]) if owners else None
+    if not owners:
+        return None
+    if (known := _own_mirror_id(chatter_key, owners[0])) is not None:
+        return known
+    import permission_cache
+    mkey = ("mirror_emp", chatter_key, owners[0])
+    if (cached := permission_cache.get(mkey)) is not None:
+        return cached
+    gen = permission_cache.generation()
+    found = await mirror_id(s, chatter_key, owners[0])
+    if found is not None:
+        permission_cache.store(mkey, found, gen)
+    return found
 
 
 async def get_or_create_mirror_employee(
@@ -1056,6 +1083,8 @@ async def get_or_create_mirror_employee(
     display_name: str | None,
     color: str | None,
 ) -> int | None:
+    if (known := _own_mirror_id(chatter_id, owner_user_id)) is not None:
+        return known
     # SELECT/INSERT/catch IntegrityError, not ON CONFLICT: uq_employees_chatter_owner is missing on boxes built via create_all (silent insert failure, NULL attribution).
     import permission_cache
     mkey = ("mirror_emp", chatter_id, owner_user_id)

@@ -76,7 +76,7 @@ function configure(argv) {
     if (HITS && !isFree(HITS) && !isHitsFile(HITS)) fail("the --hits path holds a file that is not an earlier hits file");
     DRAWINGS = given("--drawings", isFile, "a file") || path.join(REPO, "scripts/loyalfans-mirror/drawings.json");
     LINKS = given("--links", isFile, "a file") || path.join(REPO, "scripts/loyalfans-mirror/links.json");
-    OPENERS = given("--openers", isFile, "a file") || path.join(REPO, ".scratch/loyalfans/openers.json");
+    OPENERS = given("--openers", isFile, "a file") || path.join(REPO, "scripts/loyalfans-mirror/openers.json");
   }
   if (args.length) fail(`unknown argument at position ${argv.indexOf(args[0]) + 1}`);
   OUT = out || path.join(REPO, "app/public/loyalfans-mirror");

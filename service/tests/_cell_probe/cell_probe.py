@@ -357,8 +357,9 @@ def _attach(conn) -> None:
 
 
 def _connect(*a, **kw):
-    if "factory" not in kw and len(a) < 6:
-        kw["factory"] = _ProbeConnection
+    if len(a) < 6:
+        own = kw.get("factory")
+        kw["factory"] = type("_Probe", (_ProbeConnection, own), {}) if own else _ProbeConnection
     conn = _real_connect(*a, **kw)
     _attach(conn)
     return conn

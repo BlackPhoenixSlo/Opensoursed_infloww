@@ -628,11 +628,23 @@ def case_cookie_stream_gen_is_taken_before_the_identity_load() -> None:
         chatters.load_identity = load
         ic.invalidate()
         cookie = f"{chatters.COOKIE_NAME}={chatters._make_cookie('c1')}".encode()
-        asyncio.run(chatters.chatter_session_middleware(Request({
-            "type": "http", "method": "GET", "path": "/events", "query_string": b"",
-            "headers": [(b"cookie", cookie)]}), call_next))
+        def run(held: int | None, committed: int) -> None:
+            agency_copy._control = (time.monotonic(), held)
+            with _patched_grant_gen(committed):
+                asyncio.run(chatters.chatter_session_middleware(Request({
+                    "type": "http", "method": "GET", "path": "/events", "query_string": b"",
+                    "headers": [(b"cookie", cookie)]}), call_next))
+
+        run(5, 5)
         assert seen["chatter"] is not None and seen["gen"] == 5, seen
         assert actor_token.moved(seen["gen"]), "a removal during the identity load left the stream current"
+        run(5, 6)
+        agency_copy._control = (time.monotonic(), 6)
+        assert not actor_token.moved(seen["gen"]), ("the poll reaching the gen the session was read at closed the stream", seen)
+        agency_copy._control = (time.monotonic(), 7)
+        assert actor_token.moved(seen["gen"]), "a change after the session was read left the stream current"
+        run(None, 6)
+        assert seen["gen"] is None, "Control session stream opened with its gen unreadable"
     finally:
         agency_copy._control, actor_token.ROLE, actor_token.DATA, auth._ACTOR, chatters.load_identity = saved
         ic.invalidate()
@@ -674,6 +686,64 @@ def case_pass_stream_ends_on_the_cells_held_gen_not_the_passes() -> None:
     finally:
         (agency_copy._held, agency_copy._control, actor_token.ROLE, actor_token.DATA, actor_token._private,
          actor_token._public, actor_token._agency) = saved
+
+
+def _control_stream_frames(after_open_gen: int | None) -> tuple[list[bytes], float | None]:
+    import agency_copy
+    import events
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from starlette.requests import Request
+    saved = (agency_copy._control, actor_token.ROLE, actor_token.DATA, actor_token._private, actor_token._public,
+             actor_token._agency)
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    async def run() -> tuple[list[bytes], float | None]:
+        tok = actor_token.mint("chatter", "c1", ggen=5)
+        req = Request({"type": "http", "method": "GET", "path": "/events", "query_string": b"",
+                       "headers": [(b"cookie", f"{actor_token.COOKIE}={tok}".encode())]}, receive)
+        agency_copy._control = (time.monotonic(), 4)
+        assert await actor_token.resolve(req) is None
+        agency_copy._control = (time.monotonic(), 5)
+        stream = events.sse_stream(req, "all", accounts=frozenset(), agencies=frozenset({"o1"}),
+                                   actor=req.state.oi_actor, since_gen=req.state.grant_gen)
+        frames: list[bytes] = []
+        try:
+            for _ in range(2):
+                frames.append(await anext(stream))
+            if after_open_gen is None:
+                return frames, None
+            agency_copy._control = (time.monotonic(), after_open_gen)
+            t0 = time.monotonic()
+            with contextlib.suppress(StopAsyncIteration):
+                while time.monotonic() - t0 < 5:
+                    await asyncio.wait_for(anext(stream), 5)
+            return frames, time.monotonic() - t0
+        except StopAsyncIteration:
+            return frames, None
+        finally:
+            await stream.aclose()
+    try:
+        key = Ed25519PrivateKey.generate()
+        actor_token._private, actor_token._public, actor_token._agency = key, key.public_key(), "acme"
+        actor_token.ROLE, actor_token.DATA = "control", False
+        with _patched_grant_gen(5):
+            return asyncio.run(run())
+    finally:
+        (agency_copy._control, actor_token.ROLE, actor_token.DATA, actor_token._private, actor_token._public,
+         actor_token._agency) = saved
+
+
+def case_control_pass_stream_survives_the_poll_catching_up() -> None:
+    frames, _ = _control_stream_frames(None)
+    assert len(frames) == 2, ("the poll reaching the gen the pass was checked at closed the new stream", frames)
+
+
+def case_control_pass_stream_ends_on_a_change_after_it_opened() -> None:
+    frames, took = _control_stream_frames(6)
+    assert len(frames) == 2 and took is not None, frames
+    assert took < 2.5, f"Control stream outlived a grant change by {took:.1f} s"
 
 
 @contextlib.contextmanager

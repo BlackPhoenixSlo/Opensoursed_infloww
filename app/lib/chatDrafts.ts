@@ -14,7 +14,7 @@ const orphanRiches = new Set<string>();
 const listeners = new Map<string, Set<() => void>>();
 const owners = new Map<string, { who: string | null; at: number }>();
 const held = new Map<string, Stored>();
-const stored = new Map<string, string | null>();
+const stored = new Set<string>();
 let clearVersion = 0;
 
 const DRAFT_PREFIX = "mp:draft:";
@@ -61,9 +61,8 @@ export function hydrateChatDrafts(store: Storage | null = tabStore()): void {
     for (let i = 0; i < store.length; i++) {
       const key = store.key(i);
       if (!key?.startsWith(DRAFT_PREFIX)) continue;
-      const raw = store.getItem(key);
-      stored.set(key, raw);
-      const v = parse(raw);
+      stored.add(key);
+      const v = parse(store.getItem(key));
       if (v) held.set(key, v);
     }
   } catch { }
@@ -85,18 +84,17 @@ export function adoptChatDrafts(who: string | null, store: Storage | null = tabS
   held.clear();
 }
 
-export function flushChatDrafts(store: Storage | null = tabStore(), leaving = false): void {
+export function flushChatDrafts(store: Storage | null = tabStore()): void {
   if (!store) return;
   const keep = [...owners].filter(([key, o]) => o.who && drafts.has(key)).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP);
   const kept = new Set(keep.map(([key]) => key));
-  for (const key of [...stored.keys()]) if (!kept.has(key) && !held.has(key)) drop(store, key);
+  for (const key of [...stored]) if (!kept.has(key) && !held.has(key)) drop(store, key);
   for (const [key, { who, at }] of keep) {
     const rich = riches.get(key);
     const raw = JSON.stringify({ who, at, text: drafts.get(key), ...(rich ? { rich } : {}) });
     try {
-      if (stored.get(key) === raw && (!leaving || store.getItem(key) === raw)) continue;
-      store.setItem(key, raw);
-      stored.set(key, raw);
+      if (store.getItem(key) !== raw) store.setItem(key, raw);
+      stored.add(key);
     } catch { }
   }
 }
@@ -105,7 +103,7 @@ registerChatDraftFlush(flushChatDrafts);
 if (typeof window !== "undefined") {
   hydrateChatDrafts();
   onPerfIdentity(() => adoptChatDrafts(perfPrincipal()));
-  window.addEventListener("pagehide", () => flushChatDrafts(tabStore(), true));
+  window.addEventListener("pagehide", () => flushChatDrafts());
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushChatDrafts(); });
 }
 

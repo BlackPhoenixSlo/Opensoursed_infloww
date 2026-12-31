@@ -190,9 +190,7 @@ async def _actor_employee_id(request: Request, path: str, account_id: str | None
                 )
     # Spoof guard: a signed-in friend's X-Employee-Id must be their own Employee (admins: any).
     if emp_id is not None and user is not None:
-        async with get_session() as _vs:
-            owned = await _vs.get(Employee, emp_id)
-        if owned is None or (owned.user_id != user.id and not user.is_admin):
+        if not await employees.may_act_as(user, emp_id):
             log.warning(
                 "x-employee-id=%s rejected: not owned by user=%s (path=%s)",
                 emp_id, user.id, path,

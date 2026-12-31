@@ -1,4 +1,5 @@
-import { persistJSON, readJSON } from "./persist";
+import { parseJSON, persistJSON, readJSON } from "./persist";
+import { createStoredValue } from "./storageSync";
 import { POPOUT_MODE_ROUTES } from "@/lib/chatSlots";
 import type { FanId } from "@/lib/fanId";
 
@@ -73,29 +74,18 @@ function normalizeSettings(p: Partial<RailSettings>): RailSettings {
   };
 }
 
-// A write that could not land (full origin) is held so the pick still wins in this tab instead of snapping back.
-let quotaFallback: RailSettings | null = null;
-
-export function resetSettingsQuotaFallback(): void {
-  quotaFallback = null;
-}
-
-export function readSettings(): RailSettings {
-  if (quotaFallback) return normalizeSettings(quotaFallback);
-  const p = readJSON<Partial<RailSettings>>(SETTINGS_KEY);
+function decodeSettings(raw: string | null): RailSettings {
+  const p = parseJSON<Partial<RailSettings>>(raw);
   return p ? normalizeSettings(p) : DEFAULT_SETTINGS;
 }
 
 export const SETTINGS_EVENT = "chatterly:money-rail:settings";
 
-export function writeSettings(s: RailSettings): void {
-  quotaFallback = persistJSON(SETTINGS_KEY, s) ? null : s;
-  try {
-    queueMicrotask(() => {
-      try { window.dispatchEvent(new CustomEvent(SETTINGS_EVENT)); } catch { }
-    });
-  } catch { }
-}
+// null = not read yet: server and first client render can't know the pick, so callers must not decide on it.
+const stored = createStoredValue<RailSettings | null>(SETTINGS_KEY, SETTINGS_EVENT, null, decodeSettings, (s) => JSON.stringify(s));
+
+export const readSettings = () => stored.read() ?? DEFAULT_SETTINGS;
+export const { set: writeSettings, use: useRailSettings } = stored;
 
 export function resolveRailAccounts(
   settings: RailSettings,
@@ -163,15 +153,6 @@ export interface NotificationItem {
 }
 
 export const SEEN_KEY = "chatterly:money-rail:seen:v1";
-
-export function readSeenTs(): number {
-  const v = readJSON<unknown>(SEEN_KEY);
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
-}
-
-export function writeSeenTs(ts: number): void {
-  persistJSON(SEEN_KEY, ts);
-}
 
 export function unseenCountOf(items: readonly { ts: number }[], seenTs: number): number {
   let n = 0;

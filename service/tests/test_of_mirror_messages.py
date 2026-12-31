@@ -813,13 +813,13 @@ def case_click_read_buys_the_backfill_whatever_the_marker():
 
 def case_mark_read_is_the_click_read_of_a_warm_open():
     import webhook_dispatch as wd
-    from automations.scrape_chats import local_unread_count
+    from automations.scrape_chats import _read_thread_state
     aid, fan, plain_fan = "acct-open", 9241, 9242
     seen = []
     orig = wd.backfill_if_deferred
 
     async def spy(account_id, fan_id, at):
-        seen.append(await local_unread_count(account_id, fan_id))
+        seen.append((await _read_thread_state(account_id, fan_id)).unread)
         await orig(account_id, fan_id, at)
 
     async def run(c, read):

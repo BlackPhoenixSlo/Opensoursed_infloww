@@ -242,11 +242,11 @@ async def _backlog(p) -> list[int]:
     p.w.say(pump.fan(6), 900, own=True)
     for _ in range(30):
         await p.ticks.tick()
+        await _handled(p)
         if pump.loyalfans_backend.settled_before(p.aid) > (S0 + 100) * 1000:
             break
     else:
         raise AssertionError("the poller never settled the backlog")
-    await _handled(p)
     for n in range(1, 6):
         p.w.chats[pump.fan(n)]["read"] = False
     p.w.counter = 5

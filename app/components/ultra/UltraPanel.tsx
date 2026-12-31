@@ -6,6 +6,7 @@ import { ArrowUp, X } from "lucide-react";
 import { errText } from "@/lib/errText";
 import { LOGINS_PAGE } from "@/lib/loginPaste";
 import { RelayError } from "@/lib/relay";
+import { createStoredFlag } from "@/lib/storageSync";
 import { cn } from "@/lib/utils";
 import { PlanSteps } from "./PlanSteps";
 import { beginStart, keepPlanId, pendingStart, ULTRA_PLAN_KEY } from "./ultraStart";
@@ -19,16 +20,10 @@ import styles from "./UltraPanel.module.css";
 export const ULTRA_KEY = "chatterly:assistant_ultra";
 export { ULTRA_PLAN_KEY } from "./ultraStart";
 
+const ultraFlag = createStoredFlag(ULTRA_KEY, "assistant-ultra", false);
+
 export function useUltraMode(isOwner: boolean): [boolean, (on: boolean) => void] {
-  const [stored, setStored] = useState(false);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the store is read only after mount (no SSR access)
-    try { setStored(window.localStorage.getItem(ULTRA_KEY) === "1"); } catch { /* safari private */ }
-  }, []);
-  const set = useCallback((on: boolean) => {
-    setStored(on);
-    try { window.localStorage.setItem(ULTRA_KEY, on ? "1" : "0"); } catch { /* quota */ }
-  }, []);
+  const [stored, set] = ultraFlag.use();
   return [isOwner && stored, set];
 }
 

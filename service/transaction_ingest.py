@@ -79,6 +79,7 @@ from db.models import (
 from of_client import OFClient, proxy_refused
 import ownership
 import purchase_notifications
+import read_cache_load
 import transaction_backfill
 from tip_ledger import TIP_LEDGER_PREFIX
 
@@ -1045,10 +1046,16 @@ def scan_facts(row: TransactionScanHistory) -> ScanState:
     return ScanState(**{f: getattr(default, f) if v is None else v for f, v in vals.items()})
 
 
+_SCAN_TABLES = ("transaction_scan_history",)
+
+
 async def _is_paused(account_id: str) -> bool:
-    async with get_session() as s:
-        row = await s.get(TransactionScanHistory, account_id)
-        return is_paused(scan_facts(row) if row is not None else None, datetime.utcnow())
+    async def _facts() -> ScanState | None:
+        async with get_session() as s:
+            row = await s.get(TransactionScanHistory, account_id)
+            return scan_facts(row) if row is not None else None
+    facts = await read_cache_load.load(_SCAN_TABLES, "facts", _facts, account_id=account_id)
+    return is_paused(facts, datetime.utcnow())
 
 
 async def _decide_mode(account_id: str) -> str:

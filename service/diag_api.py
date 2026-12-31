@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -568,6 +569,34 @@ def _perflog_principal(actor: "CurrentActor | None") -> str | None:
     return f"{'u' if actor.kind == 'user' else 'c'}:{actor.id}" if actor is not None else None
 
 
+_PERFLOG_SENT_MAX = 8192
+_perflog_sent: dict[tuple[str | None, int | None], None] = {}
+_perflog_storing = asyncio.Lock()
+
+
+def _perflog_remember(rows: list[dict[str, Any]]) -> None:
+    for r in rows:
+        if r["doc_id"] is not None:
+            _perflog_sent[(r["doc_id"], r["seq"])] = None
+    for key in list(itertools.islice(_perflog_sent, max(0, len(_perflog_sent) - _PERFLOG_SENT_MAX))):
+        _perflog_sent.pop(key, None)
+
+
+async def _senders_if_all_stored(rows: list[dict[str, Any]]) -> list[Any] | None:
+    from db.engine import get_session
+    from db.models import PerfEventRow
+    from sqlalchemy import select
+
+    keys = {(r["doc_id"], r["seq"]) for r in rows}
+    if not keys or not keys <= _perflog_sent.keys() or len({doc for doc, _ in keys}) != 1:
+        return None
+    t = PerfEventRow.__table__.c
+    async with get_session() as s:
+        held = (await s.execute(select(t.chatter_id, t.employee_id).where(
+            t.doc_id == rows[0]["doc_id"], t.seq.in_([seq for _, seq in keys])))).all()
+    return list(held) if len(held) == len(keys) else None
+
+
 async def _perflog_ingest_v2(request: Request, data: dict[str, Any], actor: "CurrentActor") -> Any:
     from chatters import owned_account
     from db.engine import get_session, perf_doc_seq_index
@@ -629,16 +658,21 @@ async def _perflog_ingest_v2(request: Request, data: dict[str, Any], actor: "Cur
                 "trigger": e.get("trigger"), "cell": cell, "app_version": app, "skew_ms": skew,
                 "rid": e["rid"] if _perflog_str(_PERFLOG_RID, e.get("rid")) else None,
             })
-        accepted = foreign = 0
-        async with get_session() as s:
-            if rows:
-                stmt = sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
-                accepted = (await s.execute(stmt, rows)).rowcount
-            if accepted < len(rows):
-                t = PerfEventRow.__table__.c
-                foreign = (await s.execute(select(func.count()).where(
-                    t.doc_id == doc, t.seq.in_([r["seq"] for r in rows]),
-                    t.chatter_id.is_distinct_from(chatter_id) | t.employee_id.is_distinct_from(employee_id)))).scalar_one()
+        async with _perflog_storing:
+            if (held := await _senders_if_all_stored(rows)) is not None:
+                foreign = sum(tuple(h) != (chatter_id, employee_id) for h in held)
+                return _perflog_v2_counts(0, len(rows) - foreign, rejected + foreign, unscoped)
+            accepted = foreign = 0
+            async with get_session() as s:
+                if rows:
+                    stmt = sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
+                    accepted = (await s.execute(stmt, rows)).rowcount
+                if accepted < len(rows):
+                    t = PerfEventRow.__table__.c
+                    foreign = (await s.execute(select(func.count()).where(
+                        t.doc_id == doc, t.seq.in_([r["seq"] for r in rows]),
+                        t.chatter_id.is_distinct_from(chatter_id) | t.employee_id.is_distinct_from(employee_id)))).scalar_one()
+            _perflog_remember(rows)
     except Exception:
         log.exception("perflog v2 ingest failed")
         return _perflog_reply(503, {"ok": False}, _PERFLOG_RETRY_S)
@@ -681,13 +715,17 @@ async def _perflog_ingest_v1(request: Request, body: _PerfLogIngestBody, actor: 
                 "meta_json": perflog_meta_json(e.kind, e.meta, visible) if e.meta is not None else None,
                 "doc_id": doc if keyed else None, "seq": seq if keyed else None,
             })
-        inserted = 0
-        async with get_session() as s:
-            if rows:
-                stmt = (sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
-                        if perf_doc_seq_index else insert(PerfEventRow.__table__))
-                inserted = (await s.execute(stmt, rows)).rowcount
-            await s.commit()
+        async with _perflog_storing:
+            if await _senders_if_all_stored(rows) is not None:
+                return {"ok": True, "inserted": 0, "dup": len(rows)}
+            inserted = 0
+            async with get_session() as s:
+                if rows:
+                    stmt = (sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
+                            if perf_doc_seq_index else insert(PerfEventRow.__table__))
+                    inserted = (await s.execute(stmt, rows)).rowcount
+                await s.commit()
+            _perflog_remember(rows)
         return {"ok": True, "inserted": inserted, "dup": len(rows) - inserted}
     except Exception:
         log.exception("perflog ingest failed")

@@ -83,16 +83,13 @@ async def owed_fan_ids(account_id) -> set[int]:
     st = read_cache.stamp(tables)
     from sqlalchemy import select
 
-    from db.engine import get_session
+    import read_batch
     from db.models import Fan
 
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(Fan.fan_id).where(
-                Fan.account_id == str(account_id),
-                Fan.customs_owed_at.is_not(None),
-            )
-        )).all()
+    rows = await read_batch.rows("customs_owed", select(Fan.fan_id).where(
+        Fan.account_id == str(account_id),
+        Fan.customs_owed_at.is_not(None),
+    ))
     found = frozenset(int(r[0]) for r in rows)
     read_cache.store(tables, key, found, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return set(found)

@@ -15,7 +15,7 @@ it.each<[string, Partial<InboxListInput>, InboxListState]>([
   ["rows on screen", { rows: 3 }, "rows"],
   ["rows on screen while refetching", { rows: 3, fetching: true }, "rows"],
   ["cold first fetch", { fetched: false, fetching: true, fetchedLive: false }, "skeleton"],
-  ["cold first fetch with seed rows painted", { fetched: false, fetching: true, fetchedLive: false, fromSeed: true }, "wait"],
+  ["cold first fetch whose seed rows are all outside the inbox group", { fetched: false, fetching: true, fetchedLive: false, fromSeed: true }, "wait"],
   ["zero-row restored page refetching", { fetching: true, fetchedLive: false }, "skeleton"],
   ["same-key background refetch of a fetched empty list", { fetching: true }, "empty"],
   ["gated (no Creators in scope)", { gated: true, fetched: false, fetchedLive: false }, "empty"],

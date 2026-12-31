@@ -115,7 +115,7 @@ async def set_local_unread(account_id: str, *, fan_id: int | None, value: int, a
     try:
         from db.engine import get_session as _gs
         from db.models import CHAT_REV_BUMP, Chat as _Chat, Fan as _Fan
-        from sqlalchemy import exists as _exists, update as _update
+        from sqlalchemy import exists as _exists, select as _select, update as _update
         from sqlalchemy.dialects.sqlite import insert as _insert
         async with _gs() as s:
             stmt = _update(_Chat).where(_Chat.account_id == account_id).values(unread_count=value, rev=CHAT_REV_BUMP)
@@ -126,16 +126,23 @@ async def set_local_unread(account_id: str, *, fan_id: int | None, value: int, a
                 stmt = stmt.where(~_exists().where(
                     _Fan.account_id == _Chat.account_id, _Fan.fan_id == _Chat.fan_id,
                     _Fan.last_message_received_at > cut))
+            rev_fences_polls = follows_api(account_id)
+            unmoved = False
+            if fan_id is not None and not rev_fences_polls:
+                have = (await s.execute(_select(_Chat.unread_count).where(
+                    _Chat.account_id == account_id, _Chat.fan_id == fan_id))).first()
+                unmoved = have is None or have[0] == value
             if still is not None and not still():
                 return False
-            res = await s.execute(stmt)
             landed = True
-            # A flip on a chat with no row yet seeds it, so a poll fetched before the flip cannot insert its stale count; a seed that hits an existing row means the newer-message cut refused it.
-            if fan_id is not None and not res.rowcount and follows_api(account_id):
-                landed = bool((await s.execute(
-                    _insert(_Chat).values(account_id=account_id, fan_id=fan_id, unread_count=value)
-                    .on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))).rowcount)
-            await s.commit()
+            if not unmoved:
+                res = await s.execute(stmt)
+                # A flip on a chat with no row yet seeds it, so a poll fetched before the flip cannot insert its stale count; a seed that hits an existing row means the newer-message cut refused it.
+                if fan_id is not None and not res.rowcount and rev_fences_polls:
+                    landed = bool((await s.execute(
+                        _insert(_Chat).values(account_id=account_id, fan_id=fan_id, unread_count=value)
+                        .on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))).rowcount)
+                await s.commit()
             if landed:
                 import messages as _messages_mod
                 _messages_mod.forget_reconciled_chat(account_id, fan_id)

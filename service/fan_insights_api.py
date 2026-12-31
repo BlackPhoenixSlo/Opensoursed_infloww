@@ -7,7 +7,7 @@ import time
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter
-from sqlalchemy import case, func, literal_column, select
+from sqlalchemy import and_, case, func, literal_column, select
 
 import accounts
 import cell_mode
@@ -15,7 +15,7 @@ import tx_rollup
 from auth import assert_account_owned, require_actor_account_ids
 from db.engine import get_session
 from db.models import Transaction
-from manual_ppv import automation_emp, manual_ppv_stats, unbought_streak
+from manual_ppv import automation_emp, manual_ppv_recent
 import platforms
 # Never-landed or taken-back money is excluded; cleared and pending are spend.
 from fans import _NON_REVENUE_STATUSES as _NON_REVENUE, ledger_spend_cents, refund_adjusted_cents
@@ -207,9 +207,10 @@ async def _apply_spend_delta(
     return True
 
 
-def _spend_cents(ledger_ids: frozenset[str]):
-    return func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
-                         else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
+def _row_cents(ledger_ids: frozenset[str]):
+    if not ledger_ids:
+        return Transaction.amount_cents
+    return case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()), else_=Transaction.amount_cents)
 
 
 async def _spend_hist(s, actor: frozenset[str] | None) -> _SpendEntry:
@@ -217,7 +218,7 @@ async def _spend_hist(s, actor: frozenset[str] | None) -> _SpendEntry:
     import read_cache_load
     org = _org_filter(actor)
     ledger_ids = _ledger_ids(actor)
-    cents = _spend_cents(ledger_ids)
+    cents = func.sum(_row_cents(ledger_ids))
     key = (None if actor is None else tuple(sorted(actor)), tuple(sorted(ledger_ids)))
     cur_mut_gen = read_cache.stamp(("transactions.core",), mutation_only=True)
     cur_max_id, cur_non_rev = await _tx_version(s)
@@ -290,32 +291,36 @@ class _FanPart(NamedTuple):
     held: bool
     has_history: bool
     hist: dict[int, int]
+    paid: int
+    reversed: int
 
 
 async def _fan_part(s, fan_id: int, actor: frozenset[str] | None, currency: str | None) -> _FanPart:
-    if currency != tx_rollup.USD:
-        return _FanPart(0, False, True, {})
-    entry = await _spend_hist(s, actor)
-    org, cents = _org_filter(actor), _spend_cents(_ledger_ids(actor))
-    mine_where = (*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,
-                  Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
-                  Transaction.occurred_at >= entry.since, Transaction.id <= entry.max_id)
-    total, rows = (await s.execute(select(cents, func.count()).where(*mine_where))).one()
-    mine = int(total or 0)
-    has_history = mine > 0 or (await s.execute(
-        select(Transaction.id)
-        .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,
-               Transaction.status.notin_(_NON_REVENUE))
-        .limit(1))).first() is not None
-    return _FanPart(mine, bool(rows), has_history, entry.hist)
+    usd = currency == tx_rollup.USD
+    hist: dict[int, int] = {}
+    held, reversed_ = Transaction.status != "failed", Transaction.status.in_(_REVERSED)
+    in_currency = Transaction.currency == currency
+    cols = [func.sum(case((and_(in_currency, held), Transaction.amount_cents), else_=0)),
+            func.sum(case((and_(in_currency, reversed_), Transaction.amount_cents), else_=0))]
+    if usd:
+        entry = await _spend_hist(s, actor)
+        hist = entry.hist
+        spend = Transaction.status.notin_(_NON_REVENUE)
+        window = and_(in_currency, spend, Transaction.occurred_at >= entry.since, Transaction.id <= entry.max_id)
+        cols.extend((func.sum(case((window, _row_cents(_ledger_ids(actor))), else_=0)),
+                     func.sum(case((window, 1), else_=0)), func.sum(case((spend, 1), else_=0))))
+    paid, back, *own = (int(v or 0) for v in (await s.execute(
+        select(*cols).where(*_org_filter(actor), Transaction.fan_id == fan_id, Transaction.amount_cents > 0)
+    )).one())
+    mine, rows, history = own if usd else (0, 0, 1)
+    return _FanPart(mine, bool(rows), history > 0, hist, paid, back)
 
 
 def _above(hist: dict[int, int], total: int) -> int:
     return sum(cnt for t, cnt in hist.items() if t > total)
 
 
-async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency: str | None) -> dict[str, Any]:
-    p = await _fan_part(s, fan_id, actor, currency)
+def _spending_power(p: _FanPart) -> dict[str, Any]:
     population = sum(p.hist.values())
     return {
         "label": spending_power_label(p.mine, _above(p.hist, p.mine) + 1, population, p.has_history),
@@ -324,30 +329,18 @@ async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency
     }
 
 
-async def _chargeback_totals(s, fan_id: int, org: tuple, currency: str | None) -> tuple[int, int]:
-    paid, reversed_ = (await s.execute(
-        select(func.coalesce(func.sum(Transaction.amount_cents), 0),
-               func.coalesce(func.sum(case(
-                   (Transaction.status.in_(_REVERSED), Transaction.amount_cents), else_=0)), 0))
-        .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,
-               Transaction.status != "failed", Transaction.currency == currency)
-    )).one()
-    return int(paid), int(reversed_)
-
-
-async def _chargeback_risk(s, fan_id: int, org: tuple, currency: str | None) -> dict[str, Any]:
-    paid, reversed_ = await _chargeback_totals(s, fan_id, org, currency)
-    pct = chargeback_pct(paid, reversed_)
+def _chargeback_risk(p: _FanPart, currency: str | None) -> dict[str, Any]:
+    pct = chargeback_pct(p.paid, p.reversed)
     return {"label": chargeback_label(pct), "pct": pct, "currency": currency,
-            "paid_cents": paid, "reversed_cents": reversed_}
+            "paid_cents": p.paid, "reversed_cents": p.reversed}
 
 
 async def _ppv_recent(s, account_id: str, fan_id: int, emp: int | None) -> dict[str, Any]:
-    st = (await manual_ppv_stats(s, account_id, [fan_id], emp)).get(fan_id)
-    if st is None:
+    recent = await manual_ppv_recent(s, account_id, fan_id, emp)
+    if recent is None:
         return {"count": 0, "bought": 0, "unbought_streak": 0,
                 "buy_rate_pct": None, "highest_cents": None, "lowest_cents": None}
-    streak = st.sent if st.bought == 0 else await unbought_streak(s, account_id, fan_id, emp)
+    st, streak = recent
     return {
         "count": st.sent,
         "bought": st.bought,
@@ -363,14 +356,14 @@ async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     platform = platforms.for_account(account_id)
     actor = _same_platform_accounts(cell_mode.read_scope(require_actor_account_ids()), platform.key)
-    org = _org_filter(actor)
     emp = await automation_emp()
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
+        part = await _fan_part(s, fan_id, actor, currency)
         out: dict[str, Any] = {
             "platform": platform.key,
-            "spending_power": await _spending_power(s, fan_id, actor, currency),
-            "chargeback_risk": await _chargeback_risk(s, fan_id, org, currency),
+            "spending_power": _spending_power(part),
+            "chargeback_risk": _chargeback_risk(part, currency),
             "ppv_recent": {**await _ppv_recent(s, account_id, fan_id, emp), "currency": currency},
         }
         if platform.spend_from_ledger:
@@ -387,6 +380,5 @@ async def fan_insights_part(fan_id: int, currency: str | None = None, total: int
             hist = (await _spend_hist(s, actor)).hist if currency == tx_rollup.USD else {}
             return {"above": _above(hist, total)}
         p = await _fan_part(s, fan_id, actor, currency)
-        paid, reversed_ = await _chargeback_totals(s, fan_id, _org_filter(actor), currency)
     return {"spend_30d_cents": p.mine, "held": p.held, "population": sum(p.hist.values()),
-            "has_history": p.has_history, "paid_cents": paid, "reversed_cents": reversed_}
+            "has_history": p.has_history, "paid_cents": p.paid, "reversed_cents": p.reversed}

@@ -1,3 +1,7 @@
+import { useMemo } from "react";
+
+import { createKeyedStorage } from "@/lib/storageSync";
+
 export const FOLDER_SORTS = [
   { value: "default", label: "Default" },
   { value: "name", label: "Name" },
@@ -40,20 +44,13 @@ export function folderSortAfter(
   return isFolderSort(sort) && isFolderOrder(order) ? { sort, order } : DEFAULT_FOLDER_SORT;
 }
 
-function folderSortKey(accountId: string): string {
-  return `chatterly:vault-folder-sort:v1:${accountId}`;
-}
+const stored = createKeyedStorage("vault-folder-sort");
+const folderSortKey = (accountId: string) => `chatterly:vault-folder-sort:v1:${accountId}`;
 
-export function loadFolderSort(accountId: string): FolderSortState {
-  try {
-    return parseFolderSort(window.localStorage.getItem(folderSortKey(accountId)));
-  } catch {
-    return DEFAULT_FOLDER_SORT;
-  }
-}
+export const loadFolderSort = (accountId: string) => parseFolderSort(stored.read(folderSortKey(accountId)));
+export const saveFolderSort = (accountId: string, s: FolderSortState) => stored.write(folderSortKey(accountId), JSON.stringify(s));
 
-export function saveFolderSort(accountId: string, s: FolderSortState): void {
-  try {
-    window.localStorage.setItem(folderSortKey(accountId), JSON.stringify(s));
-  } catch { }
+export function useFolderSort(accountId: string): FolderSortState {
+  const raw = stored.useRaw(folderSortKey(accountId));
+  return useMemo(() => parseFolderSort(raw), [raw]);
 }

@@ -78,11 +78,13 @@ export const LazyTemplatePicker = memo(function LazyTemplatePicker({
   const active = pillClicks > 0 || engaged;
   const mod = useLazyModule(templatePickerMod, active);
   const slashPending = slashQuery != null;
-  const closePending = useCallback(() => {
-    if (slashPending) onSlashClose?.();
+  const closePending = useCallback((sticky = false) => {
+    if (slashPending) onSlashClose?.(sticky);
     else setPillClicks(0);
   }, [slashPending, onSlashClose]);
-  usePopupDismiss(rootRef, !mod && (pillClicks % 2 === 1 || slashPending), closePending);
+  usePopupDismiss(rootRef, !mod && (pillClicks % 2 === 1 || slashPending), closePending, {
+    onEscape: () => closePending(true),
+  });
 
   return (
     <div ref={rootRef} className="relative">

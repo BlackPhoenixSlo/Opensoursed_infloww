@@ -131,7 +131,7 @@ def case_service_write_inside_an_async_generator_the_test_drives_is_recorded():
 def case_required_writers_are_recorded():
     _age(User, IDS["agency_a_owner"])
     _age(Chatter, IDS["chatter_a"])
-    chatter_identity_cache.drop(IDS["chatter_a"])
+    chatter_identity_cache.invalidate()
     with _mode("record"):
         OWNER_A.get("/auth/me")
         CHATTER_A.get("/chatter/me")

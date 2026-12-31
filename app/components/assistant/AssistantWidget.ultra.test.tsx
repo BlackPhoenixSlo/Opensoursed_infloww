@@ -111,7 +111,19 @@ describe("Ultra mode in the help bot", () => {
     expect(window.localStorage.getItem(ULTRA_KEY)).toBe("1");
     fireEvent.click(screen.getByLabelText("Ultra mode"));
     expect(screen.getByPlaceholderText("Ask a question…")).toBeInTheDocument();
-    expect(window.localStorage.getItem(ULTRA_KEY)).toBe("0");
+    expect(window.localStorage.getItem(ULTRA_KEY)).toBeNull();
+  });
+
+  it("the tick is one stored copy: a full disk keeps it in this tab, another window's tick lands here", async () => {
+    await openPanel();
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    fireEvent.click(screen.getByLabelText("Ultra mode"));
+    full.mockRestore();
+    expect(document.querySelector("[data-ultra]")).not.toBeNull();
+    fireEvent.click(screen.getByLabelText("Ultra mode"));
+    window.localStorage.setItem(ULTRA_KEY, "1");
+    fireEvent(window, new StorageEvent("storage", { key: ULTRA_KEY, newValue: "1", storageArea: window.localStorage }));
+    expect(document.querySelector("[data-ultra]")).not.toBeNull();
   });
 
   it("request → planning → card → OK with the shown hash → running → done, then New request", async () => {

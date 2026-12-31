@@ -93,7 +93,7 @@ export interface TemplatePickerProps {
   hideImageTemplates?: boolean;
   messagesPro?: boolean;
   slashQuery?: string | null;
-  onSlashClose?: () => void;
+  onSlashClose?: (sticky: boolean) => void;
   activeScriptId?: string | null;
   pinnedScriptId?: string | null;
   fanId?: FanId | null;
@@ -144,10 +144,10 @@ export function TemplatePicker({
   const sheet = phone && wide;
   const search = slash ? slashQuery : state.q;
   const { defer: deferClick, cancel: cancelClick } = useDeferredClick();
-  const close = () => {
+  const close = (sticky = false) => {
     cancelClick();
     dispatch({ type: "close" });
-    if (slash) onSlashClose?.();
+    if (slash) onSlashClose?.(sticky);
   };
   const openManage = () => {
     cancelClick();
@@ -240,7 +240,7 @@ export function TemplatePicker({
     onEscape: () => {
       cancelClick();
       if (!slash && state.q) dispatch({ type: "q", q: "" });
-      else close();
+      else close(true);
     },
   });
 
@@ -438,7 +438,7 @@ export function TemplatePicker({
                       e.preventDefault();
                       dispatch({ type: "q", q: "" });
                     } else {
-                      close();
+                      close(true);
                     }
                   }
                   if (e.key === "Enter" && items.length > 0 && !isImeComposing(e)) {

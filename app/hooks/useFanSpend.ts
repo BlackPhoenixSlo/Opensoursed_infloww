@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { relay, type OFChatItem } from "@/lib/relay";
@@ -44,10 +44,24 @@ function chunk<T>(arr: T[], size: number): T[][] {
 interface SpendGroup { accountId: string; key: string }
 
 const MAX_FANS_PER_ACCOUNT = 2000;
+export const LOOSE_BATCHES_MAX = 8;
+export const PACK_FANS = 50;
 
 interface AccountBatches { byFan: Map<string, string>; batches: Map<string, string[]> }
 let assigned = new WeakMap<QueryClient, Map<string, AccountBatches>>();
 registerIdentityReset(() => { assigned = new WeakMap(); });
+
+let packRound = 0;
+const onPacked = new Set<() => void>();
+const currentPackRound = () => packRound;
+function subscribePacks(fn: () => void): () => void {
+  onPacked.add(fn);
+  return () => { onPacked.delete(fn); };
+}
+function regroupAll(): void {
+  packRound++;
+  for (const fn of [...onPacked]) fn();
+}
 
 function accountBatches(qc: QueryClient, accountId: string): AccountBatches {
   let byAcct = assigned.get(qc);
@@ -55,6 +69,10 @@ function accountBatches(qc: QueryClient, accountId: string): AccountBatches {
   let a = byAcct.get(accountId);
   if (!a) byAcct.set(accountId, (a = { byFan: new Map(), batches: new Map() }));
   return a;
+}
+
+function onScreen(qc: QueryClient, accountId: string, key: string): boolean {
+  return !!qc.getQueryCache().find({ queryKey: ["fan-spend", accountId, key], exact: true })?.getObserversCount();
 }
 
 function batchKeysFor(qc: QueryClient, accountId: string, ids: string[]): string[] {
@@ -79,11 +97,45 @@ function batchKeysFor(qc: QueryClient, accountId: string, ids: string[]): string
   for (const [k, fans] of a.batches) {
     if (a.byFan.size <= MAX_FANS_PER_ACCOUNT) break;
     if (keys.has(k)) continue;
-    if (qc.getQueryCache().find({ queryKey: ["fan-spend", accountId, k], exact: true })?.getObserversCount()) continue;
+    if (onScreen(qc, accountId, k)) continue;
     a.batches.delete(k);
     for (const id of fans) if (a.byFan.get(id) === k) a.byFan.delete(id);
   }
   return [...keys];
+}
+
+function packLooseBatches(qc: QueryClient, accountId: string): boolean {
+  const a = accountBatches(qc, accountId);
+  const loose = [...a.batches].filter(([key, fans]) => fans.length < PACK_FANS && onScreen(qc, accountId, key));
+  if (loose.length <= LOOSE_BATCHES_MAX) return false;
+  const settled = loose.flatMap(([key, fans]) => {
+    const st = qc.getQueryState<SpendBatchResp>(["fan-spend", accountId, key]);
+    return st?.data && st.status === "success" && st.fetchStatus === "idle" && !st.isInvalidated
+      ? [{ key, fans, data: st.data, at: st.dataUpdatedAt }] : [];
+  }).sort((x, y) => y.fans.length - x.fans.length);
+  let packed = false;
+  while (settled.length > 1) {
+    const parts = [settled.shift()!];
+    let n = parts[0].fans.length;
+    while (settled.length && n + settled[0].fans.length <= PACK_FANS) {
+      n += settled[0].fans.length;
+      parts.push(settled.shift()!);
+    }
+    if (parts.length < 2) continue;
+    const fans = parts.flatMap((p) => p.fans).sort(compareFanIds);
+    const key = fans.join(",");
+    const newest = parts.reduce((x, y) => (y.at > x.at ? y : x));
+    qc.setQueryData<SpendBatchResp>(
+      ["fan-spend", accountId, key],
+      { ...newest.data, spend: Object.assign({}, ...parts.map((p) => p.data.spend)) },
+      { updatedAt: Math.min(...parts.map((p) => p.at)) },
+    );
+    for (const p of parts) a.batches.delete(p.key);
+    a.batches.set(key, fans);
+    for (const id of fans) a.byFan.set(id, key);
+    packed = true;
+  }
+  return packed;
 }
 
 function fanIdsSig(rows: OFChatItem[]): string {
@@ -134,6 +186,7 @@ function useSpendGroups(rows: OFChatItem[]): { groups: SpendGroup[]; deferred: s
   const qc = useQueryClient();
   const rawSig = fanIdsSig(rows);
   const [, bump] = useState(0);
+  const round = useSyncExternalStore(subscribePacks, currentPackRound, currentPackRound);
   const stateRef = useRef({ committedSig: rawSig, burst: BURST_IDLE });
   const { committedSig } = stateRef.current;
   const decision = useMemo(() => (
@@ -159,10 +212,11 @@ function useSpendGroups(rows: OFChatItem[]): { groups: SpendGroup[]; deferred: s
     }, decision.wait);
     return () => clearTimeout(timer);
   }, [rawSig, decision]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- round: the batches changed under the same fans
   const groups = useMemo(() => (effectiveSig ? effectiveSig.split("\n") : []).flatMap((line) => {
     const [accountId, ids] = line.split("\t");
     return batchKeysFor(qc, accountId, ids.split(",")).map((key) => ({ accountId, key }));
-  }), [qc, effectiveSig]);
+  }), [qc, effectiveSig, round]);
   return { groups, deferred };
 }
 
@@ -252,6 +306,12 @@ export function useFanSpendBatch(
   );
   const combined = useQueries({ queries, combine });
   useEffect(() => {
+    let packed = false;
+    for (const accountId of new Set(groups.map((g) => g.accountId))) packed = packLooseBatches(qc, accountId) || packed;
+    if (packed) {
+      regroupAll();
+      return;
+    }
     const now = Date.now();
     for (const g of groups) {
       const { queryKey } = spendBatchQuery(g);

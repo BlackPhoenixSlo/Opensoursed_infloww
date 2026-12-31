@@ -294,6 +294,33 @@ describe("NRT burst coalescing & phantom write guard", () => {
     expect(unreadRows[0].lastMessage?.text).toBe("fresh staged preview");
   });
 
+  it.each([
+    ["the fan's own batch starts again and lands on the new amount", 1, 2, 500],
+    ["another fan's batch is left alone", 9, 1, 100],
+  ])("a sale during a spend batch's first read: %s", async (_name, sold, reads, amount) => {
+    vi.resetModules();
+    const { eventBus } = await import("@/lib/events");
+    const { useInboxRealtime: useLive } = await import("@/hooks/useInboxRealtime");
+    let cents = 100;
+    const read = vi.fn(() => {
+      const asked = cents;
+      return new Promise<number>((r) => { setTimeout(() => r(asked), 1_000); });
+    });
+    const { result } = renderHook(() => {
+      useLive();
+      return useQuery({ queryKey: ["fan-spend", AID, "1,2"], queryFn: read, staleTime: Infinity }).data;
+    }, { wrapper });
+    eventBus.setScope("all");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    const es = FakeES.all[FakeES.all.length - 1];
+    es.onopen?.();
+    cents = 500;
+    act(() => { es.emit("transaction_recorded", "tx.1", JSON.stringify({ __account_id: AID, transaction_recorded: { fan_id: sold } })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(result.current).toBe(amount);
+  });
+
   it("marks queued trailing spend invalidations stale on unmount", async () => {
     vi.resetModules();
     const { eventBus } = await import("@/lib/events");

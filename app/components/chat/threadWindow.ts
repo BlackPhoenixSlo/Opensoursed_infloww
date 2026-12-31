@@ -2,6 +2,8 @@ import type { OFMessage } from "@/lib/relay";
 
 export const THREAD_WINDOW = 12;
 export const THREAD_WINDOW_STEP = 24;
+export const THREAD_ROWS_KEEP = THREAD_WINDOW + THREAD_WINDOW_STEP;
+export const THREAD_ROWS_MAX = THREAD_ROWS_KEEP + THREAD_WINDOW_STEP;
 
 // Id of the oldest rendered row. undefined = not decided yet (thread still short and loading), null = render every row.
 // Anchored by id, not count, so appended rows join the window instead of pushing its top row out under the reader.
@@ -43,7 +45,9 @@ export const THREAD_WINDOW_INIT: ThreadWindow = { anchor: undefined, at: -1, jum
 export type ThreadWindowAction =
   | { type: "settle"; messages: readonly OFMessage[]; headSettled: boolean; highlightId?: string | number | null }
   | { type: "grow"; messages: readonly OFMessage[] }
-  | { type: "jump"; id: string };
+  | { type: "shrink"; messages: readonly OFMessage[] }
+  | { type: "jump"; id: string }
+  | { type: "landed" };
 
 function liveAnchor(messages: readonly OFMessage[], { anchor, at }: ThreadWindow): WindowAnchor {
   if (typeof anchor !== "string" || messages.some((m) => String(m.id) === anchor)) return anchor;
@@ -67,7 +71,14 @@ export function threadWindowReducer(state: ThreadWindow, action: ThreadWindowAct
     }
     case "grow":
       return place(state, action.messages, grownAnchor(action.messages, liveAnchor(action.messages, state)));
+    case "shrink": {
+      const m = action.messages;
+      if (state.jump || m.length - windowStart(m, state.anchor) <= THREAD_ROWS_MAX) return state;
+      return place(state, m, anchorAt(m, m.length - THREAD_ROWS_KEEP));
+    }
     case "jump":
       return { ...state, jump: { id: action.id } };
+    case "landed":
+      return state.jump ? { ...state, jump: null } : state;
   }
 }

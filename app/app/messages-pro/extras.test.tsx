@@ -270,7 +270,7 @@ async function reach(user: UserEvent, show: (v: Visit) => void | Promise<void>) 
 const OLD_IDENTITIES: ReadonlyArray<readonly [ExtraName, string, "tooltip"?]> = [
   ["Scheduled chip", "1 scheduled for this fan — click to view/cancel", "tooltip"],
   ["Owe reply", "↩ Owe reply"],
-  ["Owe reply", "Chats where the fan sent the last message and we haven't replied", "tooltip"],
+  ["Owe reply", "Read chats where the fan wrote last and we haven't replied. Unread chats are under Unread.", "tooltip"],
   ["Group chat", "Add to group chat tab", "tooltip"],
   ["All Models", "All models", "tooltip"],
   ["Generated profile note", "AI profile"],
@@ -333,7 +333,7 @@ describe("the extras audit", { timeout: 20_000 }, () => {
     const fanList = within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
     expect(await fanList.findByRole("button", { name: "Priority" })).not.toHaveAttribute("title");
     const oweReply = fanList.getByRole("button", { name: /^Owe reply\b/ });
-    expect(oweReply).toHaveAttribute("title", `${EXTRA_LABEL} — Owe reply\nChats where the fan sent the last message and we haven't replied`);
+    expect(oweReply).toHaveAttribute("title", `${EXTRA_LABEL} — Owe reply\nRead chats where the fan wrote last and we haven't replied. Unread chats are under Unread.`);
     expect(regionOf(oweReply)).toBe("Fan List");
     expect(labelled().filter((el) => ![allModels, oweReply].includes(el)).map(where)).toEqual([]);
   });

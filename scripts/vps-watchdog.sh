@@ -30,13 +30,13 @@ write_state() {
 
 # Alert on state changes only: a repeating alerter gets muted. A dead site is the exception: one night page is easy to miss.
 transition() {
-  local key="$1" bad="$2" sev="$3" title="$4" body="${5:-}"
+  local key="$1" bad="$2" sev="$3" title="$4" body="${5:-}" again="${6:-}"
   local f="$STATE/$key" prev="ok" next writable=1 recovery="RECOVERED"
   [ -f "$f" ] && prev="$(cat "$f" 2>/dev/null || echo ok)"
   if [ "$bad" -eq 1 ]; then
     if [ "$prev" = bad ]; then
-      case "$key" in route*) ;; *) return 0 ;; esac
-      [ "$(age_since "$f" 0 "$(date +%s)")" -ge "$REPAGE_S" ] || return 0
+      [ -n "$again" ] && [ -w "$f" ] || return 0
+      [ "$(age_since "$f" 0 "$(date +%s)")" -ge "$again" ] || return 0
       title="STILL DOWN: $title"
     fi
     if [ "$prev" = ok ]; then write_state "$f" pending || writable=0; fi
@@ -65,7 +65,7 @@ probe() {
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$2" 2>/dev/null)"
   case "$code" in [0-9][0-9][0-9]) ;; *) code=000 ;; esac
   if [ "$code" != "200" ]; then
-    transition "$key" 1 crit "$3: $2" "GET $2 returned $code"
+    transition "$key" 1 crit "$3: $2" "GET $2 returned $code" "${4:-}"
   else
     transition "$key" 0 ok "$3: $2"
   fi
@@ -132,12 +132,12 @@ for u in ${KEEP_UNITS:-}; do
 done
 
 if [ -n "${PUBLIC_URLS:-}" ]; then
-  for url in $PUBLIC_URLS; do probe route "$url" "Site not answering"; done
+  for url in $PUBLIC_URLS; do probe route "$url" "Site not answering" "$REPAGE_S"; done
 elif [ -n "$PUBLIC_URL" ]; then
 CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$PUBLIC_URL" 2>/dev/null)"
 case "$CODE" in [0-9][0-9][0-9]) ;; *) CODE=000 ;; esac
 if [ "$CODE" != "200" ]; then
-  transition route 1 crit "Site not answering" "GET $PUBLIC_URL returned $CODE"
+  transition route 1 crit "Site not answering" "GET $PUBLIC_URL returned $CODE" "$REPAGE_S"
 else
   transition route 0 ok "Site not answering"
 fi

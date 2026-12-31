@@ -58,6 +58,24 @@ describe("DeepLinkTarget chunk load failures", () => {
     }
   });
 
+  it("offline, a chunk that will not load is not surfaced, so the page is not reloaded into the browser's error page", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    loadMock.mockRejectedValue(Object.assign(new Error("Loading chunk deepLinkWalk failed"), { name: "ChunkLoadError" }));
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      window.history.replaceState(null, "", "/settings#go=Settings");
+      const { DeepLinkTarget } = await import("@/components/DeepLinkTarget");
+      render(<DeepLinkTarget />);
+      await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(2));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(onUnhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.restoreAllMocks();
+    }
+  });
+
   it("does not retry or surface a rejection after unmount", async () => {
     let rejectFirst!: (e: Error) => void;
     loadMock.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirst = rej; }));

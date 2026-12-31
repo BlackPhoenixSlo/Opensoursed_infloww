@@ -14,6 +14,7 @@ export interface ChatPage {
   rows: OFChatItem[];
   hasMore: boolean;
   splitVersions?: Record<string, string>;
+  truncated?: true;
 }
 export type ChatPages = InfiniteData<ChatPage>;
 
@@ -689,8 +690,9 @@ export function preserveChatRows<T extends ChatPages | undefined>(
       kept.push(c);
       inNext.add(key);
     }
-    if (!kept.length && rows.every((row, j) => row === page.rows[j])) return page;
-    return { ...page, rows: [...rows, ...kept].sort(sort) };
+    const stillTruncated = Boolean(prev.pages[i]?.truncated && failed && !page.rows.length);
+    if (!kept.length && !stillTruncated && rows.every((row, j) => row === page.rows[j])) return page;
+    return { ...page, rows: [...rows, ...kept].sort(sort), ...(stillTruncated ? { truncated: true as const } : {}) };
   });
   return pages.every((page, i) => page === next.pages[i]) ? next : { ...next, pages };
 }

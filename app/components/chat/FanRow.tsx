@@ -16,11 +16,11 @@ import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import { useChatDraftText } from "@/lib/chatDrafts";
 import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";
-import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
+import { ROW_BADGE_LABEL, type RowBadge, type RowBadgeFacts, rowBadges } from "./fanRowBadges";
 import { fanRowPreview } from "./fanRowPreview";
 import { type PpvLevel, ppvChip } from "./ppvLevel";
 import { IDLE_PRESS, pressStep, type Press, type PressAction } from "./fanRowPress";
-import type { Seen } from "./isFanOnline";
+import { isFanOnline, type Seen } from "./isFanOnline";
 import { FanOnlineDot } from "./OnlineDot";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 
@@ -32,13 +32,7 @@ export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): strin
   return fanName(fanSources(c.withUser, profile), c.withUser.id);
 }
 
-export const FanRow = memo(function FanRow({
-  chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
-  lastPpvPurchase, subscribedAt, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0, inboxGroup,
-  selected: isSelected, oweDot, account, now,
-  onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
-  stale, avatarRing,
-}: {
+type FanRowProps = {
   chat: OFChatItem;
   accountId: string;
   profile: (OFUserMini & Seen) | undefined;
@@ -69,18 +63,20 @@ export const FanRow = memo(function FanRow({
   onTogglePick?: (chat: OFChatItem) => void;
   stale?: boolean;
   avatarRing?: ReactNode;
-}) {
+};
+
+export const FanRow = memo(function FanRow({
+  chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
+  lastPpvPurchase, subscribedAt, ppvSent = 0, ppvBought = 0, ppvHighestCents = 0, ppvLowestCents = 0, inboxGroup,
+  selected: isSelected, oweDot, account, now,
+  onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
+  stale, avatarRing,
+}: FanRowProps) {
   const fanName = fanNameOf(c, profile);
   const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId, null, thumbWidth(FAN_ROW_AVATAR_CSS_PX), "cover");
   const handle = profile?.username || c.withUser.username;
   const unread = isUnreadChat(c);
-  const badges = rowBadges(
-    {
-      subscribedAt, lastPpvPurchase, lastMessageAt: c.lastMessage?.createdAt, subscriptionStatus, expiredAt,
-      autoRenewOff: c.withUser.autoRenewOff,
-    },
-    now,
-  );
+  const badges = rowBadges(badgeFacts({ chat: c, subscribedAt, lastPpvPurchase, subscriptionStatus, expiredAt }), now);
   const expired = badges.includes("❌");
   const pill = totalSpendCents === null || spendCurrency === null ? null : fmtSpend(totalSpendCents, spendCurrency);
   const ppvMark = ppvChip({ sent: ppvSent, bought: ppvBought, highestCents: ppvHighestCents, lowestCents: ppvLowestCents }, spendCurrency);
@@ -297,7 +293,43 @@ export const FanRow = memo(function FanRow({
       </button>
     </OpenInNewWindowMenu>
   );
-});
+}, sameRowProps);
+
+function sameRowProps(prev: FanRowProps, next: FanRowProps): boolean {
+  const keys = Object.keys(next) as (keyof FanRowProps)[];
+  return keys.length === Object.keys(prev).length
+    && keys.every((k) => k === "now" || Object.is(prev[k], next[k]))
+    && (prev.now === next.now || sameClock(prev, next));
+}
+
+const lastCheckOfSkippedRow = new WeakMap<FanRowProps, { now: number; shown: string }>();
+
+function sameClock(prev: FanRowProps, next: FanRowProps): boolean {
+  const checked = lastCheckOfSkippedRow.get(prev);
+  if (checked?.now === next.now) return true;
+  const shown = checked?.shown ?? clockShown(prev, prev.now);
+  if (clockShown(next, next.now) !== shown) return false;
+  lastCheckOfSkippedRow.set(prev, { now: next.now, shown });
+  return true;
+}
+
+function clockShown(row: FanRowProps, now: number): string {
+  return [
+    dayFormat(row.chat.lastMessage?.createdAt, now),
+    isFanOnline(row.chat, row.profile, false, now),
+    ...rowBadges(badgeFacts(row), now),
+    rowTooltip(null, row.lastPurchase, row.subscriptionStatus, row.expiredAt, now, now),
+  ].join();
+}
+
+function badgeFacts({ chat, subscribedAt, lastPpvPurchase, subscriptionStatus, expiredAt }: Pick<
+  FanRowProps, "chat" | "subscribedAt" | "lastPpvPurchase" | "subscriptionStatus" | "expiredAt"
+>): RowBadgeFacts {
+  return {
+    subscribedAt, lastPpvPurchase, lastMessageAt: chat.lastMessage?.createdAt, subscriptionStatus, expiredAt,
+    autoRenewOff: chat.withUser.autoRenewOff,
+  };
+}
 
 // oweDot is string-normalized upstream: fromUser.id is a string snowflake on Fansly, so a Number compare marked every row owed.
 function EdgeMarker({ unread, muted, unreadCount, oweDot }: {
@@ -364,35 +396,38 @@ function rowTooltip(
   subscriptionStatus: FanSpend["subscription_status"],
   expiredAt: FanSpend["expired_at"],
   now: number,
+  relNow = Date.now(),
 ): string | undefined {
   const status = interpretSubStatus(subscriptionStatus, expiredAt, now);
   const parts: string[] = [];
   if (pill) parts.push(pill);
-  if (lastPurchase) parts.push(`last buy ${fmtRelTime(lastPurchase)}`);
+  if (lastPurchase) parts.push(`last buy ${fmtRelTime(lastPurchase, relNow)}`);
   if (status.short !== "—") {
     parts.push(
       status.short === "Active" && expiredAt
-        ? `renews ${fmtRelTime(expiredAt)}`
+        ? `renews ${fmtRelTime(expiredAt, relNow)}`
         : status.short === "Won't renew" && expiredAt
-          ? `ends ${fmtRelTime(expiredAt)}`
+          ? `ends ${fmtRelTime(expiredAt, relNow)}`
           : status.short,
     );
   }
   return parts.length ? parts.join(" · ") : undefined;
 }
 
+type DayFormat = "clock" | "weekday" | "date";
+
+function dayFormat(iso: string | undefined | null, nowMs: number): DayFormat | null {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return null;
+  if (at.toDateString() === new Date(nowMs).toDateString()) return "clock";
+  return (nowMs - at.getTime()) / 86_400_000 < 7 ? "weekday" : "date";
+}
+
 function fmtTime(iso: string | undefined | null, nowMs: number): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const now = new Date(nowMs);
-  const isToday = d.toDateString() === now.toDateString();
-  if (isToday) {
-    return clockTime(d);
-  }
-  const diffDays = (now.getTime() - d.getTime()) / 86_400_000;
-  if (diffDays < 7) return WEEKDAY.format(d);
-  return MONTH_DAY.format(d);
+  const format = dayFormat(iso, nowMs);
+  if (!iso || !format) return "";
+  const at = new Date(iso);
+  return format === "clock" ? clockTime(at) : (format === "weekday" ? WEEKDAY : MONTH_DAY).format(at);
 }
 const WEEKDAY = new Intl.DateTimeFormat([], { weekday: "short" });
 const MONTH_DAY = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });

@@ -91,7 +91,9 @@ describe("outbound SSE echo before the POST reply", () => {
   });
   it("echoed row survives a later uncertain fail or drop (it was delivered)", () => {
     const afterEcho = insertOutboundEcho([pending()], echo());
-    expect(failMsg(afterEcho, -5, UNCERTAIN)[0]).toBe(afterEcho[0]);
+    const [row] = failMsg(afterEcho, -5, UNCERTAIN);
+    expect(row).toMatchObject({ id: 9, _tempId: -5, _pending: false });
+    expect(row._failed).toBeFalsy();
     expect(idsOf(dropMsg(afterEcho, -5))).toEqual([9]);
   });
   it("uncertain-failed row absorbs its echo and shows delivered", () => {

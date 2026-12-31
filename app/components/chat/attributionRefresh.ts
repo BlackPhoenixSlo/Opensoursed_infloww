@@ -3,7 +3,7 @@ import { sameUserId, type FanId } from "@/lib/fanId";
 export const SKEW_MS = 2 * 60_000;
 export const LAG_MS = 5_000;
 
-type Msg = { id?: unknown; fromUser?: { id?: FanId } | null; _tempId?: number; createdAt?: string | null };
+type Msg = { id?: unknown; fromUser?: { id?: FanId } | null; _tempId?: number; _was?: { _failedUncertain?: boolean }; createdAt?: string | null };
 
 export interface AskedEntry { firstAt: number; times: number }
 export type Asked = Map<string, AskedEntry>;
@@ -16,7 +16,7 @@ export function attributionAsks(
   const ask: string[] = [];
   let recheckAt: number | null = null;
   for (const m of messages) {
-    if (!sameUserId(m.fromUser?.id, ownerUserId) || (m._tempId ?? 0) < 0) continue;
+    if (!sameUserId(m.fromUser?.id, ownerUserId) || ((m._tempId ?? 0) < 0 && !m._was?._failedUncertain)) continue;
     const id = String(m.id ?? "");
     if (!/^\d+$/.test(id) || /^0+$/.test(id) || id in map) continue;
     const at = Date.parse(m.createdAt ?? "");

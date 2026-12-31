@@ -207,6 +207,24 @@ it("tab.vis on every visibility change; unload send on hide keeps events; captur
   expect(evs.every((e) => e.meta?.seqHigh === e.seq)).toBe(true);
 });
 
+it("NH42: a window shown 3 s at a time still flushes after 10 s of being seen, and leaves no saved rows behind", async () => {
+  const p = await boot();
+  p.setPerfIdentity("chatter", "7");
+  const show = (v: DocumentVisibilityState) => {
+    visibility = v;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  for (let i = 0; i < 30; i++) {
+    p.many(1);
+    await run(3_000);
+    show("hidden");
+    await run(6_000);
+    show("visible");
+  }
+  expect(p.sent().some(isV2)).toBe(true);
+  expect(await store.list()).toHaveLength(0);
+});
+
 it("legacy → v2 mid-document: next capture.stats carries v2FromSeq = first v2 seq", async () => {
   server = "old";
   const p = await boot();

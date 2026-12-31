@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from sqlalchemy.util import queue as sqla_queue
 
+from . import commit_watch
+
 HERE = Path(__file__).resolve().parent
 load_dotenv(HERE.parent / ".env", override=False)
 
@@ -244,7 +246,7 @@ def _make_engine(url: str, pooled: bool) -> AsyncEngine:
         echo=os.environ.get("DB_ECHO") == "1",
         # A failed statement's text carries bound values and the 500 handler stores str(exc): a 2FA seed or key would leak.
         hide_parameters=True,
-        connect_args={"check_same_thread": False} if url.startswith("sqlite") else {},
+        connect_args={"check_same_thread": False, "factory": commit_watch.Connection} if url.startswith("sqlite") else {},
         future=True,
         **(_POOL_ARGS if pooled else {}),
     )

@@ -11,16 +11,14 @@ import { BRAND_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
+import { createStoredValue } from "@/lib/storageSync";
 
 import { cappedCount, DESCRIBE_LIMIT_DEFAULT, DESCRIBE_LIMIT_KEY, parseDescribeLimit } from "./vaultManageActions";
 
-function readLimitText(): string {
-  try {
-    return window.localStorage.getItem(DESCRIBE_LIMIT_KEY) ?? String(DESCRIBE_LIMIT_DEFAULT);
-  } catch {
-    return String(DESCRIBE_LIMIT_DEFAULT);
-  }
-}
+// The describe sweep's cap: one value per browser; empty / 0 = all.
+const limitStore = createStoredValue(
+  DESCRIBE_LIMIT_KEY, "vault-describe-limit", String(DESCRIBE_LIMIT_DEFAULT), (raw) => raw ?? String(DESCRIBE_LIMIT_DEFAULT), (v) => v,
+);
 
 export type ExtrasModal = "dupes" | "packPicker" | "aiFolders" | "flagsReview" | "folders";
 
@@ -82,16 +80,8 @@ export default function VaultExtrasTools({
 }) {
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const [moreOpen, setMoreOpen] = useState(false);
-  // The describe sweep's cap: one value per browser; empty / 0 = all.
-  const [limitText, setLimitText] = useState(readLimitText);
+  const [limitText, onLimit] = limitStore.use();
   const limit = parseDescribeLimit(limitText);
-  const onLimit = (v: string) => {
-    setLimitText(v);
-    try {
-      window.localStorage.setItem(DESCRIBE_LIMIT_KEY, v);
-    } catch {
-    }
-  };
   const capNote = (n: number) =>
     limit > 0 && n > limit ? ` — describes the ${limit} highest-priority items (Max), not all ${n}` : "";
   return (

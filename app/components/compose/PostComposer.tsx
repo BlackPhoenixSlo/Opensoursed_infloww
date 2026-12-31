@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useId, useReducer, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -27,7 +27,7 @@ import { AaButton, ComposeTextBox, type ComposeTextBoxHandle } from "./ComposeTe
 import { ScheduleField } from "./ScheduleField";
 import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
-import { fanOutLocked, fanOutTargets, runFanOut } from "./fanOut";
+import { fanOutLocked, fanOutTargets, runFanOut, sameTargets } from "./fanOut";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
   buildPostBody, canPost, initPostForm, postComposerReducer, postFieldAction, postPrice, postsRefusal, sendAccount, validatePost,
@@ -70,6 +70,8 @@ export function PostComposer({
   const postsP = useCapability(accountId, "posts");
   const included = activeAccounts.filter((a) => include.isIncluded(a.id));
   const targets = fanOutTargets(results, included.filter(canPost).map((a) => a.id));
+  const latestTargets = useRef(targets);
+  useLayoutEffect(() => { latestTargets.current = targets; });
 
   const invalid = validatePost(form, {
     broadcastCount: targets.length, paidPage: isPaidPage, postsRefusal: postsRefusal(form, postsP, included),
@@ -159,9 +161,10 @@ export function PostComposer({
           <IfButton
             variant="primary"
             onClick={async () => {
-              if (allModels && !(await ifConfirm(
-                `Post from ${targets.length} model${targets.length === 1 ? "" : "s"}?`,
-              ))) return;
+              if (allModels) {
+                if (!(await ifConfirm(`Post from ${targets.length} model${targets.length === 1 ? "" : "s"}?`))) return;
+                if (!sameTargets(targets, latestTargets.current)) return;
+              }
               create.mutate();
             }}
             disabled={create.isPending || invalid !== null}

@@ -120,7 +120,7 @@ export function AiRepliesList({ accountIds, names, selected, onSelect, narrow, s
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto" aria-label="AI replies inbox">
+    <div className="flex-1 min-h-0 overflow-y-auto pb-(--rail-h)" aria-label="AI replies inbox">
       <div className="flex items-center justify-between gap-2 px-4 py-2 text-xs text-fg-dim">
         <span>Last 24 hours · Latest AI reply first</span>
         <button type="button" disabled={!ids.length || allFetching} onClick={refetchAll} className="text-accent disabled:opacity-50">Refresh</button>

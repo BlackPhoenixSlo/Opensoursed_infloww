@@ -223,20 +223,6 @@ def case_cross_process_revocations_apply_immediately():
 def case_caches_bounded_ttl_and_table_cache_hooks():
     assert 0 < permission_cache.TTL_S <= 45.0, permission_cache.TTL_S
     assert permission_cache.MAX_ENTRIES <= 4096
-    assert getattr(chatter_identity_cache, "MAX_ENTRIES", 10**9) <= 4096
-
-    saved_max = chatter_identity_cache.MAX_ENTRIES
-    chatter_identity_cache.MAX_ENTRIES = 3
-    chatter_identity_cache.invalidate()
-    try:
-        gen = chatter_identity_cache.generation()
-        for i in range(5):
-            chatter_identity_cache.store(f"c{i}", object(), gen)
-        assert len(chatter_identity_cache._entries) <= 3
-    finally:
-        chatter_identity_cache.MAX_ENTRIES = saved_max
-        chatter_identity_cache.invalidate()
-
     assert hasattr(permission_cache, "TableCache") and hasattr(permission_cache, "session_dirty")
     tc = permission_cache.TableCache(frozenset({"vault_items"}))
     g0 = tc.generation()

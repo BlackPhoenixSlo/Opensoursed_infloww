@@ -15,6 +15,7 @@ from sqlalchemy.exc import TimeoutError as DbTimeout
 from starlette.requests import Request as StarletteRequest
 
 import accounts_admin_api
+import agency_context
 import auth
 import chatters
 import cell_mode
@@ -428,6 +429,7 @@ async def inbox_screen(
     srv = relay_host.live_server()
     acc, head = await _accounts()
     ids, refused = _narrow(_inbox_ids(acc), accounts)
+    await agency_context.warm_allowed_holders(ids)
     cells = cell_mode.cells_on()
     dead = {a["id"] for a in _rows(acc) if a.get("session_dead_at")} if cells else set()
     reads: list[Read] = []

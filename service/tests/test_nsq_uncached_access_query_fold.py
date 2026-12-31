@@ -10,6 +10,7 @@ import sqlite3  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 from sqlalchemy import event as sa_event  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -52,23 +53,30 @@ def _db_path() -> str:
     return engine.url.database
 
 
-def case_chatter_me_and_accounts_run_one_uncached_query_with_zero_lag_restrictions():
+async def _touch_user_accounts() -> None:
+    async with get_session() as s:
+        await s.execute(text("UPDATE user_accounts SET account_id = account_id"))
+
+
+def case_cold_chatter_me_and_accounts_read_identity_listing_and_roles_once_with_zero_lag_restrictions():
     assert CHATTER_A.get("/chatter/me").status_code == 200
     assert CHATTER_A.get("/chatter/me/accounts").status_code == 200
 
+    asyncio.run(_touch_user_accounts())
     _sql.clear()
     r_me = CHATTER_A.get("/chatter/me")
     me_selects = _selects(_sql)
     assert r_me.status_code == 200
-    assert len(me_selects) == 1, f"expected 1 SELECT on /chatter/me, got {len(me_selects)}: {me_selects}"
+    assert len(me_selects) == 3, f"expected 3 SELECTs on /chatter/me, got {len(me_selects)}: {me_selects}"
     owner_entry = next(o for o in r_me.json()["owners"] if o["user_id"] == OWNER_A_ID)
     assert {a["account_id"] for a in owner_entry["accounts"]} == {AID1, AID2}
 
+    asyncio.run(_touch_user_accounts())
     _sql.clear()
     r_accts = CHATTER_A.get("/chatter/me/accounts")
     acct_selects = _selects(_sql)
     assert r_accts.status_code == 200
-    assert len(acct_selects) == 1, f"expected 1 SELECT on /chatter/me/accounts, got {len(acct_selects)}: {acct_selects}"
+    assert len(acct_selects) == 3, f"expected 3 SELECTs on /chatter/me/accounts, got {len(acct_selects)}: {acct_selects}"
     assert {a["account_id"] for a in r_accts.json()} == {AID1, AID2}
 
     con = sqlite3.connect(_db_path())

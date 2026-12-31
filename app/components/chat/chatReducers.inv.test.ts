@@ -21,6 +21,7 @@ import {
 } from "./fanDrawerForm";
 import {
   THREAD_WINDOW_INIT,
+  THREAD_ROWS_MAX,
   threadWindowReducer,
   windowStart,
   type ThreadWindow,
@@ -150,7 +151,7 @@ describe("chat reducers invariants (fast-check)", () => {
 
   it("threadWindow: windowStart stays within bounds and grow never shrinks visible slice", () => {
     const msgListArb = fc
-      .integer({ min: 0, max: 60 })
+      .integer({ min: 0, max: 120 })
       .map((n): OFMessage[] => Array.from({ length: n }, (_, i) => ({ id: i + 1 } as OFMessage)));
 
     fc.assert(
@@ -164,6 +165,8 @@ describe("chat reducers invariants (fast-check)", () => {
               hi: fc.option(fc.integer({ min: 1, max: 60 }), { nil: null }),
             }),
             fc.constant({ op: "grow" as const }),
+            fc.constant({ op: "shrink" as const }),
+            fc.constant({ op: "landed" as const }),
             fc.record({ op: fc.constant("jump" as const), id: fc.integer({ min: 1, max: 60 }) }),
           ),
           { maxLength: 15 },
@@ -182,6 +185,13 @@ describe("chat reducers invariants (fast-check)", () => {
             } else if (op.op === "grow") {
               st = threadWindowReducer(st, { type: "grow", messages });
               expect(windowStart(messages, st.anchor)).toBeLessThanOrEqual(before);
+            } else if (op.op === "shrink") {
+              st = threadWindowReducer(st, { type: "shrink", messages });
+              expect(windowStart(messages, st.anchor)).toBeGreaterThanOrEqual(before);
+              if (!st.jump) expect(messages.length - windowStart(messages, st.anchor)).toBeLessThanOrEqual(THREAD_ROWS_MAX);
+            } else if (op.op === "landed") {
+              st = threadWindowReducer(st, { type: "landed" });
+              expect(windowStart(messages, st.anchor)).toBe(before);
             } else {
               st = threadWindowReducer(st, { type: "jump", id: String(op.id) });
             }

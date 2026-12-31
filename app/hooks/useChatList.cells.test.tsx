@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, dehydrate, hydrate } from "@tanstack/react-query";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -9,6 +9,7 @@ import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, us
 import { useRecentChatsLocal } from "./useRecentChatsLocal";
 import { RelayError, relay } from "@/lib/relay";
 import { markUnknown, resetUnknownAccounts, seenNow, unknownIds } from "@/lib/unknownAccounts";
+import { snapshotOptions } from "@/lib/persistPolicy";
 
 beforeEach(() => setCellQuietMsForTests(0));
 
@@ -416,4 +417,155 @@ it("grant_gen bump keeps still-placed Creators while immediately dropping revoke
   await waitFor(() => expect(release).not.toBeNull());
   expect(hook.result.current.data).toEqual([]);
   await act(async () => { release!(); });
+});
+
+it("truncated restored page 0 is not reused as cachedRows when a Cell answers refreshing:true", async () => {
+  const baseMs = Date.parse("2026-08-25T12:00:00Z");
+  const rowsFor = (aid: string) => Array.from({ length: 25 }, (_, i) => ({
+    withUser: { id: Number(aid) * 100 + i + 1 },
+    lastMessage: { id: i + 1, text: `m${i}`, createdAt: new Date(baseMs - (i * 2 + (aid === "10" ? 0 : 1)) * 60_000).toISOString() },
+  }));
+  let refreshing = false;
+  get.mockImplementation(async (path) => {
+    if (path === "/auth/cells") return {
+      actor: "test", grant_gen: 1, placement_gen: 1, cells: ["a"],
+      accounts: accounts.map(({ id, platform }) => ({ account_id: id, platform, cell: "a" })),
+    } as never;
+    if (path.startsWith("/admin/screens/inbox")) {
+      const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
+      return {
+        answers: ids.map((id) => ({
+          accountId: id, read: "chats", refreshing,
+          body: { list: rowsFor(id), hasMore: true },
+        })),
+      } as never;
+    }
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+
+  const before = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(before.result.current.data).toHaveLength(50));
+  const snap = JSON.parse(JSON.stringify(dehydrate(client, snapshotOptions(() => Date.now()))));
+  before.unmount();
+
+  client.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  hydrate(client, snap);
+  refreshing = true;
+
+  const after = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(after.result.current.data).toHaveLength(50));
+  expect(after.result.current.hasMore).toBe(true);
+});
+
+it("Cell mode: one Creator failing after reload clears truncated so loadMore pages the healthy Creator", async () => {
+  const baseMs = Date.parse("2026-08-25T12:00:00Z");
+  const rowsFor = (aid: string, offset: number) => Array.from({ length: 25 }, (_, i) => ({
+    withUser: { id: Number(aid) * 1000 + offset + i + 1 },
+    lastMessage: { id: offset + i + 1, text: `m${offset + i}`, createdAt: new Date(baseMs - ((offset + i) * 2 + (aid === "10" ? 0 : 1)) * 60_000).toISOString() },
+  }));
+  let fail20 = false;
+  const seenOffsets: number[] = [];
+  get.mockImplementation(async (path, ctx) => {
+    if (path === "/auth/cells") return {
+      actor: "test", grant_gen: 1, placement_gen: 1, cells: ["a"],
+      accounts: accounts.map(({ id, platform }) => ({ account_id: id, platform, cell: "a" })),
+    } as never;
+    if (path.startsWith("/admin/screens/inbox")) {
+      const sp = new URLSearchParams(path.split("?")[1]);
+      const ids = sp.get("accounts")!.split(",");
+      const cursor = Number(sp.get("cursor") ?? 0);
+      if (fail20) seenOffsets.push(cursor);
+      return {
+        answers: ids.map((id) => fail20 && id === "20"
+          ? { accountId: id, read: "chats", status: 503, detail: "upstream 503" }
+          : { accountId: id, read: "chats", body: { list: rowsFor(id, cursor), hasMore: cursor < 50 } }),
+      } as never;
+    }
+    if (path.startsWith("/api/of/v2/chats")) {
+      const sp = new URLSearchParams(path.split("?")[1]);
+      const offset = Number(sp.get("offset") ?? 0);
+      const id = ctx?.accountId ?? "";
+      if (fail20) seenOffsets.push(offset);
+      if (fail20 && id === "20") throw new RelayError(503, {});
+      return { list: rowsFor(id, offset), hasMore: offset < 50 } as never;
+    }
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+
+  const before = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(before.result.current.data).toHaveLength(50));
+  const snap = JSON.parse(JSON.stringify(dehydrate(client, snapshotOptions(() => Date.now()))));
+  before.unmount();
+
+  client.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  hydrate(client, snap);
+  fail20 = true;
+
+  const after = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(after.result.current.grey.has("20")).toBe(true));
+  await waitFor(() => expect(after.result.current.isFetching).toBe(false));
+  seenOffsets.length = 0;
+
+  await act(async () => { await after.result.current.loadMore("scroll"); });
+  await waitFor(() => expect(after.result.current.isFetching).toBe(false));
+  expect(seenOffsets).toEqual([25, 0]);
+
+  seenOffsets.length = 0;
+  await act(async () => { await after.result.current.loadMore("scroll"); });
+  await waitFor(() => expect(after.result.current.isFetching).toBe(false));
+  expect(seenOffsets).toEqual([50, 0]);
+  expect(after.result.current.data.filter((r) => r.__accountId === "10")).toHaveLength(75);
+});
+
+it("Cell mode: every Creator failing after reload holds automatic reads; an explicit one re-reads page 0", async () => {
+  const baseMs = Date.parse("2026-08-25T12:00:00Z");
+  const rowsFor = (aid: string) => Array.from({ length: 25 }, (_, i) => ({
+    withUser: { id: Number(aid) * 1000 + i + 1 },
+    lastMessage: { id: i + 1, text: `m${i}`, createdAt: new Date(baseMs - (i * 2 + (aid === "10" ? 0 : 1)) * 60_000).toISOString() },
+  }));
+  let down = false;
+  const reads: number[] = [];
+  get.mockImplementation(async (path) => {
+    if (path === "/auth/cells") return {
+      actor: "test", grant_gen: 1, placement_gen: 1, cells: ["a"],
+      accounts: accounts.map(({ id, platform }) => ({ account_id: id, platform, cell: "a" })),
+    } as never;
+    const sp = new URLSearchParams(path.split("?")[1]);
+    if (path.startsWith("/admin/screens/inbox")) {
+      reads.push(Number(sp.get("cursor") ?? 0));
+      return {
+        answers: sp.get("accounts")!.split(",").map((id) => down
+          ? { accountId: id, read: "chats", status: 503, detail: "upstream 503" }
+          : { accountId: id, read: "chats", body: { list: rowsFor(id), hasMore: true } }),
+      } as never;
+    }
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+
+  const before = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(before.result.current.data).toHaveLength(50));
+  const snap = JSON.parse(JSON.stringify(dehydrate(client, snapshotOptions(() => Date.now()))));
+  before.unmount();
+  client.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  hydrate(client, snap);
+  down = true;
+
+  const after = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(after.result.current.grey.size).toBe(2));
+  await waitFor(() => expect(after.result.current.isFetching).toBe(false));
+  expect(after.result.current.autoReadBlocked).toBe(true);
+  expect(after.result.current.hasMore).toBe(true);
+  reads.length = 0;
+  await act(async () => { await after.result.current.loadMore("fill"); });
+  expect(reads).toEqual([]);
+
+  await act(async () => { await after.result.current.loadMore("loadmore"); });
+  await waitFor(() => expect(after.result.current.isFetching).toBe(false));
+  expect(reads).toEqual([0]);
 });

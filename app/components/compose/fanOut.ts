@@ -36,6 +36,10 @@ export function fanOutReducer<S extends FanOutState>(s: S, a: FanOutAction): S {
   }
 }
 
+export function sameTargets(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
 // Content locks once a model took it: clearing instead would re-send to models that already posted; a retry must carry the SAME content.
 export function fanOutLocked(s: FanOutState): boolean {
   return s.progress !== null || (s.results?.some((r) => r.ok) ?? false);

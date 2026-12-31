@@ -12,9 +12,10 @@ import cadence
 import of_pacing
 import of_ws
 import platforms
+import read_cache
 from db.engine import get_session
 from db.models import Chat
-from owed_chats import owed_filter
+from owed_chats import OWED_TABLES, OWED_WINDOW, owed_filter
 
 log = logging.getLogger("of-relay.owe_verify")
 
@@ -33,10 +34,18 @@ _task: asyncio.Task | None = None
 
 
 async def _suspects(aid: str) -> list[tuple[int, int]]:
-    stmt = owed_filter(select(Chat.fan_id, Chat.last_message_id).where(Chat.account_id == aid), datetime.utcnow())
+    now = datetime.utcnow()
+    hit, held = read_cache.get(OWED_TABLES, "suspects", account_id=aid)
+    if hit and now < held[0]:
+        return held[1]
+    before = read_cache.stamp(OWED_TABLES, account_id=aid)
+    stmt = owed_filter(select(Chat.fan_id, Chat.last_message_id, Chat.last_message_at).where(Chat.account_id == aid), now)
     async with get_session() as s:
-        rows = await s.execute(stmt.order_by(Chat.last_message_at.desc()).limit(SUSPECTS))
-        return [(int(f), int(h)) for f, h in rows]
+        rows = (await s.execute(stmt.order_by(Chat.last_message_at.desc()).limit(SUSPECTS))).all()
+    suspects = [(int(r.fan_id), int(r.last_message_id)) for r in rows]
+    first_leaves_window = min((r.last_message_at + OWED_WINDOW for r in rows), default=datetime.max)
+    read_cache.store(OWED_TABLES, "suspects", (first_leaves_window, suspects), before, account_id=aid)
+    return suspects
 
 
 async def _still_owed(aid: str, fan: int) -> int | None:

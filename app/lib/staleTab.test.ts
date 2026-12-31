@@ -275,6 +275,7 @@ describe("watchStaleBuild", () => {
   });
 
   it("NLW2: ten tab switches inside 60 s read storage once, whoever asked the server", async () => {
+    writeChatDraft("acc", 7 as never, "");
     const get = vi.spyOn(Storage.prototype, "getItem");
     for (const asker of ["this tab", "another tab"]) {
       get.mockClear();

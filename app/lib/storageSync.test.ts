@@ -3,6 +3,7 @@ import { act, render, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
+import { runIdentityResets } from "@/lib/identityReset";
 import { createStoredFlag, dropStoredCaches, readStorage, readStored, writeStored } from "@/lib/storageSync";
 import { readChatSortMode, useChatSortMode } from "@/hooks/useChatSortMode";
 
@@ -135,6 +136,21 @@ describe("createStoredFlag", () => {
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key: KEY, newValue: "x" })); });
     expect(b.result.current[0]).toBe(false);
   });
+});
+
+it("a pick that could not be saved does not reach the next person on the tab", () => {
+  const flag = createStoredFlag("test:next-person", EVENT, false);
+  const h = renderHook(() => flag.use());
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError");
+  });
+  act(() => h.result.current[1](true));
+  expect(flag.read()).toBe(true);
+  setItem.mockRestore();
+  runIdentityResets();
+  h.rerender();
+  expect(h.result.current[0]).toBe(false);
+  expect(flag.read()).toBe(false);
 });
 
 describe("useChatSortMode (createStoredValue)", () => {

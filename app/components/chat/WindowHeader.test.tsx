@@ -3,7 +3,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/messages-pro" }));
-vi.mock("@/hooks/useRailSettings", () => ({ useRailSettings: () => ({ settings: null, commit: vi.fn() }) }));
 vi.mock("@/hooks/useBlurMode", () => ({ useSfw: () => [false, vi.fn()] }));
 vi.mock("./useCreatorTabs", () => ({ useTwoRows: () => ({ pref: "auto", setTwoRows: vi.fn() }) }));
 vi.mock("./HeaderTranslate", () => ({ HeaderTranslate: () => null }));

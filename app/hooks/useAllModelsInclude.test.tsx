@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 
 const STORAGE_KEY = "chatterly:allModelsExclude";
-const LEGACY_KEY = "chatterly:allModelsInclude";
 
 async function freshHook() {
   const mod = await import("@/hooks/useAllModelsInclude");
@@ -44,20 +43,28 @@ describe("useAllModelsInclude exclude-list semantics", () => {
     expect(result.current.isIncluded("captured-later")).toBe(true);
   });
 
-  it("deletes the legacy include-list key and ignores its contents", async () => {
-    window.localStorage.setItem(LEGACY_KEY, JSON.stringify(["the graded vault"]));
-    const useAllModelsInclude = await freshHook();
-    const { result } = renderHook(() => useAllModelsInclude());
-    expect(result.current.isIncluded("one account")).toBe(true);
-    expect(window.localStorage.getItem(LEGACY_KEY)).toBeNull();
-  });
-
   it("keeps two hook instances in sync through the change event", async () => {
     const useAllModelsInclude = await freshHook();
     const first = renderHook(() => useAllModelsInclude());
     const second = renderHook(() => useAllModelsInclude());
     act(() => first.result.current.toggle("x"));
     expect(second.result.current.isIncluded("x")).toBe(false);
+  });
+
+  it("every reader holds the one stored copy; a full localStorage still moves all of them, a reload reads the last saved pick", async () => {
+    const useAllModelsInclude = await freshHook();
+    const first = renderHook(() => useAllModelsInclude());
+    const second = renderHook(() => useAllModelsInclude());
+    act(() => first.result.current.toggle("saved"));
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("quota", "QuotaExceededError"); });
+    act(() => first.result.current.toggle("x"));
+    expect([...first.result.current.excluded]).toEqual(["saved", "x"]);
+    expect([...second.result.current.excluded]).toEqual(["saved", "x"]);
+    full.mockRestore();
+    cleanup();
+    vi.resetModules();
+    const reloaded = await freshHook();
+    expect([...renderHook(() => reloaded()).result.current.excluded]).toEqual(["saved"]);
   });
 
   it("includeAll clears every exclusion, even for unlisted accounts", async () => {

@@ -7,7 +7,6 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import os  # noqa: E402
-import time  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
@@ -51,7 +50,7 @@ def _reads_of_one_request(client) -> int:
     return _identity_reads()
 
 
-LOAD_READS = 4
+LOAD_READS = 1
 
 
 def _assert_cached(client) -> None:
@@ -131,23 +130,17 @@ def case_second_request_reads_no_identity_table():
     assert c.get("/chatter/me").json()["username"] == name
 
 
-def case_ttl_expiry_rereads_a_direct_db_change():
-    saved = identity_cache.TTL_S
-    identity_cache.TTL_S = 0.3
-    try:
-        name, cid = _new_chatter()
-        c = _login(name)
-        assert _accounts(c) == {IDS["creator_a"], CREATOR_A2}
+def case_a_direct_db_change_shows_on_the_next_request():
+    name, cid = _new_chatter()
+    c = _login(name)
+    assert _accounts(c) == {IDS["creator_a"], CREATOR_A2}
+    _assert_cached(c)
 
-        async def _drop_link():
-            async with get_session() as s:
-                await s.execute(ChatterUser.__table__.delete().where(ChatterUser.chatter_id == cid))
-        _db(_drop_link)
-        assert _accounts(c) == {IDS["creator_a"], CREATOR_A2}, "within the TTL the cached identity serves"
-        time.sleep(0.35)
-        assert _accounts(c) == set(), "past the TTL the next request reads the DB"
-    finally:
-        identity_cache.TTL_S = saved
+    async def _drop_link():
+        async with get_session() as s:
+            await s.execute(ChatterUser.__table__.delete().where(ChatterUser.chatter_id == cid))
+    _db(_drop_link)
+    assert _accounts(c) == set()
 
 
 def case_log_out_other_sessions_refuses_a_cached_session():
@@ -239,27 +232,25 @@ def case_unlink_and_link_apply_on_next_request():
     assert _accounts(c) == {IDS["creator_a"], CREATOR_A2}, "a deactivated Agency's Creators go"
 
 
-def case_a_load_racing_an_invalidation_is_not_stored():
+def case_a_load_racing_an_invalidation_is_not_reused():
     global _invalidate_on_access_read
-    name, cid = _new_chatter()
+    name, _cid = _new_chatter()
     c = _login(name)
-    assert c.get("/chatter/me").json()["username"] == name
-    assert identity_cache.get(cid) is not None, "control: a plain request stores the identity"
+    _assert_cached(c)
     identity_cache.invalidate()
     _invalidate_on_access_read = True
     try:
-        assert c.get("/chatter/me").json()["username"] == name
+        assert _reads_of_one_request(c) == LOAD_READS
         assert not _invalidate_on_access_read, "the load must read chatter_account_access"
     finally:
         _invalidate_on_access_read = False
-    assert identity_cache.get(cid) is None, "an identity read before the write must not be pinned"
+    assert _reads_of_one_request(c) == LOAD_READS, "an identity read before the invalidation was reused"
+    assert _reads_of_one_request(c) == 0
 
 
 def case_last_seen_touch_keeps_the_300s_rule():
     name, cid = _new_chatter()
     c = _login(name)
-    assert c.get("/chatter/me").json()["username"] == name
-    old = datetime.utcnow() - timedelta(seconds=400)
 
     async def _age(to):
         async with get_session() as s:
@@ -268,37 +259,18 @@ def case_last_seen_touch_keeps_the_300s_rule():
     async def _stamp():
         async with get_session() as s:
             return (await s.execute(select(Chatter.last_seen_at).where(Chatter.id == cid))).scalar_one()
+
+    def _touches() -> int:
+        _sql.clear()
+        assert c.get("/chatter/me").json()["username"] == name
+        return sum(q.lstrip().upper().startswith("UPDATE CHATTERS") for q in _sql)
+    old = datetime.utcnow() - timedelta(seconds=400)
     _db(lambda: _age(old))
-    identity_cache.get(cid).last_seen_at = old
-    assert c.get("/chatter/me").json()["username"] == name
-    assert _db(_stamp) > old + timedelta(seconds=300), "a hit older than 300 s must bump last_seen_at"
+    assert [_touches() for _ in range(3)] == [1, 0, 0]
+    assert _db(_stamp) > old + timedelta(seconds=300), "a request 300 s later must bump last_seen_at"
     fresh = datetime.utcnow() - timedelta(seconds=10)
     _db(lambda: _age(fresh))
-    identity_cache.get(cid).last_seen_at = old
-    assert c.get("/chatter/me").json()["username"] == name
-    assert _db(_stamp) == fresh, "a row bumped within 300 s must not be written again"
-    assert identity_cache.get(cid) is None
-    assert c.get("/chatter/me").json()["username"] == name
-    _sql.clear()
-    assert c.get("/chatter/me").json()["username"] == name
-    assert not [q for q in _sql if q.lstrip().upper().startswith("UPDATE CHATTERS")]
-
-
-def case_ttl_zero_is_off():
-    saved = identity_cache.TTL_S
-    identity_cache.TTL_S = 0
-    try:
-        name, cid = _new_chatter()
-        c = _login(name)
-        assert [_reads_of_one_request(c) for _ in range(3)] == [LOAD_READS] * 3, "TTL 0: every request loads"
-
-        async def _drop_link():
-            async with get_session() as s:
-                await s.execute(ChatterUser.__table__.delete().where(ChatterUser.chatter_id == cid))
-        _db(_drop_link)
-        assert _accounts(c) == set(), "with the cache off a direct write shows at once"
-    finally:
-        identity_cache.TTL_S = saved
+    assert _touches() == 0 and _db(_stamp) == fresh, "a row bumped within 300 s must not be written again"
 
 
 _harness.run()

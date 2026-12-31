@@ -213,6 +213,21 @@ def call_ok(authorization: str | None, aud: str, now: float | None = None) -> bo
     return d is not None and d.get("aud") == aud
 
 
+async def _control_gen() -> int | None:
+    from db.engine import get_session
+    async with get_session() as s:
+        return await grant_gen(s)
+
+
+async def committed_gen() -> int | None:
+    import commit_cache
+    return await commit_cache.read(("grant_gen",), _control_gen, ("agency_copy_version",))
+
+
+async def session_gen() -> int | None:
+    return await committed_gen() if held_gen() is not None else None
+
+
 async def grant_gen(s) -> int | None:
     from sqlalchemy import text
     return (await s.execute(text("SELECT grant_gen FROM agency_copy_version"))).scalar()
@@ -286,7 +301,6 @@ async def resolve(request):
         return refused(request.url.path, why)
     if not is_data and (claims.kind == "user" or request.method not in ("GET", "HEAD", "OPTIONS")):
         return None
-    from db.engine import get_session
     if legacy and not claims.accounts:
         return refused(request.url.path, "actor_stale")
     if not legacy:
@@ -294,16 +308,14 @@ async def resolve(request):
             import agency_copy
             gen = request.state.grant_gen = agency_copy.held_grant_gen()
         else:
-            request.state.grant_gen = held_gen()
-            async with get_session() as s:
-                gen = await grant_gen(s)
+            gen = await committed_gen()
+            request.state.grant_gen = gen if held_gen() is not None else None
         if gen is None or claims.ggen < gen:
             return refused(request.url.path, "actor_stale")
     if is_data and claims.kind == "user":
         import auth
-        async with get_session() as s:
-            if not await auth.apply_actor(s, claims):
-                return refused(request.url.path, "actor_revoked")
+        if not await auth.apply_actor(claims):
+            return refused(request.url.path, "actor_revoked")
     request.state.oi_actor = claims
     return None
 
@@ -311,16 +323,9 @@ async def resolve(request):
 async def chatter_identity(claims: Claims):
     import cell_mode
     import chatters
-    import chatter_identity_cache as identity_cache
     from session_stamps import actor_revoked
-    entry = identity_cache.get(claims.id)
-    if entry is None:
-        gen = identity_cache.generation()
-        entry = await chatters.load_identity(claims.id)
-        if entry is None:
-            return None
-        identity_cache.store(claims.id, entry, gen)
-    if actor_revoked(claims.iat_ms, entry.sessions_valid_after, entry.actors_valid_after):
+    entry = await chatters.cached_identity(claims.id)
+    if entry is None or actor_revoked(claims.iat_ms, entry.sessions_valid_after, entry.actors_valid_after):
         return None
     return entry.identity.scoped(claims.accounts) if cell_mode.front() else entry.identity
 

@@ -8,10 +8,11 @@ export function isFanOnline(
   row: OFChatItem | undefined,
   profile: Seen | undefined,
   onRoster = false,
+  nowMs = Date.now(),
 ): boolean {
   if (row?.isOnline || onRoster) return true;
   const seen = newestSeen(row, profile);
-  return seen != null && Date.now() - Date.parse(seen) < ONLINE_WINDOW_MS;
+  return seen != null && nowMs - Date.parse(seen) < ONLINE_WINDOW_MS;
 }
 
 export function newestSeen(row: OFChatItem | undefined, profile: Seen | undefined): string | null {

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from fastapi import HTTPException
@@ -8,6 +10,8 @@ from auth import assert_account_owned, get_request_user
 import permission_cache
 import read_cache
 from db.engine import get_session
+
+log = logging.getLogger(__name__)
 
 _HOLDER_TABLES = ("user_accounts", "chatter_account_access")
 
@@ -65,13 +69,7 @@ async def _chatter_context(
     # Lazy: employees re-exports this module; tests patch it there.
     import employees
     if employee_id is None and db_session is not None:
-        mirror_key = ("mirror_id", chatter.id, agency_user_id)
-        employee_id = permission_cache.get(mirror_key)
-        if employee_id is None:
-            gen = permission_cache.generation()
-            employee_id = await employees.mirror_id(db_session, chatter.id, agency_user_id)
-            if employee_id is not None:
-                permission_cache.store(mirror_key, employee_id, gen)
+        employee_id = await employees.existing_employee_id(db_session, chatter.id, [agency_user_id], None)
     if employee_id is None:
         employee_id = await employees.get_or_create_mirror_employee(
             chatter.id, agency_user_id,
@@ -106,7 +104,8 @@ def _chatter_session():
 
 
 def _contexts_key(chatter, account_id: str | None) -> tuple:
-    return ("contexts", chatter.id, frozenset(chatter.owner_user_ids), account_id or None)
+    return ("contexts", chatter.id, frozenset(chatter.owner_user_ids),
+            frozenset(chatter.mirror_ids.items()), account_id or None)
 
 
 def cached_agency_contexts(account_id: str | None = None) -> list[AgencyContext] | None:
@@ -167,24 +166,14 @@ async def _chatter_agency_for_creator(
 async def _chatter_agency_and_mirror(chatter_id, owner_user_ids, account_id):
     import employees
     agency_user_id = None
-    mirror_gen = None
-    loaded_mirror = False
     try:
         async with get_session() as s:
             agency_user_id = await _cached_allowed_holder(s, chatter_id, owner_user_ids, account_id)
-            mirror_key = ("mirror_id", chatter_id, agency_user_id)
-            employee_id = permission_cache.get(mirror_key)
-            if employee_id is None:
-                mirror_gen = permission_cache.generation()
-                employee_id = await employees.mirror_id(s, chatter_id, agency_user_id)
-                loaded_mirror = employee_id is not None
+            employee_id = await employees.existing_employee_id(s, chatter_id, [agency_user_id], None)
     except Exception as exc:
         if agency_user_id is None:
             raise
         raise HTTPException(status_code=503, detail="mirror employee unavailable") from exc
-    # Never expose the scalar before commit/session exit has succeeded.
-    if loaded_mirror and mirror_gen is not None:
-        permission_cache.store(("mirror_id", chatter_id, agency_user_id), employee_id, mirror_gen)
     return agency_user_id, employee_id
 
 
@@ -200,8 +189,35 @@ async def _cached_allowed_holder(s, chatter_id, owner_user_ids, account_id) -> s
     return holder
 
 
+async def warm_allowed_holders(account_ids: Iterable[str]) -> None:
+    if (chatter := _chatter_session()) is None:
+        return
+    owners = frozenset(chatter.owner_user_ids)
+    missing = [aid for aid in dict.fromkeys(account_ids)
+               if permission_cache.get(("allowed_holder", chatter.id, owners, aid)) is None]
+    if not missing:
+        return
+    gen = permission_cache.generation()
+    try:
+        async with get_session() as s:
+            holders = await _allowed_holders(s, chatter.id, owners, missing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("batched holder read failed, each Creator reads its own: %s", type(exc).__name__)
+        return
+    for aid, holder in holders.items():
+        permission_cache.store(("allowed_holder", chatter.id, owners, aid), holder, gen)
+
+
 async def _allowed_holder(s, chatter_id, owner_user_ids, account_id) -> str:
-    from sqlalchemy import exists, or_, select
+    holder = next(iter((await _allowed_holders(s, chatter_id, owner_user_ids, [account_id])).values()), None)
+    if holder is None:
+        # No allowed holder despite assert_account_owned (links changed mid-request): 403, not a 5xx.
+        raise HTTPException(status_code=403, detail="not your account")
+    return holder
+
+
+async def _allowed_holders(s, chatter_id, owner_user_ids, account_ids: list[str]) -> dict[str, str]:
+    from sqlalchemy import exists, func, or_, select
     from db.models import ChatterAccountAccess, UserAccount
     has_restrictions = exists(
         select(1).where(
@@ -213,20 +229,15 @@ async def _allowed_holder(s, chatter_id, owner_user_ids, account_id) -> str:
         select(1).where(
             ChatterAccountAccess.chatter_id == chatter_id,
             ChatterAccountAccess.user_id == UserAccount.user_id,
-            ChatterAccountAccess.account_id == account_id,
+            ChatterAccountAccess.account_id == UserAccount.account_id,
         )
     )
-    holder = (await s.execute(
-        select(UserAccount.user_id)
+    return dict((await s.execute(
+        select(UserAccount.account_id, func.min(UserAccount.user_id))
         .where(
-            UserAccount.account_id == account_id,
+            UserAccount.account_id.in_(account_ids),
             UserAccount.user_id.in_(list(owner_user_ids)),
             or_(~has_restrictions, allows_account),
         )
-        .order_by(UserAccount.user_id)
-        .limit(1)
-    )).scalar_one_or_none()
-    if holder is None:
-        # No allowed holder despite assert_account_owned (links changed mid-request): 403, not a 5xx.
-        raise HTTPException(status_code=403, detail="not your account")
-    return holder
+        .group_by(UserAccount.account_id)
+    )).all())

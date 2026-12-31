@@ -410,6 +410,8 @@ let keepaliveInFlight = 0;
 const OP_ACTOR_MAX = 500;
 const opActor = new Map<string, string | null>();
 let flushTimer: ReturnType<typeof setInterval> | null = null;
+let flushDueAt = 0;
+let flushLeftMs = FLUSH_INTERVAL_MS;
 let capturing = true;
 let lastPrincipal: string | null = null;
 const counts = { lost: 0 };
@@ -763,13 +765,22 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     }
     flushNow();
   };
+  const armFlushTimer = (ms: number) => {
+    flushDueAt = performance.now() + ms;
+    flushTimer = setInterval(() => {
+      stopFlushTimer();
+      armFlushTimer(FLUSH_INTERVAL_MS);
+      flushTick();
+    }, ms);
+  };
   const startFlushTimer = () => {
-    if (flushTimer == null) flushTimer = setInterval(flushTick, FLUSH_INTERVAL_MS);
+    if (flushTimer == null) armFlushTimer(flushLeftMs);
   };
   const stopFlushTimer = () => {
     if (flushTimer == null) return;
     clearInterval(flushTimer);
     flushTimer = null;
+    flushLeftMs = Math.max(0, flushDueAt - performance.now());
   };
   startFlushTimer();
 

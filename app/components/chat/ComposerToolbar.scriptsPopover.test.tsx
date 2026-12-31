@@ -735,13 +735,13 @@ describe('Scripts popover: "/" search', () => {
     expect(panel()).toBeInTheDocument();
   });
 
-  it("Escape closes; reopening is back on the All tab", async () => {
+  it("Escape closes; backspacing below the dismissed token reopens on the All tab", async () => {
     const { user } = await slash("/step");
     await user.click(tab("Sequence"));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
     expect(textbox().value).toBe("/step");
-    await user.type(textbox(), "s");
+    await user.type(textbox(), "{Backspace}");
     await waitFor(() => expect(tab("All")).toHaveAttribute("aria-selected", "true"));
   });
 
@@ -767,11 +767,73 @@ describe('Scripts popover: "/" search', () => {
     await waitFor(() => expect(within(panel()).getByRole("tablist", { name: "Search in" })).toBeInTheDocument());
     expect(tab("All")).toHaveAttribute("aria-selected", "true");
     await user.click(tab("Sequence"));
-    await user.type(textbox(), " ", { skipClick: true });
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
     expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
     await user.type(textbox(), "{Backspace}", { skipClick: true });
     await waitFor(() => expect(tab("All")).toHaveAttribute("aria-selected", "true"));
     expect(tab("Sequence")).toHaveAttribute("aria-selected", "false");
+  });
+
+  it('"/shower t" keeps the picker open (trailing space trimmed) and Enter inserts the match', async () => {
+    resetComposerHarness();
+    routeRelay("/admin/saved-replies/sequences", () => ({ list: [] }));
+    routeRelay("/admin/saved-replies/stats", () => ({ stats: [] }));
+    routeRelay("/admin/saved-replies", () => ({
+      list: [
+        row(10, "just got out of the shower tonight", { title: "Shower tease" }),
+        row(11, "good morning shower", { title: "Shower morning" }),
+      ],
+    }));
+    routeRelay("/messages/templates", () => []);
+    const { user, onSend } = await slash("/shower ");
+    expect(cardTexts()).toEqual(["just got out of the shower tonight", "good morning shower"]);
+    await user.type(textbox(), "t");
+    expect(panel()).toBeInTheDocument();
+    expect(cardTexts()).toEqual(["just got out of the shower tonight"]);
+
+    await user.keyboard("{Enter}");
+
+    expect(textbox().value).toBe("just got out of the shower tonight");
+    expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('"/hello you", Escape, Enter sends the literal text, and Escape stays sticky while typing more', async () => {
+    const { user, onSend } = await slash("/hello");
+    await user.type(textbox(), " you");
+    expect(panel()).toBeInTheDocument();
+    expect(within(panel()).getByText("No data")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith({ text: "/hello you", clickedAt: expect.any(Number) });
+
+    await user.type(textbox(), "/hello");
+    await waitFor(() => expect(cardList()).not.toBeNull());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
+    await user.type(textbox(), " you");
+    expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
+    expect(textbox().value).toBe("/hello you");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenLastCalledWith({ text: "/hello you", clickedAt: expect.any(Number) });
+  });
+
+  it('"/step", a press outside, " te" reopens the picker and Enter never sends the search text', async () => {
+    const { user, onSend } = await slash("/step");
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull());
+
+    await user.type(textbox(), " te");
+    expect(panel()).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(textbox().value).toBe("/step te");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("a Sequence order read reordering the slash results cancels a pending single click", async () => {

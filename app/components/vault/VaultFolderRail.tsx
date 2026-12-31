@@ -18,7 +18,7 @@ import {
 } from "@/components/vault/folderPriceForm";
 import { applyCustomOrder, customizeReducer } from "@/components/vault/vaultFolderOrder";
 import {
-  FOLDER_ORDERS, FOLDER_SORTS, loadFolderSort, type FolderSortState,
+  FOLDER_ORDERS, FOLDER_SORTS, useFolderSort, type FolderSortState,
 } from "@/components/vault/vaultFolderSort";
 import { createOfFolder, deleteOfFolder, renameOfFolder, sortOfFolders } from "@/hooks/useVaultCache";
 import { setFolderPrice, useFolderPrices } from "@/hooks/useFolderPrices";
@@ -286,7 +286,7 @@ export default function VaultFolderRail({
   const qc = useQueryClient();
   const [customize, dispatchCustomize] = useReducer(customizeReducer, null);
   const customizeOrder = customize !== null;
-  const [folderSort, setFolderSort] = useState<FolderSortState>(() => loadFolderSort(accountId));
+  const folderSort = useFolderSort(accountId);
   const restoring = useIsRestoring();
   useEffect(() => {
     if (!restoring) void invalidateVaultQueries(qc, { queryKey: vaultListsKey(accountId) }, { cancelRefetch: false });
@@ -327,7 +327,7 @@ export default function VaultFolderRail({
   async function onSortFolders(next: FolderSortState) {
     setSortOpen(false);
     try {
-      setFolderSort(await sortOfFolders(accountId, next));
+      await sortOfFolders(accountId, next);
     } catch {
     }
     onChanged();
@@ -341,9 +341,8 @@ export default function VaultFolderRail({
     dispatchCustomize({ type: "cancel" });
     if (!order) return;
     try {
-      const saved = await sortOfFolders(accountId, { customOrder: order });
+      await sortOfFolders(accountId, { customOrder: order });
       qc.setQueryData<VaultListsResp>(vaultListsKey(accountId), (d) => d && { ...d, list: applyCustomOrder(d.list ?? [], order) });
-      setFolderSort(saved);
     } catch {
     }
     onChanged();

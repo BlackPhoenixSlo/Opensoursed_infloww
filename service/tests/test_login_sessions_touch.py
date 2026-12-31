@@ -13,6 +13,7 @@ from datetime import datetime, timedelta  # noqa: E402
 import _agency_fixtures as fx  # noqa: E402
 import auth  # noqa: E402
 import chatters  # noqa: E402
+import commit_cache  # noqa: E402
 import events  # noqa: E402
 import login_sessions  # noqa: E402
 import login_throttle  # noqa: E402
@@ -336,6 +337,7 @@ def case_owner_revoked_check_is_a_point_lookup():
     with _flag(True):
         c = _sign_in(name)
         c.get("/auth/me")
+        commit_cache._entries.clear()
         with _statements() as seen:
             assert c.get("/auth/me").json() is not None
     reads = _ls(seen, "SELECT")

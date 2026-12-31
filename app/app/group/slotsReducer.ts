@@ -7,6 +7,7 @@ export interface SlotsState {
   slots: GroupSlot[];
   active: number;
   acks: Ack[];
+  replaced?: true;
 }
 
 export type Action =
@@ -55,6 +56,7 @@ export function slotsReducer(state: SlotsState, action: Action): SlotsState {
   switch (action.type) {
     case "hydrate": {
       if (state.hydrated) return state;
+      if (state.replaced) return { ...withSlots(state, keptSlots(state.slots, action.heldElsewhere)), hydrated: true };
       const slots = clean(action.slots.filter((s) => !heldBy(s, action.heldElsewhere)));
       return { ...state, hydrated: true, slots, active: Math.max(0, slots.length - 1) };
     }
@@ -69,7 +71,7 @@ export function slotsReducer(state: SlotsState, action: Action): SlotsState {
     case "replace": {
       const slots = clean(action.slots);
       if (slots.length === 0) return owe(state, action.reqId, false);
-      return owe(withSlots(state, slots), action.reqId, true);
+      return owe(withSlots(state.hydrated ? state : { ...state, replaced: true }, slots), action.reqId, true);
     }
     case "remove": {
       const slots = state.slots.filter((s) => !sameSlot(s, action.slot));

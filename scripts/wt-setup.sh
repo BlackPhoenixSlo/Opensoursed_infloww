@@ -2,6 +2,7 @@
 set -euo pipefail
 
 COPY_TSBUILDINFO=1
+SHARE_BLOCKS=1
 REFRESH_TSBUILDINFO=0
 TARGET=""
 
@@ -9,9 +10,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-tsbuildinfo) COPY_TSBUILDINFO=0; shift ;;
     --refresh-tsbuildinfo) REFRESH_TSBUILDINFO=1; shift ;;
+    --no-share-blocks) SHARE_BLOCKS=0; shift ;;
     --help|-h)
-      echo "usage: wt-setup.sh [--no-tsbuildinfo] [--refresh-tsbuildinfo] [worktree-path]"
+      echo "usage: wt-setup.sh [--no-share-blocks] [--no-tsbuildinfo] [--refresh-tsbuildinfo] [worktree-path]"
       echo "links venv, app/node_modules, web/node_modules from the main checkout and copies app/tsconfig.tsbuildinfo."
+      echo "macOS: tracked files become APFS clones of the same files in sibling checkouts (same contents, no disk of their own)."
       echo "linked deps are the main checkout's: pnpm/pip install here writes into them (unlink first to keep your own)."
       echo "note: venv is checked only against main's requirements.txt (not installed venv packages)."
       echo "main's deps do not match this worktree's lock: links a tree from \${WT_DEPS_DIR:-~/.cache/infloww-wt-deps}, built once per lock (scripts/wt_deps.py)."
@@ -165,6 +168,10 @@ PY
   else
     ts_state="kept"
   fi
+fi
+
+if [ "$SHARE_BLOCKS" = "1" ] && [ "$(uname)" = "Darwin" ] && command -v python3 >/dev/null 2>&1; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/wt_share_blocks.py" "$W" || echo "wt-setup: WARNING: block sharing failed; the worktree only uses more disk" >&2
 fi
 
 if [ ${#linked[@]} -gt 0 ]; then

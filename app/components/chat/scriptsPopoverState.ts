@@ -264,21 +264,38 @@ export const OVERLAY_Z = { panel: "z-[100]", preview: "z-[110]", lightbox: "z-[1
 
 export type AnchorBox = Pick<DOMRect, "top" | "left" | "right" | "bottom">;
 
+export type PreviewCoords = { top: number; left: number; width: number };
+
+const PREVIEW_MIN_WIDTH = 320;
+
 export function clampPreviewCoords(
   anchor: AnchorBox,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
   gap = 8,
   pad = 8,
-): { top: number; left: number } {
-  const w = Math.min(size.width, Math.max(0, viewport.width - pad * 2));
-  const h = Math.min(size.height, Math.max(0, viewport.height - pad * 2));
+): PreviewCoords | null {
+  const rightLeft = Math.max(pad, anchor.right + gap);
+  const rightRoom = viewport.width - pad - rightLeft;
+  const leftRight = Math.min(viewport.width - pad, anchor.left - gap);
+  const leftRoom = leftRight - pad;
   let left: number;
-  if (anchor.right + gap + w <= viewport.width - pad) left = anchor.right + gap;
-  else if (anchor.left - gap - w >= pad) left = anchor.left - gap - w;
-  else left = Math.max(pad, Math.min(anchor.left, viewport.width - w - pad));
+  let width: number;
+  if (size.width <= rightRoom) {
+    left = rightLeft;
+    width = size.width;
+  } else if (size.width <= leftRoom) {
+    left = leftRight - size.width;
+    width = size.width;
+  } else {
+    const room = Math.max(rightRoom, leftRoom);
+    if (room < PREVIEW_MIN_WIDTH) return null;
+    width = room;
+    left = rightRoom >= leftRoom ? rightLeft : leftRight - width;
+  }
+  const h = Math.min(size.height, Math.max(0, viewport.height - pad * 2));
   const top = Math.max(pad, Math.min(anchor.top, viewport.height - h - pad));
-  return { top, left };
+  return { top, left, width };
 }
 
 export interface HoverPreview {

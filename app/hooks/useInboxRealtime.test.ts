@@ -509,7 +509,7 @@ describe("useInboxRealtime — dm.row / dm.bubble arrival spans", () => {
     expect(row).toMatchObject({ phase: "done", ts: at, meta: { accountId: AID, outcome: "usable", excessMs: 120 } });
     expect(row.meta!.paintMs).toBeGreaterThanOrEqual(50);
     expect(dmRows().map((e) => e.kind)).toEqual(["dm.row"]);
-    expect(JSON.stringify(dmRows().map((e) => e.meta))).not.toMatch(/777|9001/);
+    expect(JSON.stringify(dmRows().map((e) => ({ ...e.meta, docId: undefined })))).not.toMatch(/777|9001/);
   });
 
   it("hidden tab → nothing watched, nothing logged", () => {

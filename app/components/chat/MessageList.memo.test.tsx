@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -19,7 +19,8 @@ import { renderWithProviders } from "@/test-utils";
 import { MessageList } from "@/components/chat/MessageList";
 import type { OFMessage } from "@/lib/relay";
 import { baseProps, bubbleBox, msg } from "./messageListTestHarness";
-import { THREAD_WINDOW, THREAD_WINDOW_STEP } from "./threadWindow";
+import { AUTO_PIN_BACKSTOP_MS } from "./threadPin";
+import { THREAD_ROWS_KEEP, THREAD_ROWS_MAX, THREAD_WINDOW, THREAD_WINDOW_STEP } from "./threadWindow";
 
 const N = 40;
 const rows = (n: number): OFMessage[] => Array.from({ length: n }, (_, i) => msg({
@@ -158,5 +159,87 @@ describe("MessageList window", () => {
   it("a highlight on a hidden row renders it", () => {
     const { container } = renderWithProviders(<MessageList {...baseProps} messages={rows(N)} ownerUserId={7} highlightId={4} />);
     expect(has(container, 4)).toBe(true);
+  });
+});
+
+describe("MessageList mounted rows over a long chat", () => {
+  const ROW = 50, VIEW = 600, STEP = 5;
+  const mounted = () => [...document.querySelectorAll<HTMLElement>("[data-msg-id]")];
+  const scroller = () => document.querySelector<HTMLElement>(".overflow-y-auto")!;
+  function chat(view: number, make = rows) {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(view);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => mounted().length * ROW);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const i = mounted().indexOf(this);
+      const top = i < 0 ? 0 : i * ROW - Math.min(scroller().scrollTop, mounted().length * ROW - view);
+      const height = i < 0 ? view : ROW;
+      return { top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON() {} };
+    });
+    const { rerender } = renderWithProviders(list(make(N)));
+    act(() => { vi.advanceTimersByTime(AUTO_PIN_BACKSTOP_MS); });
+    let peak = 0;
+    const until = (n: number) => {
+      for (let k = Number(mounted().at(-1)!.dataset.msgId) + STEP; k <= n; k += STEP) {
+        rerender(list(make(k)));
+        fireEvent.scroll(scroller());
+        peak = Math.max(peak, mounted().length);
+      }
+      return peak;
+    };
+    return { until, scrollTo: (y: number) => { scroller().scrollTop = y; fireEvent.scroll(scroller()); } };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it("200 new messages at the bottom keep at most THREAD_ROWS_MAX rows mounted, newest included", () => {
+    const { until } = chat(VIEW);
+    expect(until(N + 200)).toBeLessThanOrEqual(THREAD_ROWS_MAX + STEP);
+    expect(mounted().length).toBeGreaterThanOrEqual(THREAD_ROWS_KEEP);
+    expect(mounted().at(-1)!.dataset.msgId).toBe(String(N + 200));
+  });
+
+  it("a reader scrolled up keeps every row under their eyes", () => {
+    const { until, scrollTo } = chat(VIEW);
+    until(N + 20);
+    const top = mounted()[0].dataset.msgId;
+    scrollTo(100);
+    until(N + 120);
+    expect(mounted()[0].dataset.msgId).toBe(top);
+  });
+
+  describe("a quote jump from the bottom", () => {
+    const quoting = (from: number, to: number) => (n: number) => rows(n).map((m, i) => (i === from - 1 ? { ...m, replyToMessageId: to } : m));
+    const end = () => mounted().length * ROW - VIEW;
+    const jump = () => fireEvent.click(screen.getByTitle("Jump to quoted message"));
+    beforeEach(() => {
+      Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+    });
+    afterEach(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+
+    it("keeps a target 97 rows up mounted while the smooth scroll leaves the bottom", () => {
+      const { until, scrollTo } = chat(VIEW, quoting(100, 3));
+      until(100);
+      jump();
+      expect(mounted()[0].dataset.msgId).toBe("1");
+      for (const up of [0, 20, 60, 300, 2000]) {
+        scrollTo(end() - up);
+        expect(mounted().some((r) => r.dataset.msgId === "3")).toBe(true);
+      }
+      scrollTo(end());
+      expect(mounted().length).toBe(THREAD_ROWS_KEEP);
+    });
+
+    it("a target already on screen does not hold the rows", () => {
+      const { until } = chat(VIEW, quoting(100, 98));
+      until(100);
+      jump();
+      expect(until(200)).toBeLessThanOrEqual(THREAD_ROWS_MAX + STEP);
+    });
+  });
+
+  it("a screen tall enough to show the kept rows drops none", () => {
+    const { until } = chat(THREAD_ROWS_KEEP * ROW);
+    until(N + 60);
+    expect(mounted().length).toBe(THREAD_WINDOW + 60);
   });
 });

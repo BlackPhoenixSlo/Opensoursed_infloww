@@ -18,10 +18,10 @@ export function decodeHtmlEntities(s: string | null | undefined): string {
     .replace(/&#39;/g, "'");
 }
 
-export function fmtRelTime(iso: string | null | undefined): string {
+export function fmtRelTime(iso: string | null | undefined, nowMs: number = Date.now()): string {
   const d = parseUtc(iso);
   if (!d) return "—";
-  const diffMs = d.getTime() - Date.now();
+  const diffMs = d.getTime() - nowMs;
   const future = diffMs > 0;
   const sec = Math.floor(Math.abs(diffMs) / 1000);
   const fmt = (n: number, unit: string) =>

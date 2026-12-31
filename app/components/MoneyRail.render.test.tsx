@@ -501,3 +501,31 @@ describe("MoneyRail viewport height cap", () => {
     }
   });
 });
+
+describe("MoneyRail and the list under it", () => {
+  const railH = () => document.documentElement.style.getPropertyValue("--rail-h");
+  let height: { mockRestore: () => void };
+  beforeEach(() => { height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(107); });
+  afterEach(() => height.mockRestore());
+
+  it("docked over the inbox column it reports its height, and stops when it leaves", async () => {
+    const view = renderWithProviders(<MoneyRail />);
+    await screen.findByTitle("Expand");
+    expect(railH()).toBe("107px");
+    view.unmount();
+    expect(railH()).toBe("");
+  });
+
+  it("dragged away, or on a page without the inbox column, it reports nothing", async () => {
+    writeDock("inbox", { open: false, x: 500, y: 50, anchor: "bottom" });
+    const view = renderWithProviders(<MoneyRail />);
+    await screen.findByTitle("Expand");
+    expect(railH()).toBe("");
+    view.unmount();
+
+    route.pathname = "/group";
+    renderWithProviders(<MoneyRail />);
+    await screen.findByTitle("Expand");
+    expect(railH()).toBe("");
+  });
+});

@@ -37,7 +37,7 @@ export function shouldPersistKey(queryKey: readonly unknown[]): boolean {
 type UsedAt = (q: { queryHash: string; state: { dataUpdatedAt: number } }) => number;
 
 type Preview = NonNullable<OFChatItem["lastMessage"]>;
-type ChatsData = { pages: Array<{ rows?: OFChatItem[] }>; pageParams?: unknown[] };
+type ChatsData = { pages: Array<{ rows?: OFChatItem[]; truncated?: boolean }>; pageParams?: unknown[] };
 
 function defined<T extends Record<string, unknown>>(obj: T): T {
   const out: Record<string, unknown> = {};
@@ -115,10 +115,12 @@ function slimChatRow(r: OFChatItem): OFChatItem {
 
 function chatsForSnapshot(data: ChatsData): ChatsData {
   const page = data.pages[0];
-  const rows = page?.rows?.slice(0, PERSIST_MAX_CHAT_ROWS);
+  if (!page) return { ...data, pages: [], pageParams: data.pageParams?.slice(0, 1) };
+  const truncated = Boolean(page.truncated) || (page.rows?.length ?? 0) > PERSIST_MAX_CHAT_ROWS;
+  const rows = page.rows?.slice(0, PERSIST_MAX_CHAT_ROWS);
   return {
     ...data,
-    pages: page ? [{ ...page, rows: rows?.map(slimChatRow) }] : [],
+    pages: [{ ...page, rows: rows?.map(slimChatRow), ...(truncated ? { truncated: true } : {}) }],
     pageParams: data.pageParams?.slice(0, 1),
   };
 }

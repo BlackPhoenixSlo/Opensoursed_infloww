@@ -424,6 +424,8 @@ def wipe_chats(account_id: str) -> None:
         for table in ("chats", "messages", "fans"):
             con.execute(f"DELETE FROM {table} WHERE account_id = ?", (str(account_id),))
         con.commit()
+    import read_cache
+    read_cache.invalidate_all()
 
 
 async def amber_settled() -> None:

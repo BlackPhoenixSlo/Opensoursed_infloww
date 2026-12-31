@@ -1,21 +1,23 @@
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [{ popoutModeRoutes: ["/messages-pro/mode"] }] }));
 
 import {
+  DEFAULT_SETTINGS,
   SETTINGS_KEY,
   parseSurfaces,
   railVisibleOn,
   readDock,
-  readSeenTs,
   readSettings,
-  resetSettingsQuotaFallback,
   resolveRailAccounts,
   surfaceOf,
   unseenCountOf,
+  useRailSettings,
   withRailOn,
   writeDock,
-  writeSeenTs,
   writeSettings,
 } from "./moneyRailStorage";
 
@@ -118,13 +120,35 @@ describe("rail settings", () => {
   });
 });
 
+describe("one client copy of the rail settings (NDC2)", () => {
+  afterEach(() => { cleanup(); window.localStorage.clear(); });
+
+  it("every mounted reader holds the same object, a pick reaches all of them at once, and a reload reads it back", async () => {
+    const a = renderHook(() => useRailSettings());
+    const b = renderHook(() => useRailSettings());
+    expect(a.result.current[0]).toEqual(DEFAULT_SETTINGS);
+    act(() => a.result.current[1]({ smallRows: 3, bigRows: 8, accounts: ["a"], surfaces: ["popup"] }));
+    expect(b.result.current[0]).toMatchObject({ smallRows: 3, surfaces: ["popup"] });
+    expect(b.result.current[0]).toBe(a.result.current[0]);
+    cleanup();
+    vi.resetModules();
+    const fresh = await import("./moneyRailStorage");
+    expect(renderHook(() => fresh.useRailSettings()).result.current[0]).toMatchObject({ smallRows: 3, bigRows: 8, accounts: ["a"] });
+  });
+
+  it("stays null in server markup, so nothing is decided before the pick is known", () => {
+    writeSettings({ ...DEFAULT_SETTINGS, surfaces: ["popup"] });
+    const Probe = () => createElement("i", null, String(useRailSettings()[0]));
+    expect(renderToString(createElement(Probe))).toBe("<i>null</i>");
+  });
+});
+
 describe("rail settings under a full localStorage", () => {
   const quotaError = () => new DOMException("quota", "QuotaExceededError");
 
   beforeEach(() => window.localStorage.clear());
   afterEach(() => {
     vi.restoreAllMocks();
-    resetSettingsQuotaFallback();
     window.localStorage.clear();
   });
 
@@ -195,16 +219,6 @@ describe("surface visibility", () => {
 });
 
 describe("unseen-sales watermark", () => {
-  beforeEach(() => window.localStorage.clear());
-
-  it("round-trips and rejects garbage", () => {
-    expect(readSeenTs()).toBe(0);
-    writeSeenTs(1_700_000_000_000);
-    expect(readSeenTs()).toBe(1_700_000_000_000);
-    window.localStorage.setItem("chatterly:money-rail:seen:v1", "yesterday");
-    expect(readSeenTs()).toBe(0);
-  });
-
   it("counts only rows newer than the watermark", () => {
     const items = [{ ts: 300 }, { ts: 200 }, { ts: 100 }];
     expect(unseenCountOf(items, 0)).toBe(3);

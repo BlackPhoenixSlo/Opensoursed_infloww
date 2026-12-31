@@ -74,6 +74,7 @@ export const JSDOM_TS = [
   "lib/moneyRailStorage.test.ts",
   "lib/nativeShell.test.ts",
   "lib/nav.test.ts",
+  "lib/notifCounts.nrt.test.ts",
   "lib/notifSettings.test.ts",
   "lib/notifText.test.ts",
   "lib/notificationLink.test.ts",

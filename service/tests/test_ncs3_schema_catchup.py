@@ -61,7 +61,7 @@ def case_sqlite_catchup_still_repairs_missing_table_column_index_and_drops_retir
         with sqlite3.connect(path) as c:
             c.execute("DROP INDEX IF EXISTS ix_relay_events_at")
             c.execute("ALTER TABLE relay_events DROP COLUMN deadline_at")
-            c.execute("DROP TABLE focus_marks")
+            c.execute("DROP TABLE skip_list")
             c.execute("CREATE INDEX ix_chats_last_msg ON chats (last_message_at)")
             c.commit()
         added = catch_up_schema(eng, perf=True)
@@ -70,7 +70,7 @@ def case_sqlite_catchup_still_repairs_missing_table_column_index_and_drops_retir
             tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             ixs = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             cols = {r[1] for r in c.execute("PRAGMA table_info(relay_events)")}
-        assert "focus_marks" in tables
+        assert "skip_list" in tables
         assert "deadline_at" in cols
         assert "ix_relay_events_at" in ixs
         assert "ix_chats_last_msg" not in ixs, "retired index was not dropped"

@@ -1,9 +1,9 @@
-let flusher: ((store?: Storage | null, leaving?: boolean) => void) | null = null;
+let flusher: ((store?: Storage | null) => void) | null = null;
 
-export function registerChatDraftFlush(fn: (store?: Storage | null, leaving?: boolean) => void): void {
+export function registerChatDraftFlush(fn: (store?: Storage | null) => void): void {
   flusher = fn;
 }
 
-export function flushLoadedChatDrafts(store?: Storage | null, leaving?: boolean): void {
-  flusher?.(store, leaving);
+export function flushLoadedChatDrafts(store?: Storage | null): void {
+  flusher?.(store);
 }

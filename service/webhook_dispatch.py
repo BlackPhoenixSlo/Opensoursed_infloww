@@ -82,19 +82,23 @@ def _parse_webhook_config(account_id: str, raw: str | None) -> dict | None:
     return data
 
 
-async def _load_config(account_id: str, *, s=None) -> dict | None:
+async def raw_config(account_id: str, *, s=None) -> str | None:
     aid = str(account_id)
     dirty = permission_cache.session_dirty(s, _AI_CFG_TABLES)
     key = ("wh_cfg", aid)
     if not dirty and (hit := _ai_cfg_cache.get(key)) is not None:
-        return None if hit is _MISSING else _parse_webhook_config(account_id, hit)
+        return None if hit is _MISSING else hit
     gen = _ai_cfg_cache.generation()
     async with _reader(s) as r:
         cfg = await r.get(AccountAiConfig, aid)
     raw = cfg.webhook_config_json if cfg is not None and cfg.webhook_config_json else None
     if not dirty:
         _ai_cfg_cache.store(key, raw if raw is not None else _MISSING, gen)
-    return _parse_webhook_config(account_id, raw)
+    return raw
+
+
+async def _load_config(account_id: str, *, s=None) -> dict | None:
+    return _parse_webhook_config(account_id, await raw_config(account_id, s=s))
 
 
 def _response_delay(cfg: dict) -> float:

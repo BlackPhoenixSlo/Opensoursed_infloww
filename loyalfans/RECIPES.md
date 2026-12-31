@@ -1,5 +1,7 @@
 # LoyalFans wire recipes (captured, not inferred)
 
+Real fans are off limits (coordinator, 2026-12-25): "Your creator has real fans. Every send stays sandbox creator ↔ sandbox fan only. Never message, react to or mark-read a real fan's chat, and keep real fans' names out of anything you commit or link."
+
 LoyalFans' own recipes doc, laid out like `fansly/capture/RECIPES.md` and `mym/RECIPES.md`. Every row comes off a live request or frame unless it says *inferred* or *bundle* (read in the site's JS, not seen on the wire). Action numbers are the Platform recipe's owner action order (`docs/platform-recipe.md`).
 
 Status keys: ✅ proven, ⛔ ruled out, 🟡 waiting on a paid step, ⬜ not captured. Runs: **s13** login (2026-12-25), **s14** this sitting (2026-12-25, 02:46–03:15 UTC), **s20** refresh (2026-12-25). Raw answers stay in `fansly/capture/out/loyalfans-relay-14/` (ignored, never committed); shapes with made-up values are in `loyalfans/fixtures/`. Never a token, id, name or signed link in this file.

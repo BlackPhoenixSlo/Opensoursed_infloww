@@ -33,7 +33,7 @@ import { AudiencePanel } from "./AudiencePanel";
 import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
 import { massSendFrom, massSenders, openPlatform } from "./massSenders";
-import { fanOutLocked } from "./fanOut";
+import { fanOutLocked, sameTargets } from "./fanOut";
 import { type ComposeTextBoxHandle } from "./ComposeTextBox";
 import { MessageCard } from "./MessageCard";
 import { FunnelFollowupCard } from "./FunnelFollowupCard";
@@ -213,7 +213,7 @@ export function MassMessageComposer({
   function unchangedTargets(): string[] | null {
     const current = latestSend.current;
     if (current.platform !== form.platform) return null;
-    if (current.targets.length !== sendFrom.length || !sendFrom.every((id) => current.targets.includes(id))) return null;
+    if (!sameTargets(sendFrom, current.targets)) return null;
     return current.targets;
   }
 

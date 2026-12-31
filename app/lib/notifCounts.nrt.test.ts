@@ -1,10 +1,14 @@
-import { QueryClient } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { eventBus } from "@/lib/events";
+import { installFrameNotify } from "@/lib/frameNotify";
 import { applyCountEvent, countKey, markListRowsRead, writeCounts, type NotifCounts } from "@/lib/notifCounts";
-import { creatorFreshnessKey, dispatchCreatorFreshness, readCreatorFreshness } from "@/hooks/useCreatorFreshness";
+import { creatorFreshnessKey, dispatchCreatorFreshness, readCreatorFreshness, useFreshnessSelect } from "@/hooks/useCreatorFreshness";
 import type { Freshness } from "@/lib/creatorFreshness";
+import { useQuery } from "@tanstack/react-query";
 
 const snap = (id: string, seq: number, unread: number): Freshness => ({
   account_id: id,
@@ -25,74 +29,81 @@ describe("notifCounts & creatorFreshness burst coalescing (NRT)", () => {
     qc?.clear();
   });
 
-  it("skips no-op notif-list writes and coalesces notif-count writes per SSE batch", () => {
+  it("a 30-event burst still paints once", async () => {
+    vi.useFakeTimers();
+    const uninstall = installFrameNotify();
+    qc = new QueryClient();
+    qc.setQueryData(countKey("acc-1"), { all: 5, tip: 2 });
+    let renders = 0;
+    const { result, unmount } = renderHook(() => {
+      renders += 1;
+      return useQuery<NotifCounts>({ queryKey: countKey("acc-1"), enabled: false }).data;
+    }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children) });
+    renders = 0;
+    act(() => eventBus.runBatch(() => {
+      for (let i = 0; i < 30; i++) applyCountEvent(qc, "acc-1", { kind: "arrived", key: "tip" });
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    expect(result.current).toEqual({ all: 35, tip: 32 });
+    expect(renders).toBe(1);
+    unmount();
+    uninstall();
+    vi.useRealTimers();
+  });
+
+  it("an SSE batch writes counts and read rows straight to the one cached copy, skipping no-ops", () => {
     qc = new QueryClient();
     qc.setQueryData(countKey("acc-1"), { all: 5, tip: 2, purchases: 3 });
-    qc.setQueryData(["notif-list", "acc-1", "tip"], [{ id: "1", type: "tip", isRead: true }]);
     qc.setQueryData(["notif-list", "acc-1", "purchases"], [{ id: "2", type: "purchases", isRead: true }]);
-
-    let countUpdates = 0;
-    let listUpdates = 0;
-    const unsub = qc.getQueryCache().subscribe((ev) => {
-      if (ev.type !== "updated") return;
-      if (ev.query.queryKey[0] === "of-notif-count") countUpdates += 1;
-      if (ev.query.queryKey[0] === "notif-list") listUpdates += 1;
-    });
-
-    eventBus.runBatch(() => {
-      for (let i = 0; i < 30; i++) {
-        writeCounts(qc, "acc-1", { all: 5 + i, tip: 2 + i, purchases: 3 });
-        markListRowsRead(qc, "acc-1", { tab: "all" });
-      }
-    });
-    expect(countUpdates).toBe(1);
-    expect(listUpdates).toBe(0);
-    expect(qc.getQueryData<NotifCounts>(countKey("acc-1"))).toEqual({ all: 34, tip: 31, purchases: 3 });
-
-    writeCounts(qc, "acc-1", { all: 34, tip: 31, purchases: 3 });
-    expect(countUpdates).toBe(1);
-
-    eventBus.runBatch(() => {
-      for (let i = 0; i < 10; i++) applyCountEvent(qc, "acc-1", { kind: "arrived", key: "tip" });
-    });
-    expect(countUpdates).toBe(2);
-    expect(qc.getQueryData<NotifCounts>(countKey("acc-1"))).toEqual({ all: 44, tip: 41, purchases: 3 });
-
     qc.setQueryData(["notif-list", "acc-1", "tip"], [
       { id: "10", type: "tip", isRead: false },
       { id: "11", type: "tip", isRead: false },
     ]);
-    listUpdates = 0;
+    const counts = () => qc.getQueryData<NotifCounts>(countKey("acc-1"));
+    const tips = () => qc.getQueryData<Array<{ isRead: boolean }>>(["notif-list", "acc-1", "tip"])?.map((r) => r.isRead);
+    let updates = 0;
+    const unsub = qc.getQueryCache().subscribe((ev) => { if (ev.type === "updated") updates += 1; });
+
     eventBus.runBatch(() => {
+      writeCounts(qc, "acc-1", { all: 34, tip: 31, purchases: 3 });
+      expect(counts()).toEqual({ all: 34, tip: 31, purchases: 3 });
+      applyCountEvent(qc, "acc-1", { kind: "arrived", key: "tip" });
+      expect(counts()).toEqual({ all: 35, tip: 32, purchases: 3 });
       markListRowsRead(qc, "acc-1", { id: "10" });
-      markListRowsRead(qc, "acc-1", { id: "11" });
+      expect(tips()).toEqual([true, false]);
+      markListRowsRead(qc, "acc-1", { tab: "all" });
+      expect(tips()).toEqual([true, true]);
+      updates = 0;
+      writeCounts(qc, "acc-1", { all: 35, tip: 32, purchases: 3 });
+      markListRowsRead(qc, "acc-1", { tab: "all" });
     });
-    expect(listUpdates).toBe(1);
-    expect(qc.getQueryData<Array<{ id: string; isRead: boolean }>>(["notif-list", "acc-1", "tip"])).toEqual([
-      { id: "10", type: "tip", isRead: true },
-      { id: "11", type: "tip", isRead: true },
-    ]);
+    expect(updates).toBe(0);
     unsub();
   });
 
-  it("coalesces creator_refreshed writes per SSE batch while preserving synchronous unread_total reads", () => {
+  it("a creator_refreshed burst writes the one cached copy at once and paints once", async () => {
+    vi.useFakeTimers();
+    const uninstall = installFrameNotify();
     qc = new QueryClient();
-    let updates = 0;
-    const unsub = qc.getQueryCache().subscribe((ev) => {
-      if (ev.type === "updated" && ev.query.queryKey[0] === "creator-freshness") updates += 1;
-    });
-
-    let midBatchUnread: number | null | undefined;
-    eventBus.runBatch(() => {
+    let renders = 0;
+    const { result, unmount } = renderHook(() => {
+      renders += 1;
+      return useFreshnessSelect((s) => s?.["acc-1"]?.values.unread_total?.n ?? null, { server: null });
+    }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children) });
+    renders = 0;
+    const key = creatorFreshnessKey("anon");
+    act(() => eventBus.runBatch(() => {
       for (let i = 1; i <= 20; i++) {
-        dispatchCreatorFreshness(qc, "owner-A", { type: "refreshed", body: snap("acc-1", i, i), receivedAt: i * 10 });
-        if (i === 10) midBatchUnread = readCreatorFreshness(qc, "owner-A")?.["acc-1"]?.values.unread_total?.n;
+        dispatchCreatorFreshness(qc, "anon", { type: "refreshed", body: snap("acc-1", i, i), receivedAt: i * 10 });
+        expect(readCreatorFreshness(qc, "anon")?.["acc-1"]?.seq).toBe(i);
+        expect(qc.getQueryData<Record<string, Freshness>>(key)?.["acc-1"]?.seq).toBe(i);
       }
-    });
-
-    expect(midBatchUnread).toBe(10);
-    expect(updates).toBe(1);
-    expect(qc.getQueryData<Record<string, Freshness>>(creatorFreshnessKey("owner-A"))?.["acc-1"]?.seq).toBe(20);
-    unsub();
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    expect(result.current).toBe(20);
+    expect(renders).toBe(1);
+    unmount();
+    uninstall();
+    vi.useRealTimers();
   });
 });

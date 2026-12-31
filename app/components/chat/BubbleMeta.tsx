@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 
+import { relayNow } from "@/lib/ageClock";
 import type { OFMessage } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
 import type { RetryOpts } from "@/lib/sendStash";
@@ -71,9 +72,9 @@ const SLOW_SEND_MS = 3_000;
 
 function SendingMark({ createdAt }: { createdAt?: string }) {
   const since = createdAt ? Date.parse(createdAt) : NaN;
-  const [slow, setSlow] = useState(() => since + SLOW_SEND_MS <= Date.now());
+  const [slow, setSlow] = useState(() => since + SLOW_SEND_MS <= relayNow());
   useEffect(() => {
-    const wait = since + SLOW_SEND_MS - Date.now();
+    const wait = since + SLOW_SEND_MS - relayNow();
     if (!(wait > 0)) return;
     const t = setTimeout(() => setSlow(true), wait);
     return () => clearTimeout(t);

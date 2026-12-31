@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 
 import { useDragPress } from "./useDragPress";
 import { DEFAULT_DOCK, onMessagesProSurface, readDock, writeDock, type DockState, type Surface } from "@/lib/moneyRailStorage";
@@ -166,4 +166,20 @@ export function useRailDock(surface: Surface) {
   }, [mounted]);
 
   return { dock, mounted, viewportH, panelRef, swallowClick, onHeaderPointerDown, toggle };
+}
+
+export function useRailInset(panelRef: RefObject<HTMLElement | null>, covers: boolean): void {
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!covers || !el) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--rail-h", `${el.offsetHeight}px`);
+    measure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty("--rail-h");
+    };
+  }, [panelRef, covers]);
 }

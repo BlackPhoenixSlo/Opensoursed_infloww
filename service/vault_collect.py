@@ -21,7 +21,7 @@ import vault_runs
 import vault_stills
 from account_health import dead_session_map, deactivated_ids
 from db.engine import get_session
-from db.models import VaultCacheRun, VaultItem
+from db.models import Account, VaultCacheRun, VaultItem
 from jsonsafe import load_json
 
 log = logging.getLogger("of-relay.vault_collect")
@@ -155,15 +155,16 @@ async def _of_call(aid: str, fn: Callable[..., Any], **kw: Any) -> Any:
 
 
 
-async def _latest_auto_run(aid: str) -> VaultCacheRun | None:
+async def _latest_auto_runs(aids: list[str]) -> dict[str, VaultCacheRun]:
+    latest = (select(VaultCacheRun.id)
+              .where(VaultCacheRun.account_id == Account.id,
+                     VaultCacheRun.phase.like(f"{vault_runs.AUTO_PHASE_PREFIX}%"))
+              .order_by(VaultCacheRun.started_at.desc(), VaultCacheRun.id.desc())
+              .limit(1).correlate(Account).scalar_subquery())
     async with get_session() as s:
-        return (await s.execute(
-            select(VaultCacheRun)
-            .where(VaultCacheRun.account_id == aid,
-                   VaultCacheRun.phase.like(f"{vault_runs.AUTO_PHASE_PREFIX}%"))
-            .order_by(VaultCacheRun.started_at.desc(), VaultCacheRun.id.desc())
-            .limit(1)
-        )).scalar_one_or_none()
+        runs = (await s.execute(select(VaultCacheRun).where(
+            VaultCacheRun.id.in_(select(latest).where(Account.id.in_(aids)))))).scalars()
+        return {r.account_id: r for r in runs}
 
 
 async def _walked_recently(aid: str) -> bool:
@@ -190,8 +191,10 @@ def _due_rank(run: VaultCacheRun | None, now: datetime, rewarm: bool) -> tuple |
 async def _pick() -> tuple[str, VaultCacheRun | None] | None:
     now = datetime.utcnow()
     due: list[tuple[tuple, str, VaultCacheRun | None]] = []
-    for aid in await _live_accounts():
-        run = await _latest_auto_run(aid)
+    aids = await _live_accounts()
+    runs = await _latest_auto_runs(aids) if aids else {}
+    for aid in aids:
+        run = runs.get(aid)
         rank = _due_rank(run, now, aid in _rewarm)
         if rank is not None:
             due.append((rank, aid, run))

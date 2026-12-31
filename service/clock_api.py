@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 import agency_copy
 import cell_mode
+import commit_cache
 import tx_rollup
 from cell_activity import cell_activity, latest_activity
 from auth import get_request_user
@@ -377,6 +378,41 @@ async def clock_out(request: Request) -> dict[str, Any]:
         return _clock_json(ev)
 
 
+async def _cached(s, tables: tuple[str, ...], key: tuple, fetch) -> Any:
+    import read_cache
+    hit, value = read_cache.get(tables, key, s=s)
+    if not hit:
+        before = read_cache.stamp(tables)
+        value = await fetch()
+        read_cache.store(tables, key, value, before, s=s)
+    return value
+
+
+async def _my_assigned_shifts(s, agency: str, emp_id: int, accs: list[str]) -> list[tuple[Shift, str]]:
+    rows = [(sh, acc) for sh, acc in (await s.execute(
+        select(Shift, ShiftAssignment.account_id)
+        .join(ShiftAssignment, ShiftAssignment.shift_id == Shift.id)
+        .where(Shift.agency_user_id == agency, Shift.status == "scheduled",
+               ShiftAssignment.employee_id == emp_id, ShiftAssignment.account_id.in_(accs))
+    )).all()]
+    for sh in {sh for sh, _ in rows}:
+        s.expunge(sh)
+    return rows
+
+
+async def _my_open_clocks(s, agency: str, emp_id: int) -> list[dict[str, Any]]:
+    return [_clock_json(ev) for ev in (await s.execute(
+        select(ClockEvent).where(ClockEvent.agency_user_id == agency, ClockEvent.employee_id == emp_id,
+                                 ClockEvent.out_utc.is_(None))
+    )).scalars()]
+
+
+async def _nicknames(s, account_ids: tuple[str, ...]) -> dict[str, str | None]:
+    return dict((await s.execute(
+        select(Account.id, Account.nickname).where(Account.id.in_(account_ids))
+    )).all())
+
+
 # Today plus seven days.
 MY_SHIFTS_AHEAD = timedelta(days=8)
 
@@ -423,9 +459,8 @@ async def my_shifts() -> dict[str, Any]:
     open_clocks: list[dict[str, Any]] = []
     mine: list[tuple[datetime, datetime, Shift, str, bool]] = []
     async with get_session() as s:
-        nicknames = dict((await s.execute(
-            select(Account.id, Account.nickname).where(Account.id.in_(list(chatter.account_ids)))
-        )).all())
+        ids = tuple(sorted(chatter.account_ids))
+        nicknames = await _cached(s, ("accounts",), ("my_shift_nicknames", ids), lambda: _nicknames(s, ids))
         mirrors = await _my_employees(s, None, chatter)
         for agency, accs in by_agency.items():
             tt = await _time_tracking(s, agency)
@@ -436,18 +471,11 @@ async def my_shifts() -> dict[str, Any]:
             if emp is None:
                 continue
             emp_id = emp.id
-            rows = (await s.execute(
-                select(Shift, ShiftAssignment.account_id)
-                .join(ShiftAssignment, ShiftAssignment.shift_id == Shift.id)
-                .where(Shift.agency_user_id == agency, Shift.status == "scheduled",
-                       Shift.start_utc < now + MY_SHIFTS_AHEAD,
-                       ShiftAssignment.employee_id == emp_id, ShiftAssignment.account_id.in_(accs))
-            )).all()
-            opened = [_clock_json(ev) for ev in (await s.execute(
-                select(ClockEvent).where(ClockEvent.agency_user_id == agency, ClockEvent.employee_id == emp_id,
-                                         ClockEvent.out_utc.is_(None))
-            )).scalars()]
-            open_clocks += opened
+            rows = await _cached(s, ("shifts", "shift_assignments"), ("my_shifts", agency, emp_id, tuple(accs)),
+                                 lambda: _my_assigned_shifts(s, agency, emp_id, accs))
+            opened = await _cached(s, ("clock_events.lifecycle",), ("my_open_clocks", agency, emp_id),
+                                   lambda: _my_open_clocks(s, agency, emp_id))
+            open_clocks += [dict(ev) for ev in opened]
             remind = tt.clock_in_reminder and not opened and await _clock_gate(s, tt, agency, emp, False) is None
             mine += [(o_start, o_end, sh, acc, remind and o_start <= now)
                      for sh, acc in rows for o_start, o_end in shift_occurrences(sh, now, now + MY_SHIFTS_AHEAD)]
@@ -553,8 +581,13 @@ async def _status(*, touch_heartbeat: bool = False) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail="chatter is not linked to an agency")
     agencies = sorted({user.id} if user is not None else chatter.owner_user_ids)
     now = datetime.utcnow()
+
+    async def _load() -> dict[str, Employee]:
+        async with get_session() as s:
+            return await _my_employees(s, user, chatter)
+    who = ("owner", user.id) if user is not None else (chatter.id, chatter.owner_user_ids)
+    rows = await commit_cache.read(("my_employees", *who), _load, ("employees",))
     async with get_session() as s:
-        rows = await _my_employees(s, user, chatter)
         emp_ids = tuple(sorted(e.id for e in rows.values()))
         if emp_ids:
             import read_cache

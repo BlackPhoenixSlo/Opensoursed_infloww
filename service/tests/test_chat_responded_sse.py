@@ -5,6 +5,7 @@ import _harness  # noqa: E402  (first: temp DB)
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from _sse import next_non_ping  # noqa: E402
 
 import events  # noqa: E402
@@ -50,6 +51,9 @@ def test_reply_without_an_answer_body_still_announces():
 
 class _Req:
     headers: dict = {}
+
+    def __init__(self):
+        self.state = SimpleNamespace(ring_mark_before_identity=events.ring_mark())
 
     async def is_disconnected(self) -> bool:
         return False

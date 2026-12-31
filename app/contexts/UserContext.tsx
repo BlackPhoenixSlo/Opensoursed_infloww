@@ -87,6 +87,7 @@ const IDENTITY_DRAFT_PREFIXES = [
   "oi:chat:",
   "oi:new-post:",
   "oi:vault-pick:",
+  "oi:draft-owner",
 ] as const;
 
 function isIdentityDraftKey(key: string): boolean {
@@ -161,7 +162,7 @@ function wipeIdentityCaches(queryClient: ReturnType<typeof useQueryClient>): Pro
   return wiped;
 }
 
-function identityKey(u: AuthedUserDTO | null): string | null {
+export function identityKey(u: AuthedUserDTO | null): string | null {
   if (!u?.user_id) return null;
   return u.impersonating?.real_user_id ? `${u.user_id}:${u.impersonating.real_user_id}` : u.user_id;
 }
