@@ -16,7 +16,8 @@
 {%- set bandNotes -%}
 <p class="mx-auto mt-2 max-w-2xl text-sm text-pretty">
   Before chatters reach it from outside, read the <a class="text-link" href="{{ '/help/#security' | url }}">security
-  notes</a>: today it belongs on a private network or a VPN, not on the open internet.
+  notes</a>: run it on a private network, a VPN, or behind a reverse proxy that blocks <code>/lanes-panel</code> and
+  (if you want closed sign-up) <code>/auth/register</code>.
 </p>
 {%- endset -%}
 {%- set bandCmd = deployCmd or "docker compose up -d --build" -%}

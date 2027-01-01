@@ -52,12 +52,13 @@ SHARE_TOKEN=$(openssl rand -hex 24)
 SESSION_SECRET=$(openssl rand -hex 32)
 CHATTER_SESSION_SECRET=$(openssl rand -hex 32)
 ENV</code></pre>
-    <p>Without <code>SHARE_TOKEN</code> the share-link gate is off (sign-in is the only gate), and without the session secrets every rebuild signs everyone out. <code>ADMIN_PASSWORD</code> is optional. It is the only check on the admin actions (view as another user, transfer or delete a user), so anyone signed in who knows it can use them on any account; if you set it, make it long and random. Without it those actions are refused.</p>
+    <p>Without <code>SHARE_TOKEN</code> the share-link gate is off (sign-in is the only gate), and without the session secrets every rebuild signs everyone out. <code>ADMIN_PASSWORD</code> is the second factor for master-account admin actions (view as another user, transfer or delete a user); set a long random value in <code>.env</code> so it does not fall back to the built-in default.</p>
 
     <h3>3. Start the stack</h3>
     <pre class="overflow-x-auto whitespace-pre"><code>docker compose up -d --build</code></pre>
     <p>
-      This starts <code>openinflowwww-relay</code> (127.0.0.1:8787), <code>openinflowwww-app</code> (127.0.0.1:3001) and
+      This starts <code>openinflowwww-relay</code> (127.0.0.1:8787), <code>openinflowwww-bio</code> (bio pages),
+      <code>openinflowwww-app</code> (127.0.0.1:3001) and
       <code>openinflowwww-autoheal</code>. A server usually has no browser, so from your own computer forward the port with
       <code>ssh -L 3001:127.0.0.1:3001 user@server</code> and open <code>http://127.0.0.1:3001/?t=&lt;SHARE_TOKEN&gt;</code>
       there (<code>grep SHARE_TOKEN .env</code> on the server prints the token; it is remembered after the first visit).
@@ -87,13 +88,14 @@ ENV</code></pre>
       pasting if that matters (step 5 shows where).
     </p>
     <p>
-      The desktop app's own capture button does not work against this relay today; use the Chrome extension. The
-      accounts appear in Creators &gt; Manage creators (<code>/creators</code>). If a session stops working, capture it
-      again the same way.
+      The desktop app also has <strong>Menu &gt; Add OnlyFans Account</strong>, though the Chrome extension is still the
+      lowest-risk path for live accounts. The accounts appear in Creators &gt; Manage creators (<code>/creators</code>).
+      If a session stops working, capture it again the same way.
     </p>
     <p>
-      Fansly is partly built: the Docker image (a packaged copy of the app) ships the Fansly client, and 4 of the
-      Fansly Manager's 16 pages are built, behind a setting.
+      Fansly and Fanvue are partly built (on by default): Fansly has Messages Pro, Vault Pro, Scripts, Full AI Chat and
+      9 live + 5 mirrored Fansly Manager pages; Fanvue connects via official OAuth with Messages Pro text DMs and
+      Fanvue Manager. Early chat and mirror manager support is also in the repo for privacy.com.br and LoyalFans.
     </p>
 
     <h3>5. Add your proxies</h3>
@@ -106,10 +108,9 @@ ENV</code></pre>
     <p>
       Invite each chatter from Employees &gt; Manage employees &gt; Chatters (<code>/employees</code>): under "Invite a new
       chatter", the "Mint invite URL" button makes a one-time <code>/chatter-login?token=...</code> link that expires after
-      24 hours, and they pick a username and password there. Logins
-      are a share token for the dashboard, then per-user logins: the owner at <code>/login</code>, each chatter at
-      <code>/chatter-login</code>. Chatters sign in with their own login; the share token is for the owner (it does not stop anyone from registering;
-      see <a href="{{ '/help/#security' | url }}">Security notes</a>). Owner pages such as Creators, Vault Pro and Tracking links are hidden from chatters.
+      24 hours, and they pick a username and password there. Owners and chatters both sign in at <code>/login</code>
+      (with optional 2FA), and chatters can also sign in at <code>/chatter-login</code> without the share token. See
+      <a href="{{ '/help/#security' | url }}">Security notes</a> before exposing the server. Owner pages such as Creators, Vault Pro and Tracking links are hidden from chatters.
     </p>
   </div>
 </section>
@@ -148,9 +149,9 @@ ENV</code></pre>
   <div class="prose mt-4 text-base">
     <ul>
       <li><strong>Support and an SLA.</strong> Nobody is on call for your agency, and no uptime figure is promised.</li>
-      <li><strong>Fansly, Fanvue and MYM, for now.</strong> Inflowwww supports OnlyFans. Fansly is partly built: 4 of the Fansly Manager's 16 pages.</li>
-      <li><strong>Some screens.</strong> OF Manager is there, but most of its pages show placeholder data.</li>
-      <li><strong>A native phone app.</strong> There isn't one.</li>
+      <li><strong>Full MYM, Fansly and Fanvue parity.</strong> OnlyFans is full; Fansly and Fanvue are partly built (plus early privacy.com.br and LoyalFans), and MYM is not built.</li>
+      <li><strong>A few OF Manager screens.</strong> Most OF Manager pages are live, but Go live (streaming) and Bank details stay read-only.</li>
+      <li><strong>An iOS App Store app.</strong> Use the responsive web app on iPhone; Android has a downloadable <code>.apk</code> for the hosted app.</li>
       <li><strong>Built-in proxies.</strong> You bring your own.</li>
       <li><strong>Someone else running the server.</strong> Updates, backups and restarts are your job now.</li>
     </ul>

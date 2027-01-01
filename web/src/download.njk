@@ -67,14 +67,15 @@ description: "Download the Inflowwww desktop app for Mac, Windows and Linux, the
   Open your server's URL (not 127.0.0.1) on your phone. The layout is responsive: the sidebar becomes a drawer and
   Messages Pro shows one pane at a time. There is no app in the App Store yet.
 </p>
-{% shot "messages-pro-thread-phone.webp", "A fan chat in Messages Pro on a phone: a photo, a paid PPV and a tip, from a demo agency" %}
+{% shot "messages-pro-thread-phone.webp", "A fan chat in Messages Pro on a phone: a $50 tip, a photo and a 1:35 video, from a demo agency" %}
 
 <h2>Desktop: build it yourself</h2>
 <p>
   Only if you'd rather not use the downloads above. The desktop app lives in
   <code>desktop/</code>. It asks for your server URL on first launch and loads the web UI from there, so everyone signs
-  in as they would in the browser. The desktop app's own capture button does not work against this relay today, and
-  it does not capture Fansly sessions; use the Chrome extension.
+  in as they would in the browser. Its <strong>Menu &gt; Add OnlyFans Account</strong> window captures OnlyFans sessions
+  directly, though the Chrome extension is still the lowest-risk path for live accounts and captures Fansly and
+  privacy.com.br too.
 </p>
 <pre class="break-all whitespace-pre-wrap"><code>cd desktop
 npm install

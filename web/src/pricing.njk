@@ -11,7 +11,7 @@ description: "Inflowwww costs $0 a month per creator profile, at any earnings. O
   <p class="lede">
     Every Inflowwww plan is the same repository (the project's source folder): every feature it has, under the MIT license, on your own server.
   </p>
-  <p class="their-quote">Theirs: <q>Every Infloww plan includes all our unique features</q> (infloww.com/pricing, captured <span class="whitespace-nowrap">{{ site.captureDate }}</span>). Ours too, including the two plans for platforms it doesn't support.</p>
+  <p class="their-quote">Theirs: <q>Every Infloww plan includes all our unique features</q> (infloww.com/pricing, captured <span class="whitespace-nowrap">{{ site.captureDate }}</span>). Ours too, including the card for the platform it doesn't support yet (mym).</p>
   <p class="mt-4 max-w-2xl font-medium text-ink">
     Agency under $50k a month? <a class="text-link" href="{{ '/signup/' | url }}">Use our hosted app</a>, free, no server.
     Over that, setup and updates mean typing a few commands on a server, and
@@ -39,6 +39,9 @@ description: "Inflowwww costs $0 a month per creator profile, at any earnings. O
       {% set planId = id %}{% set planHeading = "h2" %}{% include "plan-card.njk" %}
       {%- endfor %}
     </div>
+    <p class="mt-6 text-sm text-muted">
+      The repository also includes early chat and read-only manager support for privacy.com.br and LoyalFans, at the same $0/m.
+    </p>
   </div>
   <section id="earnings" aria-labelledby="earnings-title" class="band-cream max-lg:order-first">
     <div class="wrap py-20 sm:py-28">

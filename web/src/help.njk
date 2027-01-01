@@ -70,8 +70,10 @@ description: "Get Inflowwww running and run a team on it: Quick start, first log
   pasting if that matters.
 </p>
 <p>
-  The desktop app's own capture button does not work against this relay today; use the Chrome extension. If a session
-  stops working, capture it again the same way.
+  The desktop app also has <strong>Menu &gt; Add OnlyFans Account</strong>, which captures straight to the relay, though
+  the Chrome extension is still the lowest-risk path for live accounts (and captures Fansly and privacy.com.br too).
+  If you configure Browserbase keys, Browser login works on a phone as well. Fanvue connects via official OAuth on the
+  Creators page. If a session stops working, capture it again the same way.
 </p>
 
 <h2 id="reaching-it">Reaching it from other machines</h2>
@@ -102,23 +104,20 @@ description: "Get Inflowwww running and run a team on it: Quick start, first log
 
 <h2 id="security">Security notes</h2>
 <p>
-  In plain words: today anyone who can open your server's address can make an account on it, and a panel that
-  restarts it needs no login. What the code does today:
+  In plain words: three security gaps remain in the self-hosted relay (roster listing and founder admin actions now
+  require the master account). What the code does today:
 </p>
 <ul>
-  <li>Sign-up has no setting and needs no share token: anyone who reaches <code>/login</code> can register.</li>
-  <li>Any registered account can list every user and every creator account on the server.</li>
-  <li>The owner's and chatters' dashboard passwords are stored in plain text (<code>service/auth.py</code>). Creators'
-    OnlyFans passwords never reach the server; the extension captures a session, not a password.</li>
-  <li>The lanes panel (the relay's rate-limit page at <code>/lanes-panel</code>) can change the relay's limits and restart it with no login.</li>
-  <li><code>ADMIN_PASSWORD</code> alone unlocks "view as another user", transfer and delete: any signed-in account that
-    knows it can use them on any user.</li>
+  <li>Sign-up at <code>/login</code> has no built-in switch to close it: anyone who can reach <code>/auth/register</code> can register an owner account.</li>
+  <li>The owner's and chatters' dashboard passwords are stored in plain text in <code>service/data/chatterly.db</code> (<code>service/auth.py</code>, <code>service/chatters.py</code>). Creators' platform passwords are never stored.</li>
+  <li>The lanes panel (the relay's rate-limit page at <code>/lanes-panel</code>) can change the relay's concurrency limits and restart it (up to twice an hour) with no login.</li>
+  <li>Founder admin actions ("view as another user", transfer, delete) require the master account plus <code>ADMIN_PASSWORD</code>, and fall back to a built-in default if <code>ADMIN_PASSWORD</code> is unset: set a long random value in <code>.env</code>.</li>
 </ul>
 <p>
-  Run it only on a private network or over a VPN (WireGuard or Tailscale) until these are fixed. Putting basic auth in
-  front of the whole relay breaks fans' tracking links (<code>/t/</code>) and the desktop app, so if you must expose it,
-  protect everything except <code>/t/</code> at your reverse proxy. All five are listed under
-  <a href="{{ '/roadmap/#known-gaps' | url }}">Known gaps</a> on the roadmap.
+  Run self-hosted installs on a private network, over a VPN (WireGuard or Tailscale), or behind a reverse proxy that
+  blocks <code>/lanes-panel</code> and (if you want closed sign-up) <code>/auth/register</code>. Putting basic auth in
+  front of the whole relay breaks fans' tracking links (<code>/t/</code>), bio pages (<code>/p/</code>) and the desktop
+  app, so leave those public if you use them. See <a href="{{ '/roadmap/#known-gaps' | url }}">Known gaps</a> on the roadmap.
 </p>
 <p>
   The passwords sit in <code>service/data/chatterly.db</code> and the proxy logins in <code>service/proxies.json</code>, so
@@ -127,10 +126,10 @@ description: "Get Inflowwww running and run a team on it: Quick start, first log
 
 <h2 id="team">Running a team</h2>
 <ul>
-  <li>Logins are a share token for the dashboard plus per-user logins: the owner at <code>/login</code>, each chatter at <code>/chatter-login</code>. Chatters sign in with their own login; the share token is for the owner (it does not stop anyone from registering; see <a href="#security">Security notes</a>).</li>
+  <li>Logins are an optional share token for the dashboard plus per-user logins (with optional 2FA, including an org-wide 2FA toggle in Settings &gt; Security): owners and chatters both sign in at <code>/login</code>, and chatters accept invite links (and can also sign in) at <code>/chatter-login</code>. Chatters don't need the share token.</li>
   <li>Invite each chatter from Employees &gt; Manage employees &gt; Chatters (<code>/employees</code>): under "Invite a new chatter", the "Mint invite URL" button makes a one-time <code>/chatter-login?token=...</code> link that expires after 24 hours, and they pick a username and password there.</li>
   <li>Owner pages such as Creators, Vault Pro and Tracking links are hidden from chatters.</li>
-  <li>After signing in at <code>/chatter-login</code>, a chatter sees Dashboard, Messages Pro, Smart Messages, Scripts, Analytics and Settings for the creators they are linked to. In a chat they insert Scripts and attach media from the vault, limited to the folders the owner grants; a new chatter sees the whole vault until the owner picks folders.</li>
+  <li>After signing in, a chatter sees Dashboard, Messages Pro, Smart Messages, Scripts, Analytics and Settings for the creators they are linked to (or whatever pages their custom role grants). In a chat they insert Scripts and attach media from the vault, limited to the folders the owner grants; a new chatter sees the whole vault until the owner picks folders.</li>
   <li>Fan notes live in the fan insights rail in Messages Pro (<code>/messages-pro</code>).</li>
   <li>Shifts live in Employees &gt; Shift schedule (<code>/employees/shifts</code>); chatters clock in and out from the top bar.</li>
 </ul>
@@ -138,8 +137,9 @@ description: "Get Inflowwww running and run a team on it: Quick start, first log
 
 <h2 id="optional-settings">Optional settings</h2>
 <ul>
-  <li><code>ADMIN_PASSWORD</code>: optional. It is the only check on the admin actions (view as another user, transfer or delete a user, set another agency's AI keys), so anyone signed in who knows it can use them on any account. If you set it, use a long random value (<code>openssl rand -hex 32</code>) in <code>.env</code>, then run <code>docker compose up -d</code>. Without it those actions are refused with a 503.</li>
-  <li>LLM keys (<code>DEEPSEEK_API_KEY</code>, <code>DEEPINFRA_API_KEY</code>, <code>ZAI_API_KEY</code>): the dashboard works without them.</li>
+  <li><code>ADMIN_PASSWORD</code>: second factor for master-account admin actions (view as another user, transfer or delete a user, set another agency's AI keys). Set a long random value (<code>openssl rand -hex 32</code>) in <code>.env</code> so it does not fall back to the built-in default, then run <code>docker compose up -d</code>.</li>
+  <li>LLM keys (DeepSeek, DeepInfra, Z.ai, Anthropic, TypeSafe/Jev, NanoGPT, OpenRouter): set per agency in Settings &gt; AI keys (with optional daily spend caps) or in <code>.env</code>. The dashboard works without them.</li>
+  <li>Other optional integrations in <code>.env</code>: Fanvue OAuth app keys (<code>FANVUE_CLIENT_ID</code>, <code>FANVUE_CLIENT_SECRET</code>, <code>FANVUE_REDIRECT_URIS</code>), Browserbase remote login (<code>BROWSERBASE_API_KEY</code>, <code>BROWSERBASE_PROJECT_ID</code>), Leak tracker (<code>LEAK_TRACKER_URL</code>, <code>LEAK_TRACKER_ENABLED=1</code>) and Turnstile bot checks for redirect links and bio pages (<code>TURNSTILE_SITE_KEY</code>, <code>TURNSTILE_SECRET_KEY</code>).</li>
 </ul>
 
 <h2 id="backups">Backups</h2>
@@ -152,6 +152,7 @@ description: "Get Inflowwww running and run a team on it: Quick start, first log
   <li><code>service/sessions/</code>: the captured sessions.</li>
   <li><code>service/proxies.json</code>: the proxy registry.</li>
   <li><code>service/secrets/</code>: the server keys and the admin password.</li>
+  <li><code>service/bio_files/</code>: uploaded bio page avatars and link backgrounds.</li>
   <li><code>.env</code>: the share token and the session secrets.</li>
   <li>The vault image folders (<code>service/vault_thumbs/</code>, <code>vault_posters/</code>, <code>vault_images/</code>): once OnlyFans' signed URLs expire, those images can't be downloaded again.</li>
 </ul>

@@ -50,16 +50,16 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
       </div>
     </div>
   </div>
-  {#- The desktop app, under both ways to run it: it signs in to either. -#}
+  {#- The desktop and Android apps, under both ways to run it. -#}
   <div class="mx-auto mt-6 flex max-w-4xl flex-col items-center justify-center gap-3 sm:flex-row">
-    <a class="btn-secondary w-full sm:w-auto" href="{{ '/download/' | url }}">&#8595; Download the desktop app</a>
-    <span class="text-sm text-muted">Mac, Windows and Linux</span>
+    <a class="btn-secondary w-full sm:w-auto" href="{{ '/download/' | url }}">&#8595; Download the app</a>
+    <span class="text-sm text-muted">Mac, Windows, Linux and Android</span>
   </div>
   <p class="mx-auto mt-5 max-w-4xl text-pretty text-ink">
     Making more than $50k a month? <a class="text-link" href="{{ '/contact/#over-50k' | url }}">Contact us</a> and we'll help you set it up on your own server.
   </p>
   <p class="mx-auto mt-2 max-w-4xl text-sm text-pretty text-muted">
-    No credit card, no demo call: <a class="underline hover:text-ink" href="#demo">try the live demo</a>. Self-hosted, it belongs on a private network or a VPN today. Fansly is <a class="underline hover:text-ink" href="#built">partly built</a>. {% include "tos.njk" %}
+    No credit card, no demo call: <a class="underline hover:text-ink" href="#demo">try the live demo</a>. Self-hosted, run it on a private network, a VPN or behind a reverse proxy that blocks <code>/lanes-panel</code>. Fansly and Fanvue are <a class="underline hover:text-ink" href="#built">partly built</a> (plus early chat support for privacy.com.br and LoyalFans). {% include "tos.njk" %}
   </p>
   {#- One composed shot (desktop with the phone over its bottom-right) at every width; the hero is the LCP image. -#}
   <figure class="mt-12">
@@ -70,7 +70,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
         srcset="{{ '/img/dashboard-combo-720.webp' | url }} 720w, {{ '/img/dashboard-combo.webp' | url }} 1440w"
         sizes="(min-width: 1088px) 1024px, 100vw"
         width="1440" height="900"
-        alt="Inflowwww dashboard on desktop and phone for a busy demo agency: $1,005,875 earned this month across 20 creators, 9 employees clocked in"
+        alt="Inflowwww dashboard on desktop and phone for a busy demo agency: $1,005,197 gross earnings this month, My shifts for Dec 31 to Jan 2, and Employee sales"
         fetchpriority="high" decoding="async"
       />
     </div>
@@ -141,7 +141,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
         class="shot h-auto w-full border-white/10"
         src="{{ '/img/messages-pro-combo-720.webp' | url }}"
         width="720" height="450"
-        alt="The live demo's Messages Pro inbox on desktop and phone: a fan thread with a paid PPV and a tip"
+        alt="The live demo's Messages Pro inbox on desktop and phone: a fan thread with a $50 tip, a chat list with spend badges and multi-creator All Models on mobile"
         loading="lazy" decoding="async"
       />
     </a>
@@ -183,11 +183,11 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     <h2 id="grow-title" class="section-title mt-3">Message fans and re-engage them, from one dashboard</h2>
     <p class="lede">Chats, mass messages and re-engagement, run from your server. Your bill stays flat when revenue doesn't.</p>
     <ul class="mt-8 space-y-4">
-      {% call check("Messages Pro.") %}Chat list, thread and a fan insights rail.{% endcall %}
+      {% call check("Messages Pro.") %}Chat list, thread and a fan insights rail across OnlyFans, Fansly, Fanvue, privacy.com.br and LoyalFans, with Split Inbox and pop-out windows.{% endcall %}
       {% call check("Smart Messages.") %}Mass and scheduled messages.{% endcall %}
-      {% call check("Smart lists and links.") %}Smart lists, Free trial links and Tracking links, under Growth.{% endcall %}
-      {% call check("Vault Pro and Scripts.") %}The owner sorts the media library; chatters attach media from the chat composer, limited to the folders the owner grants; a new chatter sees the whole vault until the owner picks folders. Chatters also use the team's saved Scripts.{% endcall %}
-      {% call check("Chatter logins.") %}A share token (the long password in the owner's dashboard link) for the dashboard, plus per-user logins: the owner at /login, each chatter at /chatter-login. Owner pages are hidden from chatters. <a class="text-link" href="#faq">Security notes are in the FAQ.</a>{% endcall %}
+      {% call check("Smart lists, links and bio pages.") %}Smart lists, Free trial links, Tracking links, Redirect links and built-in Bio pages, under Growth.{% endcall %}
+      {% call check("Vault Pro and Scripts.") %}The owner sorts the media library (with optional Google Drive import); chatters attach media from the chat composer, limited to the folders the owner grants; a new chatter sees the whole vault until the owner picks folders. Chatters also use the team's saved Scripts.{% endcall %}
+      {% call check("Team logins.") %}An optional share token for the dashboard, plus per-user logins with optional 2FA: owners and chatters sign in at /login; chatters accept invite links at /chatter-login. Owner pages are hidden from chatters. <a class="text-link" href="#faq">Security notes are in the FAQ.</a>{% endcall %}
     </ul>
     <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
   </div>
@@ -197,7 +197,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     srcset="{{ '/img/messages-pro-combo-720.webp' | url }} 720w, {{ '/img/messages-pro-combo.webp' | url }} 1440w"
     sizes="(min-width: 1024px) 540px, 100vw"
     width="1440" height="900"
-    alt="Messages Pro on desktop and phone: a fan thread with a photo, a paid $45 PPV and a $50 tip, beside a full chat list with spend"
+    alt="Messages Pro on desktop and phone: a fan thread with a $50 tip and script search, beside a chat list with spend badges and the All Models list on mobile"
     loading="lazy" decoding="async"
   />
 </section>
@@ -208,12 +208,12 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     <div>
       <p class="eyebrow">Analytics</p>
       <h2 id="know-title" class="section-title mt-3">Know what drives your growth</h2>
-      <p class="lede">Reports and a message log, read from one SQLite file on your server.</p>
+      <p class="lede">Reports and a message log, read from SQLite on your server.</p>
       <ul class="mt-8 space-y-4">
-        {% call check("Message dashboard.") %}Pay-per-view (PPV) messages, tips and other messages in one log, plus customs.{% endcall %}
-        {% call check("Creator, employee and fan reports.") %}One stats report, three views.{% endcall %}
+        {% call check("Message dashboard.") %}Direct messages, mass messages, pay-per-view (PPV) messages, tips, posts and customs in one log.{% endcall %}
+        {% call check("Creator, employee and fan reports.") %}One stats report, three views, plus Sales records and Chat export (pull full 1:1 threads on the server and download .txt and .json).{% endcall %}
         {% call check("Sales attribution.") %}Chatter logins put the chatter's name on every message; unclear sales wait in a Sales needing attribution card for the owner.{% endcall %}
-        {% call check("Your own database.") %}One SQLite file. Query anything the reports don't show.{% endcall %}
+        {% call check("Your own database.") %}SQLite on your disk (<code>service/data/chatterly.db</code>), plus in-app CSV/ZIP sales backups and an Audit log in Settings. Query anything the reports don't show.{% endcall %}
         {% call check("Employee shifts.") %}A week shift schedule, clock in and out, and clocked hours in the reports.{% endcall %}
       </ul>
       <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
@@ -225,10 +225,10 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
         srcset="{{ '/img/creator-reports-combo-720.webp' | url }} 720w, {{ '/img/creator-reports-combo.webp' | url }} 1440w"
         sizes="(min-width: 1024px) 540px, 100vw"
         width="1440" height="900"
-        alt="Creator reports on desktop and phone: a creator's weekly earnings by subscriptions, posts, messages and tips, with a daily earnings chart"
+        alt="Creator reports on desktop and phone: $783,210 in net earnings from Dec 2 to Dec 31, 2026 across subscriptions, posts, messages and tips, with a daily earnings chart"
         loading="lazy" decoding="async"
       />
-      <figcaption class="mt-3 text-sm text-muted">The same demo agency (synthetic data, 20 creators): one creator's week in Creator reports.</figcaption>
+      <figcaption class="mt-3 text-sm text-muted">The same demo agency (synthetic data, 20 creators): 30 days (Dec 2–31, 2026) in Creator reports.</figcaption>
     </figure>
   </div>
 </section>
@@ -245,10 +245,10 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     <ul class="mt-8 space-y-4">
       {% call check("Auto Post and Auto Story.") %}Recurring posts and stories on a schedule.{% endcall %}
       {% call check("Auto Mass and Auto Funnel.") %}Ready-made broadcasts on timers, and funnels: an opening message, then reply and PPV steps.{% endcall %}
-      {% call check("Auto-reply.") %}One casual line when a fan waits too long for the team. It never pitches.{% endcall %}
-      {% call check("Get to know fans and Gen-Info.") %}The AI asks fans who haven't bought yet one question at a time, and a daily pass writes each fan's nickname and notes.{% endcall %}
-      {% call check("AI Copilot.") %}The composer's AI button suggests three replies; you edit one and press Send.{% endcall %}
-      {% call check("Your LLM keys.") %}DeepSeek, DeepInfra or Z.ai, in Settings &gt; AI keys, billed by the provider. Without a key nothing AI writes; the rest of the dashboard works.{% endcall %}
+      {% call check("Welcome chat and Gen-Info.") %}Welcome chat talks with new fans to build their profile and can send one closing PPV; Gen-Info writes each fan's nickname and notes.{% endcall %}
+      {% call check("Full AI Chat and AI Copilot.") %}Full AI Chat runs with Draft vs Live settings, a side-by-side test chat and AI rules; in the composer, the AI Copilot button suggests replies to edit and send.{% endcall %}
+      {% call check("Built-in MCP server.") %}Connect Claude Code or any MCP client at <code>/admin/mcp</code> to read stats, organise vault folders, edit bio pages and draft sends for your approval in the browser. <a class="text-link" href="{{ '/mcp/' | url }}">See MCP.</a>{% endcall %}
+      {% call check("Your LLM keys.") %}DeepSeek, DeepInfra, Z.ai (GLM), Anthropic (Claude), TypeSafe (Jev), NanoGPT or OpenRouter in Settings &gt; AI keys, with optional daily spend caps, billed by the provider. Without a key nothing AI writes; the rest of the dashboard works.{% endcall %}
     </ul>
     <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
   </div>
@@ -297,11 +297,11 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
   {%- set grid = [
     { name: "Vault Pro", status: "Built", body: "The owner's media library at <code>/growth/vault-pro</code>. Chatters attach media from the chat composer." },
     { name: "Smart Messages", status: "Built", body: "Mass and scheduled messages at <code>/growth/smart-messages</code>." },
-    { name: "AI Copilot", status: "Built", body: "The composer's AI button suggests three replies to edit and send, on your own LLM key." },
+    { name: "AI Copilot", status: "Built", body: "The composer's AI button suggests replies to edit and send, plus Full AI Chat, on your own LLM keys." },
     { name: "Messages Pro", status: "Built", body: "Chat list, thread and fan insights at <code>/messages-pro</code>." },
-    { name: "Analytics", status: "Built", body: "Creator, employee and fan reports, plus the Message dashboard." },
+    { name: "Analytics", status: "Built", body: "Creator, employee and fan reports, Message dashboard, sales records and Chat export." },
     { name: "Scripts", status: "Built", body: "Saved messages at <code>/growth/scripts</code>." },
-    { name: "Free trial & tracking links", status: "Built", body: "<code>/growth/free-trial-links</code> and <code>/growth/tracking-links</code>." },
+    { name: "Free trial & tracking links", status: "Built", body: "<code>/growth/free-trial-links</code>, <code>/growth/tracking-links</code>, plus Redirect links and Bio pages." },
     { name: "Insights panel", status: "Built", body: "The fan insights rail beside each Messages Pro chat." }
   ] %}
   <ul class="mt-10 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
@@ -331,12 +331,13 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
       </div>
       <ul class="mt-4 divide-y divide-line text-sm text-muted">
         <li class="py-3"><strong class="text-ink">Messages Pro:</strong> chat list, thread, fan insights, Split Inbox, pop-out windows, AI Copilot</li>
-        <li class="py-3"><strong class="text-ink">Analytics:</strong> creator, employee and fan reports, Message dashboard, sales records</li>
-        <li class="py-3"><strong class="text-ink">Growth:</strong> Smart Messages, Smart lists, Auto-follow, Profile promotion, free trial and tracking links, Vault Pro, Scripts, Sensitive words (composers warn, automations refuse)</li>
-        <li class="py-3"><strong class="text-ink">My Automations:</strong> Auto Post, Auto Story, Auto Mass, Auto-reply, Auto Funnel, Get to know fans, Gen-Info</li>
+        <li class="py-3"><strong class="text-ink">OF Manager:</strong> live reads and writes across Home, New post, Messages Basic, Vault, Queue, Collections, Bookmarks, Notifications, Statements, Statistics, Release forms and OF settings</li>
+        <li class="py-3"><strong class="text-ink">Analytics:</strong> creator, employee and fan reports, Message dashboard, sales records, Chat export</li>
+        <li class="py-3"><strong class="text-ink">Growth:</strong> Smart Messages, Smart lists, Auto-follow, Profile promotion, free trial, tracking and redirect links, Bio pages, Vault Pro, Scripts, Sensitive words (automations, posts and mass composer block; 1:1 chat composer warns)</li>
+        <li class="py-3"><strong class="text-ink">My Automations:</strong> Auto Mass, Auto Post, Auto Story, Auto Funnel, Gen-Info, Welcome chat, Full AI Chat (with Draft vs Live test chat and AI rules)</li>
         <li class="py-3"><strong class="text-ink">Share for Share:</strong> Discover creators, Requests, S4S schedule, S4S settings</li>
-        <li class="py-3"><strong class="text-ink">Team:</strong> employees, org chart, custom roles, shift schedule, time tracking</li>
-        <li class="py-3"><strong class="text-ink">Everything else:</strong> Settings, the in-app Help center and its help bot, 2FA, sign-in rate limits, the phone layout and the desktop app</li>
+        <li class="py-3"><strong class="text-ink">Team &amp; settings:</strong> employees, org chart, custom roles, shift schedule, time tracking, audit log, CSV/ZIP sales backups, org-wide 2FA, sign-in rate limits</li>
+        <li class="py-3"><strong class="text-ink">Integrations &amp; apps:</strong> built-in <a class="text-link" href="{{ '/mcp/' | url }}">MCP server</a>, optional Leak tracker (off until configured), in-app Help center and help bot, responsive phone layout, Android app (<code>.apk</code>) and desktop app (Mac, Windows, Linux)</li>
       </ul>
     </div>
     <div class="rounded-2xl bg-white p-6 ring-1 ring-black/10">
@@ -345,11 +346,11 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
         <span class="status-chip" data-status="Not built">Not built</span>
       </div>
       <ul class="mt-4 divide-y divide-line text-sm text-muted">
-        <li class="py-3"><strong class="text-ink">OF Manager (partly):</strong> every page is there, but most show placeholder data and few controls save; New post and Add to story do post</li>
-        <li class="py-3"><strong class="text-ink">Fansly (partly):</strong> the image ships the Fansly client; 4 of the Fansly Manager's 16 pages are built, behind a setting</li>
-        <li class="py-3"><strong class="text-ink">Auto-renew campaigns</strong></li>
-        <li class="py-3"><strong class="text-ink">Security:</strong> sign-up can't be closed, any account can list every user, dashboard passwords are plain text, the lanes panel has no login, and admin actions need only <code>ADMIN_PASSWORD</code>. Run it on a private network or a VPN</li>
-        <li class="py-3"><strong class="text-ink">Support:</strong> no help desk, no SLA, no uptime figure</li>
+        <li class="py-3"><strong class="text-ink">OF Manager (gaps):</strong> Go live (streaming), Bank details and some secondary controls stay read-only</li>
+        <li class="py-3"><strong class="text-ink">Other platforms (partly built):</strong> Fansly (Messages Pro, Vault Pro, Scripts, Full AI Chat, 9 live + 5 mirrored Fansly Manager pages), Fanvue (official OAuth, Messages Pro text DMs, Fanvue Manager for Vault, Lists, Insights, Queue, Notifications, Tracking links, Earnings and Automations; media/PPV DMs stay off), plus early chat and read-only mirror managers for privacy.com.br and LoyalFans. No MYM</li>
+        <li class="py-3"><strong class="text-ink">Auto-renew campaigns:</strong> the fan list flags auto-renew off, with no automated campaign</li>
+        <li class="py-3"><strong class="text-ink">Security (3 gaps left):</strong> sign-up at <code>/login</code> has no built-in switch to close it, dashboard passwords are plain text in SQLite, and <code>/lanes-panel</code> has no login. Roster listing and founder admin actions now require the master account; set a strong <code>ADMIN_PASSWORD</code> to replace the default, and run self-hosted installs on a private network, a VPN or behind a reverse proxy that blocks <code>/lanes-panel</code> and <code>/auth/register</code></li>
+        <li class="py-3"><strong class="text-ink">Support &amp; iPhone app:</strong> no help desk, no SLA, no uptime figure; no iOS App Store app yet (use the phone browser)</li>
       </ul>
     </div>
   </div>
@@ -398,11 +399,11 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     The landing's band carries the whole Quick start; deploy-band.njk is the band itself. -#}
 {%- set deployIntro %}
 <p class="mx-auto mt-4 max-w-2xl text-lg">
-  Deploying it yourself means renting a server, pasting eight commands into it once, and then working in a
+  Deploying it yourself means renting a server, pasting seven commands into it once, and then working in a
   browser. Join everyone who ran <code>docker compose up</code>. We don't count.
 </p>
 <p class="mx-auto mt-2 max-w-2xl text-sm">
-  Below is the README's Quick start: eight commands, pasted into a terminal on the server. The first one,
+  Below is the README's Quick start: seven commands, pasted into a terminal on the server. The first one,
   <code>git clone</code>, downloads the project's source folder. Docker Engine 25+
   with Compose 2.20+. (The network name comes from the maintainer's own Traefik setup; you don't need n8n.)
 </p>
@@ -418,9 +419,9 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
   <code>docker compose up -d</code>). Then open <code>http://127.0.0.1:3001/?t=&lt;SHARE_TOKEN&gt;</code> (the token is
   in <code>.env</code>; from your own computer, forward the port first with
   <code>ssh -L 3001:127.0.0.1:3001 you@your-server</code>) and register the owner at <code>/login</code>.
-  Each chatter signs in at <code>/chatter-login</code>. Before chatters reach it from outside, read the
-  <a class="text-link" href="{{ '/help/#security' | url }}">security notes</a>: today it belongs on a private
-  network or a VPN, not on the open internet.
+  Owners and chatters both sign in at <code>/login</code>; chatters accept invite links at <code>/chatter-login</code>. Before chatters reach it from outside, read the
+  <a class="text-link" href="{{ '/help/#security' | url }}">security notes</a>: run it on a private
+  network, a VPN, or behind a reverse proxy that blocks <code>/lanes-panel</code> and (if you want closed sign-up) <code>/auth/register</code>.
 </p>
 {% endset %}
 {% include "deploy-band.njk" %}

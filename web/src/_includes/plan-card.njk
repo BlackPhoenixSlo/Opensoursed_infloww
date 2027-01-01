@@ -11,23 +11,22 @@
     summary: "Built. It works through each creator's OnlyFans login, captured once, and makes the same calls the website does.",
     cta: { label: "Open the repository", href: site.repo },
     included: [
-      { label: "Messages Pro, with a fan insights rail for notes", route: "/messages-pro" },
-      { label: "Smart lists", route: "/growth/smart-lists" },
-      { label: "Smart Messages", route: "/growth/smart-messages" },
-      { label: "Vault Pro: the owner sorts it; chatters attach media from the chat composer", route: "/growth/vault-pro" },
-      { label: "Message dashboard", route: "/analytics/message-dashboard" },
-      { label: "Creator, Employee and Fan reports", route: "/analytics/creator-reports, /analytics/employee-reports, /analytics/fan-reports" },
-      { label: "Scripts", route: "/growth/scripts" },
-      { label: "My Automations: Auto Post, Auto Story, Auto Mass, Auto-reply, Auto Funnel, Get to know fans, Gen-Info", route: "/growth/auto-post, /growth/auto-reply, /growth/auto-funnel, …" },
+      { label: "Messages Pro, with a fan insights rail, Split Inbox and pop-out windows", route: "/messages-pro" },
+      { label: "OF Manager: live reads and writes across Home, New post, Messages Basic, Vault, Queue, Collections, Statements, Statistics, My profile and OF settings", route: "/of-manager/*" },
+      { label: "Smart lists and Smart Messages", route: "/growth/smart-lists, /growth/smart-messages" },
+      { label: "Vault Pro: the owner sorts it (with optional Google Drive import); chatters attach media from the chat composer", route: "/growth/vault-pro" },
+      { label: "Free trial, Tracking and Redirect links, plus built-in Bio pages", route: "/growth/free-trial-links, /growth/tracking-links, /growth/redirect-links, /growth/bio-pages" },
+      { label: "Message dashboard, Creator, Employee and Fan reports, Sales records and Chat export", route: "/analytics/*" },
+      { label: "Scripts and Sensitive words", route: "/growth/scripts, /growth/sensitive-words" },
+      { label: "My Automations: Auto Mass, Auto Post, Auto Story, Auto Funnel, Gen-Info, Welcome chat and Full AI Chat", route: "/growth/auto-mass, /growth/auto-post, /full-ai-chatter, …" },
       { label: "Share for Share", route: "/share-for-share" },
-      { label: "Shift schedule and time tracking", route: "/employees/shifts" },
-      { label: "AI Copilot in the composer, on your own LLM key", route: "/messages-pro" },
+      { label: "Shift schedule, time tracking, Audit log and CSV/ZIP sales backups", route: "/employees/shifts, /settings/audit, /settings/backup" },
+      { label: "AI Copilot in the composer and built-in MCP server", route: "/messages-pro, /admin/mcp" },
       { label: "Custom proxy", route: "/creators/proxy" },
-      { label: "Manage employees and custom roles", route: "/employees, /settings/roles" },
-      { label: "Team logins: a share token for the dashboard plus per-user logins: the owner at /login, each chatter at /chatter-login", route: "/login, /chatter-login" }
+      { label: "Manage employees, custom roles and team logins (/login for owners and chatters, /chatter-login for invites, optional 2FA)", route: "/employees, /settings/roles, /login" }
     ],
     missing: [
-      { label: "OF Manager", note: "partly built, most pages show placeholder data" },
+      { label: "OF Manager", note: "Go live (streaming) and Bank details are read-only" },
       { label: "Auto-renew campaigns" }
     ],
     empty: ""
@@ -35,14 +34,19 @@
   fansly: {
     name: "Fansly",
     status: "Partly built",
-    summary: "The Docker image (a packaged copy of the app) ships the Fansly client. 4 of the Fansly Manager's 16 pages are built, behind a setting.",
+    summary: "On by default. Messages Pro, Vault Pro, Scripts, Full AI Chat and the Fansly Manager (9 live pages, 5 mirrored).",
     cta: { label: "Read fansly/", href: site.repo ~ "/tree/main/fansly" },
     included: [
-      { label: "The Fansly client, in the repository", route: "fansly/" },
-      { label: "Session capture (signing in to Fansly once in Chrome so the relay can act on the account) with the Chrome extension", route: "loginExtensionMulti/" }
+      { label: "Messages Pro: live WebSocket, DMs, PPVs, vault media, GIFs, fan notes and lists", route: "/messages-pro" },
+      { label: "Vault Pro, Scripts and Full AI Chat", route: "/growth/vault-pro, /growth/scripts, /full-ai-chatter" },
+      { label: "Fansly Manager: Home, Profile, Media Vault, Messages, Notifications, Lists, Scheduled Posts, Creator Dashboard and Earning Statistics", route: "/fansly-manager/*" },
+      { label: "Session capture with the Chrome extension", route: "loginExtensionMulti/" }
     ],
-    missing: [],
-    empty: "In plain words: Fansly is started, not finished. The built Fansly Manager pages are Notifications, Lists, Scheduled Posts and Earning Statistics."
+    missing: [
+      { label: "Payout, earnings chart and subscriber-chart reads" },
+      { label: "Stories and some Fansly-only controls" }
+    ],
+    empty: "In plain words: daily chatting, vault, scripts and most Fansly Manager pages work; some analytics and payout screens aren't wired yet."
   },
   mym: {
     name: "mym",
@@ -55,12 +59,19 @@
   },
   fanvue: {
     name: "Fanvue",
-    status: "Not built",
-    summary: "Not built. Same card, same reason.",
-    cta: { label: "Open an issue", href: site.repo ~ "/issues" },
-    included: [],
-    missing: [],
-    empty: "Nothing yet. The repository has no Fanvue client, so no screen talks to Fanvue."
+    status: "Partly built",
+    summary: "On by default, using Fanvue's official OAuth API. Messages Pro text DMs, Vault, Lists, Insights, Queue, Tracking links, Earnings and Automations.",
+    cta: { label: "Read fanvue/", href: site.repo ~ "/tree/main/fanvue" },
+    included: [
+      { label: "Connect with Fanvue via official OAuth (self-hosted installs add Fanvue app keys in .env or Settings)", route: "/creators" },
+      { label: "Messages Pro text DMs, fan notes, AI Copilot, Vault Pro and Scripts", route: "/messages-pro, /growth/vault-pro, /growth/scripts" },
+      { label: "Fanvue Manager: Home, Profile, Messages, Vault (uploads and folders), Queue, Mass messages history and unsend, Lists, Insights, Top spenders, Notifications, Tracking links, Earnings and Automations", route: "/fanvue-manager/*" }
+    ],
+    missing: [
+      { label: "Media and PPV DM sends (gated until live-verified)" },
+      { label: "Fanvue-only screens without API endpoints (Drops, My AI, Payout settings)" }
+    ],
+    empty: "In plain words: Fanvue connects over the official API with 113 wired controls; media/PPV DMs and API-limited screens stay greyed out."
   }
 } -%}
 {%- set pid = planId or "onlyfans" -%}

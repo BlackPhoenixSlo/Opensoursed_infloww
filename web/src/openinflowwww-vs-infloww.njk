@@ -23,8 +23,8 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
   { topic: "Platforms",
     theirs: '"Manage creators across OnlyFans, Fansly, Fanvue and MYM."',
     theirsSource: "infloww.com meta description, " ~ captured,
-    ours: "OnlyFans. Fansly is partly built: the Docker image (a packaged copy of the app) ships the Fansly client, and 4 of the Fansly Manager's 16 pages are built. No Fanvue, no MYM.",
-    oursSource: "README: Repository layout (fansly/)",
+    ours: "OnlyFans (full). Fansly (Messages Pro, Vault Pro, Scripts, Full AI Chat, 9 live + 5 mirrored Fansly Manager pages) and Fanvue (official OAuth, Messages Pro text DMs, 113 wired Manager controls) are partly built, plus early chat + mirror managers for privacy.com.br and LoyalFans. No MYM.",
+    oursSource: "app/lib/platformTable.ts; fansly/, fanvue/, privacy/, loyalfans/",
     lose: true },
   { topic: "Uptime",
     theirs: '99.99% "in the last 90 days" on the homepage; 99.96% on the comparison pages.',
@@ -46,8 +46,8 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
   { topic: "Phones",
     theirs: 'A "Mobile accessible Dashboard" is on their roadmap, in progress.',
     theirsSource: "infloww.com/product-roadmap, " ~ stamped,
-    ours: "A responsive web app today. There is no native phone app.",
-    oursSource: "README: Surfaces; docs/routes.md: Responsive behaviour" },
+    ours: "A responsive web app on any phone, plus a downloadable Android app (.apk) for the hosted app. No iOS App Store app yet.",
+    oursSource: "README: Surfaces; /download/" },
   { topic: "Where the data lives",
     theirs: 'On their service. Their privacy policy makes Infinni a processor for "Customer Data".',
     theirsSource: "infloww.com/privacy-policy, last updated Aug 17, 2026",
@@ -61,8 +61,8 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
   { topic: "Team logins",
     theirs: '"Roles and permissions", listed on their Fansly, mym and Fanvue cards.',
     theirsSource: "infloww.com/pricing, " ~ captured,
-    ours: "Partly built. Per-user logins: the owner at /login, each chatter at /chatter-login from a one-time invite link, plus a share token for the dashboard link. The share token is not the lock: sign-up at /login is open to anyone who can reach the server, and dashboard passwords are stored in plain text; see Help > Security notes. Custom roles with per-page access in Settings > Role Settings. Each chatter gets the accounts you grant and the vault folders you pick (a new chatter sees the whole vault until you pick folders), and owner pages such as Creators and Vault Pro are hidden from them.",
-    oursSource: "/login, /chatter-login, /employees" },
+    ours: "Partly built. Per-user logins (with optional 2FA, including org-wide 2FA): owners and chatters sign in at /login, and chatters register from one-time /chatter-login invite links, plus an optional share token. Roster listing and founder admin actions require the master account; sign-up at /login still has no built-in close switch and dashboard passwords stay plain text (see Help > Security notes). Custom roles with per-page access in Settings > Role Settings.",
+    oursSource: "/login, /chatter-login, /employees, /settings/roles" },
   { topic: "Mass messages",
     theirs: "Smart Messages™, Priority mass messages",
     theirsSource: "infloww.com, " ~ captured,
@@ -96,7 +96,7 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
   { topic: "Sensitive words",
     theirs: "Sensitive word blocker, listed on their OnlyFans card.",
     theirsSource: "infloww.com/pricing, " ~ captured,
-    ours: "Partly built: the agency's Growth > Sensitive words list blocks matching sends from the mass, funnel and chat automations; the chat and mass composers only warn.",
+    ours: "Partly built: the agency's Growth > Sensitive words list blocks matching sends in automations, posts and the mass message composer; the 1:1 chat composer only warns.",
     oursSource: "/growth/sensitive-words",
     lose: true },
   { topic: "Shift scheduling",
@@ -107,12 +107,12 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
   { topic: "AI",
     theirs: '"Increase efficiency with our AI Copilot", tagged "In Beta".',
     theirsSource: "infloww.com, " ~ captured,
-    ours: "Built: the composer's AI button suggests three replies to edit and send, on your own LLM key. The dashboard works without one.",
-    oursSource: "/messages-pro" },
+    ours: "Built: composer AI Copilot suggestions, Welcome chat, Gen-Info and Full AI Chat (Draft vs Live with test chat), plus a built-in MCP server, on your own LLM keys. The dashboard works without them.",
+    oursSource: "/messages-pro, /full-ai-chatter, /admin/mcp" },
   { topic: "Screens we haven't built",
     theirs: "Not applicable. This row is about us.",
     theirsSource: "",
-    ours: "Partly built: OF Manager (most pages show placeholder data) and the Fansly Manager (4 of 16 pages). Auto-renew campaigns are not built.",
+    ours: "OF Manager is mostly wired, except Go live (streaming) and Bank details. Fansly, Fanvue, privacy.com.br and LoyalFans are partly built; MYM and Auto-renew campaigns are not built.",
     oursSource: "docs/routes.md",
     lose: true },
   { topic: "Getting started",
@@ -162,7 +162,7 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
       </p>
     </li>
   </ul>
-  {% shot "creator-reports-combo.webp", "Inflowwww Creator reports on desktop and phone: one creator's weekly earnings by subscriptions, posts, messages and tips, with a daily chart", "Creator reports for a demo agency (synthetic data, 20 creators), read from the SQLite file on your server.", "mx-auto mt-12 max-w-3xl" %}
+  {% shot "creator-reports-combo.webp", "Inflowwww Creator reports on desktop and phone: $783,210 in net earnings from Dec 2 to Dec 31, 2026 by subscriptions, posts, messages and tips, with a daily chart", "Creator reports for a demo agency (synthetic data, 20 creators, Dec 2–31, 2026), read from the SQLite file on your server.", "mx-auto mt-12 max-w-3xl" %}
 </section>
 
 <section aria-labelledby="table" class="band-cream mt-20">
@@ -263,11 +263,11 @@ description: "Inflowwww vs. Infloww, row by row: price, platforms, support, team
     <ul>
       <li>You want someone to call when something breaks, at any hour. They advertise 24/7 support; we have none.</li>
       <li>You need an uptime commitment from a vendor. We can't give one, because we don't run your server.</li>
-      <li>You manage creators on Fansly, Fanvue or MYM. We support OnlyFans; Fansly is partly built.</li>
-      <li>You rely on the OF Manager screens. Ours mostly show placeholder data.</li>
+      <li>You manage creators on MYM, or need full Fansly or Fanvue parity today. We support OnlyFans in full; Fansly and Fanvue are partly built, and MYM is not built.</li>
+      <li>You rely on live streaming (Go live) or bank payout settings inside OF Manager: those stay read-only.</li>
       <li>You don't want to run a server, apply updates, or own backups. Self-hosting makes those your job.</li>
-      <li>Stay, or wait for the <a href="{{ '/roadmap/#known-gaps' | url }}">known gaps</a> to close, if nobody on your side can put the dashboard behind a VPN or a second login.</li>
-      <li>Your team needs a native phone app. Neither of us offers one: their download page lists none, and their roadmap lists a mobile dashboard as in progress ({{ stamped }}). Ours is a responsive web app.</li>
+      <li>Stay, or wait for the <a href="{{ '/roadmap/#known-gaps' | url }}">known gaps</a> to close, if nobody on your side can put a self-hosted dashboard behind a VPN or reverse proxy.</li>
+      <li>Your team needs an iOS App Store app. Neither of us offers one yet: their download page lists none, and their roadmap lists a mobile dashboard as in progress ({{ stamped }}). Ours has a responsive web app on any phone and a downloadable Android <code>.apk</code> for the hosted app.</li>
     </ul>
     <p>
       If none of those apply, and the per-creator bill does, read <a href="{{ '/switch-to-openinflowwww/' | url }}">how to switch</a>

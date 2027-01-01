@@ -1,13 +1,13 @@
 {
-  "version": "0.2.5",
+  "version": "0.2.6",
   "hostedUrl": "https://app.inflowwww.com",
   "guideUrl": "https://app.inflowwww.com/download",
   "android": { "version": "1.0.0", "size": "4.3 MB", "url": "https://app.inflowwww.com/download/Inflowwww-1.0.0.apk" },
   "builds": [
-    { "os": "macOS", "arch": "Apple Silicon", "ext": ".dmg", "size": "120 MB", "id": "1RE6X2lX-1RHcOm5k6LTuEYIVDqjNg4Kh" },
-    { "os": "macOS", "arch": "Intel", "ext": ".dmg", "size": "122 MB", "id": "1oD3Pe4UZIBeNbS55957LBiATmoEz5ERi" },
-    { "os": "Windows", "arch": "10 / 11, 64-bit", "ext": ".exe", "size": "104 MB", "id": "113qvRMhgiyCNQSi0F-xgRtQ8v3pWRmvE" },
-    { "os": "Linux", "arch": "x64", "ext": ".AppImage", "size": "128 MB", "id": "1v0nUjY9PtiYR1vFAE3owcHcjyHVDo5Zn" },
-    { "os": "Linux", "arch": "ARM64", "ext": ".AppImage", "size": "127 MB", "id": "18JQ5GSarpyDMwWfW382UX2S4Rv5kfCwK" }
+    { "os": "macOS", "arch": "Apple Silicon", "ext": ".dmg", "size": "120 MB", "id": "1ZEcgL4diGMK8XcKVd6S0Y_Vlp4honh0F" },
+    { "os": "macOS", "arch": "Intel", "ext": ".dmg", "size": "123 MB", "id": "1jc7YFWmmf4pUCAgpEP5JZTbQRu99hZ3u" },
+    { "os": "Windows", "arch": "10 / 11, 64-bit", "ext": ".exe", "size": "104 MB", "id": "10kATQC2UomgNH71ZtPXNhyp-fq--6UYN" },
+    { "os": "Linux", "arch": "x64", "ext": ".AppImage", "size": "128 MB", "id": "1X84gSdKl329wNtKR4lyG2mYFnWoU0gh4" },
+    { "os": "Linux", "arch": "ARM64", "ext": ".AppImage", "size": "127 MB", "id": "1J_Xm2Wa7wfblM-xLB3Jfz8ejooOSdTk_" }
   ]
 }
