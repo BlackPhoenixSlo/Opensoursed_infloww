@@ -7,14 +7,14 @@ parodyOf: "infloww-employee-reports"
 parodyTitle: "How to easily monitor employee performance with Infloww"
 parodyDate: "Feb 20, 2025"
 image: "employee-reports-combo.webp"
-imageAlt: "Employee reports on desktop and phone: sales, messages sent and hours per chatter"
+imageAlt: "Employee reports: a chart of chatter sales over 30 days"
 ---
 
 A chat team is easy to judge badly: by gut feel, by who is loudest, or by one good night. **Analytics > Employee reports** (`/analytics/employee-reports`) gives you numbers per person, and this post covers how to use them fairly.
 
 ## 1. Sales per person
 
-{% shot "employee-reports.webp", "Employee reports with sales, messages sent and hours for each chatter", "Sales, messages and hours per chatter. Demo data." %}
+{% shot "employee-reports.webp", "Employee reports: a chart of employee sales per day and a sales ranking of the chatters", "Sales per day and the sales ranking. Demo data." %}
 
 Pick a date range (default: last 30 days). The table lists each employee with:
 

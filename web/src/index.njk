@@ -61,18 +61,10 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
   <p class="mx-auto mt-2 max-w-4xl text-sm text-pretty text-muted">
     No credit card, no demo call: <a class="underline hover:text-ink" href="#demo">try the live demo</a>. Self-hosted, run it on a private network, a VPN or behind a reverse proxy that blocks <code>/lanes-panel</code>. Fansly and Fanvue are <a class="underline hover:text-ink" href="#built">partly built</a> (plus early chat support for privacy.com.br and LoyalFans). {% include "tos.njk" %}
   </p>
-  {#- One composed shot (desktop with the phone over its bottom-right) at every width; the hero is the LCP image. -#}
+  {#- `combo`: desktop with the phone over its bottom-right; below `sm` the phone capture alone. The hero is the LCP image. -#}
   <figure class="mt-12">
     <div class="mx-auto max-w-5xl">
-      <img
-        class="shot h-auto w-full"
-        src="{{ '/img/dashboard-combo.webp' | url }}"
-        srcset="{{ '/img/dashboard-combo-720.webp' | url }} 720w, {{ '/img/dashboard-combo.webp' | url }} 1440w"
-        sizes="(min-width: 1088px) 1024px, 100vw"
-        width="1440" height="900"
-        alt="Inflowwww dashboard on desktop and phone for a busy demo agency: $1,005,197 gross earnings this month, My shifts for Dec 31 to Jan 2, and Employee sales"
-        fetchpriority="high" decoding="async"
-      />
+      {% combo "dashboard-combo.webp", "Inflowwww dashboard for a busy demo agency: $1,005,197 gross earnings this month, split into subscriptions, tips, posts, referrals and messages", { sizes: "(min-width: 1088px) 1024px, 100vw", priority: true } %}
     </div>
     <figcaption class="mt-4 text-sm text-muted">A demo agency with synthetic data: 20 creators, about $1M earned this month.</figcaption>
   </figure>
@@ -137,13 +129,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     </div>
 
     <a href="{{ site.demoUrl }}" class="group mt-12 block md:hidden" aria-label="Open the live demo">
-      <img
-        class="shot h-auto w-full border-white/10"
-        src="{{ '/img/messages-pro-combo-720.webp' | url }}"
-        width="720" height="450"
-        alt="The live demo's Messages Pro inbox on desktop and phone: a fan thread with a $50 tip, a chat list with spend badges and multi-creator All Models on mobile"
-        loading="lazy" decoding="async"
-      />
+      {% combo "messages-pro-combo.webp", "The live demo's Messages Pro: a list of fan chats with unread marks and spend badges", { sizes: "100vw", class: "border-white/10 max-sm:border-[#4a4b52]" } %}
     </a>
   </div>
 </section>
@@ -175,7 +161,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
 </section>
 
 {#- Feature blocks zigzag on desktop (image right, left, right); on a phone each shows text first, image last.
-    Every shot is a demo-agency combo (desktop with the phone over its bottom-right). -#}
+    Every shot is a demo-agency `combo`. Messages Pro shows the open chat on phones: the live demo above has the list. -#}
 {#- Feature block 1: messaging. Theirs is "Grow your revenue faster"; we make no revenue claim. -#}
 <section aria-labelledby="grow-title" class="wrap grid items-center gap-12 py-20 sm:py-28 lg:grid-cols-[1.15fr_1fr]">
   <div>
@@ -191,15 +177,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     </ul>
     <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
   </div>
-  <img
-    class="shot h-auto w-full"
-    src="{{ '/img/messages-pro-combo.webp' | url }}"
-    srcset="{{ '/img/messages-pro-combo-720.webp' | url }} 720w, {{ '/img/messages-pro-combo.webp' | url }} 1440w"
-    sizes="(min-width: 1024px) 540px, 100vw"
-    width="1440" height="900"
-    alt="Messages Pro on desktop and phone: a fan thread with a $50 tip and script search, beside a chat list with spend badges and the All Models list on mobile"
-    loading="lazy" decoding="async"
-  />
+  {% combo "messages-pro-combo.webp", "Messages Pro: an open fan chat with a $50 tip, a beach photo, a 1:35 video and script search in the composer", { sizes: "(min-width: 1024px) 540px, 100vw", phone: "messages-pro-thread" } %}
 </section>
 
 {#- Feature block 2: analytics. Theirs is "Make more by knowing what drives your growth". -#}
@@ -219,15 +197,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
       <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
     </div>
     <figure class="lg:order-first">
-      <img
-        class="shot w-full"
-        src="{{ '/img/creator-reports-combo.webp' | url }}"
-        srcset="{{ '/img/creator-reports-combo-720.webp' | url }} 720w, {{ '/img/creator-reports-combo.webp' | url }} 1440w"
-        sizes="(min-width: 1024px) 540px, 100vw"
-        width="1440" height="900"
-        alt="Creator reports on desktop and phone: $783,210 in net earnings from Dec 2 to Dec 31, 2026 across subscriptions, posts, messages and tips, with a daily earnings chart"
-        loading="lazy" decoding="async"
-      />
+      {% combo "creator-reports-combo.webp", "Creator reports: $783,210 in net earnings from Dec 2 to Dec 31, 2026 across subscriptions, posts, messages and tips, with a daily earnings chart", { sizes: "(min-width: 1024px) 540px, 100vw" } %}
       <figcaption class="mt-3 text-sm text-muted">The same demo agency (synthetic data, 20 creators): 30 days (Dec 2–31, 2026) in Creator reports.</figcaption>
     </figure>
   </div>
@@ -252,15 +222,7 @@ ogDescription: "Two ways, both $0 a month: our hosted app is free for agencies u
     </ul>
     <a class="btn-primary mt-8" href="#deploy">Deploy it yourself</a>
   </div>
-  <img
-    class="shot h-auto w-full"
-    src="{{ '/img/auto-post-combo.webp' | url }}"
-    srcset="{{ '/img/auto-post-combo-720.webp' | url }} 720w, {{ '/img/auto-post-combo.webp' | url }} 1440w"
-    sizes="(min-width: 1024px) 540px, 100vw"
-    width="1440" height="900"
-    alt="Auto Post on desktop and phone: five scheduled posts with their next run, one paused"
-    loading="lazy" decoding="async"
-  />
+  {% combo "auto-post-combo.webp", "Auto Post: five scheduled posts with their next run, one paused", { sizes: "(min-width: 1024px) 540px, 100vw" } %}
 </section>
 
 {#- Testimonials: their "First name (Agency)" cards; ours quote the fictional case-study agencies -#}

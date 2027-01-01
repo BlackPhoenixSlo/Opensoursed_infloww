@@ -7,14 +7,14 @@ parodyOf: "infloww"
 parodyTitle: "Product Updates & Feature Guides | Infloww Blog"
 parodyDate: ""
 image: "dashboard-combo.webp"
-imageAlt: "Inflowwww dashboard on desktop and phone, with a demo agency's earnings for the month"
+imageAlt: "Inflowwww dashboard with a demo agency's earnings for the month"
 ---
 
 Inflowwww is a free, open-source, self-hosted alternative to Infloww for OnlyFans agencies. You run it on your own server, your team uses it in a browser, and it costs $0 a month per creator. This page explains what that means in practice.
 
 ## What it does
 
-{% shot "dashboard.webp", "Inflowwww dashboard with the month's earnings by source, shifts and clocked-in employees", "The dashboard of a busy agency. Demo data." %}
+{% shot "dashboard.webp", "Inflowwww dashboard with the month's earnings by source, upcoming shifts and an employee sales chart", "The dashboard of a busy agency. Demo data." %}
 
 Inflowwww gives an agency one workspace for many creator accounts. Today that covers:
 

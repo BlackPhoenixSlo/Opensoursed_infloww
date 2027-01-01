@@ -7,7 +7,7 @@ parodyOf: "infloww-nudge"
 parodyTitle: "Infloww’s Nudge: automated messages when fans come online"
 parodyDate: "Dec 20, 2024"
 image: "messages-pro-combo.webp"
-imageAlt: "Messages Pro on desktop and phone: a fan chat list and an open thread with an image and a PPV"
+imageAlt: "Messages Pro: a list of fan chats with unread marks and spend badges"
 ---
 
 An automatic message the moment a fan comes online sounds like free conversations. Inflowwww does not ship that feature. This post says where the old code is, why it is off, and how to catch online fans well without it.

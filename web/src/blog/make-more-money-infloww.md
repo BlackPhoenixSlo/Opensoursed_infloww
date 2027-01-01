@@ -7,7 +7,7 @@ parodyOf: "make-more-money-infloww"
 parodyTitle: "5 ways Infloww automates fan interactions (and grows revenue)"
 parodyDate: "Dec 19, 2024"
 image: "dashboard-combo.webp"
-imageAlt: "Inflowwww dashboard on desktop and phone, with a demo agency's earnings for the month"
+imageAlt: "Inflowwww dashboard with a demo agency's earnings for the month"
 ---
 
 No tool earns money on its own; the team and the content do. What software can do is put the right fan, the right file and the right words in front of a chatter at the right time. Here are five workflows that do that in Inflowwww, and one cost line it removes outright.
@@ -48,7 +48,7 @@ Then watch **Rebill** and **New subs** in Creator reports for that creator.
 
 ## 4. Sell PPV with context
 
-{% shot "fan-reports.webp", "Fan reports listing the top spenders", "Fan reports: who spends, before you price a PPV. Demo data." %}
+{% shot "fan-reports.webp", "Fan reports: a chart of new fans and renewals per day for one creator", "Fan reports: new fans and renewals by day. Demo data." %}
 
 Before offering anything, a chatter should glance at two things:
 

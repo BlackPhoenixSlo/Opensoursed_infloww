@@ -7,7 +7,7 @@ parodyOf: "infloww-passwordless-account-sharing"
 parodyTitle: "Passwordless account sharing: secure team access in Infloww"
 parodyDate: "Feb 20, 2025"
 image: "login-combo.webp"
-imageAlt: "Inflowwww login page on desktop and phone"
+imageAlt: "Inflowwww login page"
 ---
 
 Sending a creator's password to every new chatter is the habit most agencies want to break. In Inflowwww the password is entered once, by whoever captures the session, and the team works through the app instead.

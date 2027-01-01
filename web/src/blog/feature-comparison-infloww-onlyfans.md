@@ -7,7 +7,7 @@ parodyOf: "feature-comparison-infloww-onlyfans"
 parodyTitle: "OnlyFans vs Infloww: Complete feature comparison for agencies"
 parodyDate: "Dec 19, 2024"
 image: "dashboard-combo.webp"
-imageAlt: "Inflowwww dashboard on desktop and phone, with a demo agency's earnings for the month"
+imageAlt: "Inflowwww dashboard with a demo agency's earnings for the month"
 ---
 
 Inflowwww does not replace OnlyFans. It sits on top of a creator's account, using a captured web session, and gives a team a shared workspace for it. This comparison lists what we add, screen by screen, and what we have not built.
@@ -48,7 +48,7 @@ There are no custom roles beyond owner and chatter.
 
 ## Analytics
 
-{% shot "creator-reports-table.webp", "Creator reports with fans, LTV, ARPU and revenue by source for each creator", "Creator reports, one entry per creator. Demo data." %}
+{% shot "creator-reports-table.webp", "Creator statistics table with subscription, tip and message earnings for each creator", "Creator reports, one row per creator. Demo data." %}
 
 OnlyFans has its own statistics pages per creator. Inflowwww adds:
 

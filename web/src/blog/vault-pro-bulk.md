@@ -7,7 +7,7 @@ parodyOf: "vault-pro-bulk"
 parodyTitle: "Vault Pro: Save time with bulk actions"
 parodyDate: "Dec 20, 2024"
 image: "vault-pro-combo.webp"
-imageAlt: "Vault Pro on desktop and phone: a grid of media thumbnails sorted into folders"
+imageAlt: "Vault Pro: folders and a grid of media thumbnails"
 ---
 
 Putting files into an OnlyFans vault one at a time is slow, and doing it for several creators is a part-time job. Vault Pro (**Growth > Vault Pro**, the owner's screen) handles the batch work. This is a step-by-step workflow for a typical shoot of 50 to 200 files.

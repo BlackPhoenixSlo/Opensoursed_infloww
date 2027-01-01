@@ -7,7 +7,7 @@ parodyOf: "onlyfans"
 parodyTitle: "OnlyFans Growth Tips & Management Guides | Infloww Blog"
 parodyDate: ""
 image: "dashboard-combo.webp"
-imageAlt: "Inflowwww dashboard on desktop and phone, with a demo agency's earnings for the month"
+imageAlt: "Inflowwww dashboard with a demo agency's earnings for the month"
 ---
 
 OnlyFans is a subscription platform where creators sell access to their content directly to fans. This page explains how it works for creators, fans and agencies, without the sales pitch, and then where Inflowwww fits.

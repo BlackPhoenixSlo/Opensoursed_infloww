@@ -24,17 +24,26 @@ const TAG_PAGE_SIZE = 20;
 
 const escapeHtml = (text = "") =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function comboPicture(file, alt, { sizes = "(min-width: 768px) 720px, 100vw", phone, class: cls = "", priority = false } = {}) {
+  const combo = `/img/${file.replace(/\.webp$/, "")}`;
+  const phoneShot = `/img/${phone ?? file.replace(/-combo\.webp$/, "")}-phone`;
+  return (
+    `<picture class="block"><source media="(max-width: 39.99rem)" srcset="${phoneShot}-780.webp 780w, ${phoneShot}-1170.webp 1170w" sizes="320px" width="780" height="1688">` +
+    `<img class="shot shot-combo${cls ? ` ${cls}` : ""}" src="${combo}.webp" srcset="${combo}-720.webp 720w, ${combo}.webp 1440w" sizes="${sizes}" width="1440" height="900" alt="${escapeHtml(alt)}" ${priority ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`
+  );
+}
 function shotFigure(file, alt, caption = "", figureClass = "") {
   const src = `/img/${file}`;
   const base = src.replace(/\.webp$/, "");
+  const lazyImg = (attrs) => `<img ${attrs} alt="${escapeHtml(alt)}" loading="lazy" decoding="async">`;
   const img = file.endsWith("-phone.webp")
-    ? `<img class="shot mx-auto h-auto w-full max-w-56 rounded-[1.75rem]" src="${src}" srcset="${src} 1x, ${base}-780.webp 2x" width="390" height="844"`
+    ? lazyImg(`class="shot mx-auto h-auto w-full max-w-56 rounded-[1.75rem]" src="${src}" srcset="${src} 1x, ${base}-780.webp 2x" width="390" height="844"`)
     : file.endsWith("-combo.webp")
-      ? `<img class="shot h-auto w-full" src="${src}" srcset="${base}-720.webp 720w, ${src} 1440w" sizes="(min-width: 768px) 720px, 100vw" width="1440" height="900"`
-      : `<img class="shot h-auto w-full" src="${src}" srcset="${base}-640.webp 640w, ${src} 1280w" sizes="(min-width: 768px) 720px, 100vw" width="1280" height="800"`;
+      ? comboPicture(file, alt)
+      : lazyImg(`class="shot h-auto w-full" src="${src}" srcset="${base}-640.webp 640w, ${src} 1280w" sizes="(min-width: 768px) 720px, 100vw" width="1280" height="800"`);
   const figcaption = caption ? `<figcaption class="mt-3 text-center text-sm text-muted">${escapeHtml(caption)}</figcaption>` : "";
   const cls = figureClass ? ` class="${escapeHtml(figureClass)}"` : "";
-  return `<figure${cls}>${img} alt="${escapeHtml(alt)}" loading="lazy" decoding="async">${figcaption}</figure>`;
+  return `<figure${cls}>${img}${figcaption}</figure>`;
 }
 
 function pickFeatured(sorted) {
@@ -140,6 +149,7 @@ export default function (eleventyConfig) {
     return [...sameSeries, ...candidates.filter((item) => !sameSeries.includes(item))].slice(0, count);
   });
   eleventyConfig.addShortcode("shot", shotFigure);
+  eleventyConfig.addShortcode("combo", comboPicture);
   eleventyConfig.addFilter("isoDate", (date) => date.toISOString().slice(0, 10));
   eleventyConfig.addFilter("rssDate", (date) => date.toUTCString());
   eleventyConfig.addFilter("readableDate", (date) =>

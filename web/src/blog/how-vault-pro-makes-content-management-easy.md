@@ -7,7 +7,7 @@ parodyOf: "how-vault-pro-makes-content-management-easy"
 parodyTitle: "How Infloww Vault Pro makes OnlyFans content management easy"
 parodyDate: "Dec 19, 2024"
 image: "vault-pro-combo.webp"
-imageAlt: "Vault Pro on desktop and phone: a grid of media thumbnails sorted into folders"
+imageAlt: "Vault Pro: folders and a grid of media thumbnails"
 ---
 
 A vault only helps if the person chatting can find the right file in seconds. Vault Pro (**Growth > Vault Pro**) is the owner's screen for getting content in, labelling it and keeping it tidy, so the chat side stays fast.

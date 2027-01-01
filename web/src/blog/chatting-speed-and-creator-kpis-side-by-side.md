@@ -4,7 +4,7 @@ description: "Two one-to-one recordings against Infloww: replying to the same fa
 date: 2026-10-23
 tags: ["product", "speed", "comparison"]
 image: "messages-pro-combo.webp"
-imageAlt: "Messages Pro on desktop and phone: a fan chat list and an open thread with an image and a PPV"
+imageAlt: "Messages Pro: a list of fan chats with unread marks and spend badges"
 ---
 
 This page holds two recordings. Each one runs Infloww and Inflowwww side by side on the same task, in one take. We do not quote numbers here: whatever the recording shows is the claim, and you can count it yourself.
@@ -31,7 +31,7 @@ None of this is a trick for the camera. It is how Messages Pro loads chats every
 
 The same creators and the same period in both apps, from opening the page to reading one creator's numbers.
 
-{% shot "dashboard-kpis.webp", "The dashboard's Per-model KPIs cards: revenue with pending marked, new subs, LTV, active subs and ARPU for each creator", "Per-model KPIs on the dashboard, one card per creator. Demo data." %}
+{% shot "dashboard-kpis.webp", "The dashboard's Per-model KPIs cards: revenue with pending marked, fans, new subs, LTV and ARPU for each creator", "Per-model KPIs on the dashboard, one card per creator. Demo data." %}
 
 In Inflowwww that is two places:
 

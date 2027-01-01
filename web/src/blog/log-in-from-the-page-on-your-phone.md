@@ -4,7 +4,7 @@ description: "How Try Browserbase login links a creator's OnlyFans account from 
 date: 2026-10-23
 tags: ["product", "team-access", "login"]
 image: "login-combo.webp"
-imageAlt: "Inflowwww login on desktop and phone"
+imageAlt: "Inflowwww login page"
 ---
 
 Linking a creator used to mean the capture extension: log in to OnlyFans in desktop Chrome, open a chat, click **Copy cURL**, paste it into Inflowwww. That needs a laptop with the extension installed. **Try Browserbase login** does the login from the Inflowwww page itself, so it works on a phone too.
@@ -19,7 +19,7 @@ Linking a creator used to mean the capture extension: log in to OnlyFans in desk
 
 ## The steps
 
-{% shot "login-phone.webp", "The Try Browserbase login form on a phone: OnlyFans email, password and the start button", "The sign-in step on a phone fits the first screen. Demo data." %}
+{% shot "login-phone.webp", "Inflowwww login page on a phone", "The login page on a phone. Demo data." %}
 
 1. Open **Creators > Manage creators** and tap **Add creator**.
 2. Under **Creator details**, enter the creator's name and tap **Next: Link creator account**.

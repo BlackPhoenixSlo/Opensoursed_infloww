@@ -4,7 +4,7 @@ description: "How to import media into Vault Pro from a shared Google Drive fold
 date: 2026-10-23
 tags: ["product", "vault", "google-drive"]
 image: "vault-pro-combo.webp"
-imageAlt: "Vault Pro on desktop and phone: a grid of media thumbnails sorted into folders"
+imageAlt: "Vault Pro: folders and a grid of media thumbnails"
 ---
 
 Most agencies already keep each shoot in a Google Drive folder. Vault Pro's import card takes that folder's link and pushes the files into the creator's OnlyFans vault, without anyone downloading them to a laptop first.

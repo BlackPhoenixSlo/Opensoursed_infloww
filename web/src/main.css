@@ -241,6 +241,11 @@
     @apply rounded-2xl border border-ink/10 bg-cream shadow-[0_24px_48px_-20px_rgba(0,0,0,0.3)];
   }
 
+  /* A combo shot's picture: below `sm` its source is the phone capture alone, in the combo's own dark phone ring. */
+  .shot-combo {
+    @apply h-auto w-full max-sm:mx-auto max-sm:max-w-80 max-sm:rounded-[1.625rem] max-sm:border-[5px] max-sm:border-[#16171b];
+  }
+
   .lede {
     @apply mt-4 max-w-2xl text-lg text-pretty text-muted;
   }

@@ -7,7 +7,7 @@ parodyOf: "infloww-scripts"
 parodyTitle: "4 ways Scripts makes chatting easier"
 parodyDate: "Dec 15, 2025"
 image: "scripts-combo.webp"
-imageAlt: "Scripts on desktop and phone: a library of saved replies"
+imageAlt: "Scripts: a library of saved messages with tags and prices"
 ---
 
 Most of what a chat team types, it has typed before. **Growth > Scripts** (`/growth/scripts`) turns the good versions into saved replies, so the team spends its time on the parts of a conversation that are actually new.

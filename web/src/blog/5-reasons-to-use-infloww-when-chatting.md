@@ -7,7 +7,7 @@ parodyOf: "5-reasons-to-use-infloww-when-chatting"
 parodyTitle: "5 reasons to use Infloww when chatting with fans"
 parodyDate: "Dec 20, 2024"
 image: "messages-pro-combo.webp"
-imageAlt: "Messages Pro on desktop and phone: a fan chat list and an open thread with an image and a PPV"
+imageAlt: "Messages Pro: a list of fan chats with unread marks and spend badges"
 ---
 
 Chatting is where most of an account's time goes, and it gets messy the moment two people work the same inbox. Here are five things Inflowwww does about that today, each with the screen it lives on.
@@ -38,7 +38,7 @@ What makes this work in practice:
 
 ## 3. Reuse the replies that already work
 
-{% shot "scripts.webp", "Scripts library with saved replies, each with its media and price", "The Scripts library the composer reads from. Demo data." %}
+{% shot "scripts.webp", "Scripts library: saved messages with their tags, media and prices", "The Scripts library the composer reads from. Demo data." %}
 
 **Growth > Scripts** holds saved replies. Each one has an optional title (it shows in the picker), the text, and optional vault media and price. The same screen manages the account's welcome message.
 
