@@ -47,9 +47,9 @@ def _wire(app) -> None:
     _guard_curl_cffi()
     inner = event_transcoder.transcode
 
-    async def counted(event):
+    async def counted(event, *a, **k):
         try:
-            return await inner(event)
+            return await inner(event, *a, **k)
         finally:
             _stats["processed"] += 1
 

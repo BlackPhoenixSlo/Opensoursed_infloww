@@ -63,7 +63,10 @@ const pickList = async (name: string) => {
   return pane;
 };
 
+const NOW = new Date("2026-11-28T12:00:00Z");
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   flags = { fansly_manager: false, leak_tracker: true };
   relayGet.mockReset();
   relayPut.mockReset();
@@ -774,7 +777,6 @@ describe("/creators/leaks lists the Leaks", () => {
   });
 
   it("the drill-in shows the header and the pills explain themselves, and seeded Leaks never read new", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") });
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(CREATOR_LEAKS) });
     renderWithProviders(<Page />);
     const pane = await pickList("Creator A");
@@ -795,7 +797,6 @@ describe("/creators/leaks lists the Leaks", () => {
   });
 
   it("a checked Creator with no seeded counts and no rows reads 0 Leaks, never Not checked yet", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") });
     const checkedRow = { account_id: "acc-a", name: "Creator A", ...LOCAL, ...UNKNOWN, seeded: true, last_checked_at: "2026-11-28T04:05:00Z" };
     serve(setup({ key: "set" }), { "/admin/leaks/roster": { ...ROSTER, rows: [checkedRow] }, "/admin/leaks/watches/acc-a": drill([]) });
     renderWithProviders(<Page />);
@@ -1317,7 +1318,7 @@ describe("/creators/leaks Refresh now", () => {
   });
 
   it("a pending read polls and completion invalidates the roster, All Models, strip and Google", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     try {
       let done = false;
       serve(setup({ key: "set" }), {
@@ -1346,7 +1347,7 @@ describe("/creators/leaks Refresh now", () => {
   });
 
   it("polls after a refresh acknowledgement even when the first read fails, then stops", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     try {
       let phase = "idle";
       serve(setup({ key: "set" }), {
@@ -1392,7 +1393,7 @@ describe("/creators/leaks Refresh now", () => {
   });
 
   it("enables refresh on an idle tab when the cooldown expires", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     try {
       serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED,
         "/admin/leaks/watches/acc-a": read({ next_refresh_at: new Date(Date.now() + 5_000).toISOString() }) });

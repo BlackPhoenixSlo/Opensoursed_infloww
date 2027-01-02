@@ -124,6 +124,8 @@ APP="http://127.0.0.1:$APP_PORT"
 DEAD_PROXY="http://127.0.0.1:$CLOSED_PORT"
 
 TEST_MODE=1
+NO_INLINE=1
+if [ "${1:-}" = serve ]; then NO_INLINE=""; fi
 if [ -n "${VERIFY_APP_FANVUE_FAKE:-}" ]; then TEST_MODE=0; fi
 
 set -m
@@ -142,7 +144,7 @@ PIDS+=($!); disown $!
 (cd "$ROOT/app" && exec env RELAY_URL="$RELAY" NEXT_DIST_DIR=".next/demo-shots$SLOT" NEXT_TELEMETRY_DISABLED=1 \
   HTTP_PROXY="$DEAD_PROXY" HTTPS_PROXY="$DEAD_PROXY" http_proxy="$DEAD_PROXY" https_proxy="$DEAD_PROXY" \
   NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-  NODE_OPTIONS="--require $HERE/fetch-guard.cjs" DEMO_SHOTS_TMP="$TMP" \
+  NODE_OPTIONS="--require $HERE/fetch-guard.cjs" DEMO_SHOTS_TMP="$TMP" DEMO_SHOTS_NO_INLINE="$NO_INLINE" \
   node node_modules/next/dist/bin/next dev --webpack -H 127.0.0.1 -p "$APP_PORT") >"$TMP/next.log" 2>&1 &
 PIDS+=($!); disown $!
 

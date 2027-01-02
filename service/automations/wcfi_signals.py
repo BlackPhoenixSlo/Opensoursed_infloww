@@ -15,7 +15,7 @@ from sqlalchemy import and_, or_, select
 from db.engine import get_session
 from db.models import Fan, Message
 
-from . import _jev, _router_jev, pic_rating, wcfi_bot, wcfi_decide, wcfi_price, wcfi_rate, wcfi_react
+from . import _jev, _outbound_guard, _router_jev, pic_rating, wcfi_bot, wcfi_decide, wcfi_price, wcfi_rate, wcfi_react
 from ._router_jev import GateError
 from ._skiplist import should_skip_muted_creator
 from ._textutil import is_substantive_msg
@@ -257,8 +257,13 @@ def _dark(sig: Signal, why: str | None) -> Signal:
     return sig._replace(talk_fallback=why) if why and sig.talk_fallback is None else sig
 
 
-def _signal(ppv: str | None, minor: bool, probs: dict, why: str, price_why: str | None = None) -> Signal:
-    said = (_yes(probs, BOT), _yes(probs, CONTENT), None if all(q in probs for q in TALK) else why,
+def _off_platform(rows) -> bool:
+    return any(_outbound_guard.scan_offplatform(t) for _, t in rows)
+
+
+def _signal(ppv: str | None, minor: bool, probs: dict, why: str, price_why: str | None = None, *, rows) -> Signal:
+    content = _yes(probs, CONTENT) and not _off_platform(rows)
+    said = (_yes(probs, BOT), content, None if all(q in probs for q in TALK) else why,
             _yes(probs, STOP)) if minor else ()
     if not ppv:
         return Signal(False, {}, "not_due", *said)
@@ -436,10 +441,10 @@ async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: d
         return Signal(False, {}, "not_due")
     if not enabled():
         _log_off()
-        return _signal(ppv, minor, {}, "off")
+        return _signal(ppv, minor, {}, "off", rows=rows)
     qs = tuple(q for q in _due_set(ppv, minor) if q != PRICE or keys)
     if not qs or not (keys or await _jev.has_key(account_id)):
-        return _signal(ppv, minor, {}, "no_key")
+        return _signal(ppv, minor, {}, "no_key", rows=rows)
     turn = wcfi_bot.his_turn(c)
     thread = [{"from": "her" if d == "out" else "fan", "text": t, "when": "minutes before"}
               for d, t in turn[:len(turn) - len(rows)][-THREAD_LINES:] if t]
@@ -449,9 +454,9 @@ async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: d
         why = _reason(e)
         log.info("wcfi_sig unsaved account=%s fan=%s questions=%s fallback=%s", account_id, c.fan_id, ",".join(qs),
                  why)
-        return _signal(ppv, minor, {}, why, pw)
+        return _signal(ppv, minor, {}, why, pw, rows=rows)
     _mark(f, {"turn": [i for i, _ in rows], "probs": probs})
-    return _signal(ppv, minor, probs, "error:BadAnswer", pw)
+    return _signal(ppv, minor, probs, "error:BadAnswer", pw, rows=rows)
 
 
 def _p95(xs: list[int]) -> int | None:
@@ -469,7 +474,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
     pw = None if keys else "no_key"
 
     def settle(w: _Pending, why: str, probs: dict | None = None) -> None:
-        w.c.signal = _signal(w.ppv, w.minor, w.have if probs is None else probs, why, pw)
+        w.c.signal = _signal(w.ppv, w.minor, w.have if probs is None else probs, why, pw, rows=w.rows)
 
     t0 = time.monotonic()
     saved_any = await _save_unsaved(account_id, fans, t0 + DEADLINE_S)
@@ -512,7 +517,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
         rows = _turn_rows(v, True)
         turn = [i for i, _ in rows]
         if not on:
-            c.signal = _signal(ppv, minor, {}, "off")
+            c.signal = _signal(ppv, minor, {}, "off", rows=rows)
             _log_off()
             continue
         saved = fan_state(f, STATE_KEY)

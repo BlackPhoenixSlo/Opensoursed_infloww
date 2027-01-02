@@ -5,9 +5,11 @@ import { memo, useCallback, useRef, useState, type ReactNode } from "react";
 import { Briefcase, CalendarDays, CircleDollarSign, Image as ImageIcon, Languages, SkipForward } from "lucide-react";
 
 import { MP } from "@/lib/messagesPro";
+import type { FanId } from "@/lib/fanId";
 import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
 import { useHoverIntent } from "@/hooks/useHoverIntent";
 import { usePopupDismiss } from "@/hooks/usePopupDismiss";
+import { useSendInflight } from "@/hooks/useSendMessage";
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
@@ -107,7 +109,7 @@ export interface ComposerToolbarProps {
   sendBlockedReason?: string | null;
   sendLabel: string;
   sendShort?: string;
-  inflight: number;
+  fanId: FanId;
   disabled?: boolean;
   onUploadFiles: (files: File[]) => void;
   onVault: () => void;
@@ -126,7 +128,7 @@ export interface ComposerToolbarProps {
 
 export const ComposerToolbar = memo(function ComposerToolbar({
   gif, tag,
-  vaultOn, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, inflight, disabled,
+  vaultOn, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, fanId, disabled,
   onUploadFiles, onVault, onWarmVault, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa, mediaOffReason,
 }: ComposerToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -227,9 +229,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       )}
       <TranslateButton accountId={accountId} open={outboundOpen} onToggle={onToggleOutbound} />
       <div className="ml-auto self-end flex items-center gap-2">
-        {inflight > 0 && (
-          <span className={cn(MP.ours.ComposerToolbar.inflight, "text-fg-dim")}>{inflight} sending…</span>
-        )}
+        <InflightBadge accountId={accountId} fanId={fanId} />
         {onClear && (
           <button
             type="button"
@@ -318,6 +318,16 @@ export const POP_PRIMARY = cn(
   "bg-accent text-white hover:bg-accent-hover disabled:bg-bg-elev-2 disabled:text-fg-dim disabled:cursor-not-allowed",
 );
 const TURNED_OFF = "Translation is off for this Creator";
+
+const InflightBadge = memo(function InflightBadge({
+  accountId, fanId,
+}: {
+  accountId: string | null; fanId: FanId;
+}) {
+  const inflight = useSendInflight(accountId, fanId);
+  if (inflight <= 0) return null;
+  return <span className={cn(MP.ours.ComposerToolbar.inflight, "text-fg-dim")}>{inflight} sending…</span>;
+});
 
 function TranslateButton({ accountId, open, onToggle }: {
   accountId: string | null; open: boolean; onToggle?: () => void;

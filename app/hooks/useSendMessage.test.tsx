@@ -5,7 +5,7 @@ import { act, cleanup, render as renderUi, renderHook } from "@testing-library/r
 import type { ReactNode } from "react";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { learnSendOrder, scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
+import { learnSendOrder, scriptSendBlock, useSendInflight, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
 import { relay, RelayError, sendTransportOutcome, type OFChatItem, type RelayContext, type OFMessage, type VaultMedia } from "@/lib/relay";
 import { failMsg, insertOutboundEcho } from "@/lib/threadCache";
@@ -1445,6 +1445,84 @@ describe("useSendMessage chat.send timing", () => {
     expect(ev[2].meta).toMatchObject({ retry: true });
     const ops = vi.mocked(relay.post).mock.calls.map(([, , ctx]) => ctx?.opId);
     expect(ops[1]).toBe(ops[0]);
+  });
+});
+
+describe("useSendInflight", () => {
+  it("tracks inflight sends per (accountId, fanId), never re-renders other chats, counts down on failure, and sends once per call", async () => {
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    const answers = vi.mocked(relay.post).getMockImplementation()!;
+    vi.mocked(relay.post).mockImplementation((path: string) =>
+      path.endsWith("/messages")
+        ? new Promise((resolve, reject) => { pending.push({ resolve, reject }); })
+        : Promise.resolve({}));
+
+    let otherFanRenders = 0;
+    let otherAcctRenders = 0;
+    const sender = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: stubHandle() }),
+      { wrapper },
+    );
+    const sameChat = renderHook(
+      ({ accountId, fanId }: { accountId: string | null; fanId: number | null }) => useSendInflight(accountId, fanId),
+      { initialProps: { accountId: ACCT, fanId: FAN } },
+    );
+    const otherFan = renderHook(() => {
+      otherFanRenders++;
+      return useSendInflight(ACCT, OTHER);
+    });
+    const otherAcct = renderHook(() => {
+      otherAcctRenders++;
+      return useSendInflight("acct2", FAN);
+    });
+
+    otherFanRenders = 0;
+    otherAcctRenders = 0;
+    expect(sameChat.result.current).toBe(0);
+    expect(otherFan.result.current).toBe(0);
+    expect(otherAcct.result.current).toBe(0);
+
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    try {
+      await act(async () => {
+        first = sender.result.current.send({ text: "first" });
+        second = sender.result.current.send({ text: "second" });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      expect(sameChat.result.current).toBe(2);
+      expect(otherFan.result.current).toBe(0);
+      expect(otherAcct.result.current).toBe(0);
+      expect(otherFanRenders).toBe(0);
+      expect(otherAcctRenders).toBe(0);
+
+      sameChat.rerender({ accountId: ACCT, fanId: OTHER });
+      expect(sameChat.result.current).toBe(0);
+      sameChat.rerender({ accountId: ACCT, fanId: FAN });
+      expect(sameChat.result.current).toBe(2);
+
+      expect(pending).toHaveLength(2);
+      await act(async () => {
+        pending.shift()!.reject(new RelayError(400, { detail: { message: "rejected" } }));
+        await first;
+      });
+      expect(sameChat.result.current).toBe(1);
+
+      await act(async () => {
+        pending.shift()!.resolve({ id: 701, media: [] });
+        await second;
+      });
+      expect(sameChat.result.current).toBe(0);
+      expect(otherFanRenders).toBe(0);
+      expect(otherAcctRenders).toBe(0);
+      const posts = chatPosts();
+      expect(posts).toHaveLength(2);
+      expect(posts[0][2]?.opId).not.toBe(posts[1][2]?.opId);
+    } finally {
+      while (pending.length > 0) pending.shift()!.reject(new Error("cleanup"));
+      vi.mocked(relay.post).mockImplementation(answers);
+    }
   });
 });
 

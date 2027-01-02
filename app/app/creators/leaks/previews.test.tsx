@@ -51,9 +51,11 @@ import { renderWithProviders } from "@/test-utils";
 import { type Answer, asAll, CREATOR_LEAKS, drill, MERGED, NO_LEAKS, realShapeLeaks, row, serve, setup } from "./leakPageHarness";
 
 const relayGet = relay.get as unknown as Mock;
+const NOW = new Date("2026-11-28T12:00:00Z");
 let reducedMotion = true;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   reducedMotion = true;
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: reducedMotion && query.includes("prefers-reduced-motion"), media: query,
@@ -67,6 +69,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -241,7 +244,7 @@ describe("/creators/leaks Google previews", () => {
   });
 
   it("a failed thumb retries once, then reads Preview unavailable, keeps the pill and moves focus to the link", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     try {
       google();
       renderWithProviders(<Page />);
@@ -414,7 +417,7 @@ describe("/creators/leaks Google previews", () => {
 
   it("strip tiles land one by one with an N shown count", async () => {
     reducedMotion = false;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     try {
       google();
       renderWithProviders(<Page />);
@@ -639,6 +642,7 @@ describe("/creators/leaks Google previews", () => {
     const image = popImage()!;
     fireEvent.load(image);
     const reads = relayGet.mock.calls.filter(([url]) => url === path).length;
+    vi.setSystemTime(Date.now() + 1000);
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: leakKeys.strip(null) });
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -674,6 +678,7 @@ describe("/creators/leaks Google previews", () => {
     expect(within(pop).getByText("Preview unavailable")).toBeVisible();
     if (backfill) expect(slide(strip, id)).toBeNull();
     else expect(within(slide(strip, id)).getByText("Preview unavailable")).toBeVisible();
+    vi.setSystemTime(Date.now() + 1000);
     await act(() => queryClient.invalidateQueries({ queryKey: leakKeys.strip(null) }));
     await waitFor(() => expect(slide(strip, id)?.querySelector("img[src]")).toBeTruthy());
     expect(screen.getByRole("dialog")).toBe(pop);
@@ -747,11 +752,7 @@ describe("/creators/leaks first screen: what fans see", () => {
   };
   const sites = () => screen.findByRole("region", { name: "Top sites" }, { timeout: 4000 });
 
-  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") }));
-  afterEach(() => {
-    vi.useRealTimers();
-    act(() => setBlurMode("off"));
-  });
+  afterEach(() => act(() => setBlurMode("off")));
 
   it("real-shape data: number line, then Top sites above the Leak views, and no Google preview card", async () => {
     open();

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 const chatReads = vi.hoisted(() => vi.fn(() => ({ data: [] })));
 vi.mock("@/hooks/useChatMessages", () => ({ useChatMessages: chatReads }));
 vi.mock("@/hooks/useSendMessage", () => ({
-  useSendMessage: () => ({ send: vi.fn(), cancelOptimistic: vi.fn(), retry: vi.fn(), inflight: 0 }),
+  useSendMessage: () => ({ send: vi.fn(), cancelOptimistic: vi.fn(), retry: vi.fn() }),
 }));
 const relayGet = vi.hoisted(() => vi.fn(async () => ({ id: 77, name: "Ava" })));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));

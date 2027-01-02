@@ -386,7 +386,7 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
     ph, live, terminated = phases.RunPhases(), {}, None
     print(FOLDER_LINE.format(path=out))
     if load_error:
-        (out / "scenario-traceback.txt").write_text(load_error)
+        _save_traceback(out / "scenario-traceback.txt", load_error)
         _infra_first(report, f"scenario import/knobs failed: {load_error.splitlines()[-1]}")
     else:
         print(f"slop: {name} scale={args.scale} users={args.users} seed={args.seed} ui={ui} fault={fault}"
@@ -410,6 +410,7 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
                         asyncio.run(_run_stack(name, mod, out, report, rec, args, params, ui, shards, fault, ph, live))
                     except (ScenarioTimeout, RunTerminated) as e:
                         signal.alarm(0)
+                        _save_traceback(out / "stack-traceback.txt", traceback.format_exc())
                         stack = live.get("stack")
                         if stack is not None and stack.tmp.exists():
                             stack.__exit__(None, None, None)
@@ -550,7 +551,7 @@ async def _run_stack(name, mod, out, report, rec, args, params, ui, shards, faul
             except Exception as e:
                 report.infra = f"scenario crashed: {type(e).__name__}: {e}"
                 report.check("scenario ran to completion", False, error=f"{type(e).__name__}: {e}")
-                (out / "scenario-traceback.txt").write_text(traceback.format_exc())
+                _save_traceback(out / "scenario-traceback.txt", traceback.format_exc())
             finally:
                 ph.enter("teardown")
                 _client_fault_applied(report, ctx, fault)
@@ -575,9 +576,21 @@ async def _run_stack(name, mod, out, report, rec, args, params, ui, shards, faul
                 await ctx.owner.aclose()
     except (ScenarioTimeout, RunTerminated):
         raise
+    except asyncio.CancelledError:
+        _save_traceback(out / "stack-traceback.txt", traceback.format_exc())
+        raise
     except (SystemExit, Exception) as e:
+        _save_traceback(out / "stack-traceback.txt", traceback.format_exc())
         _infra_first(report, f"stack: {e}")
         report.check("stack started", False, error=str(e))
+
+
+def _save_traceback(path: Path, text: str) -> None:
+    try:
+        with path.open("a", encoding="utf-8", errors="backslashreplace") as f:
+            f.write(text + "\n")
+    except OSError as e:
+        print(f"slop: WARN {path.name} not written: {e}")
 
 
 def _infra_first(report: Report, why: str) -> None:

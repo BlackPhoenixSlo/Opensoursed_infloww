@@ -93,7 +93,6 @@ export interface ComposerProps {
   fanName?: string | null;
   onSend: (args: SendArgs & { script?: ScriptSendStep }, opts?: { quote?: QuotedReply | null }) => void | Promise<SendOutcome | undefined | void>;
   disabled?: boolean;
-  inflight?: number;
   placeholder?: string;
   canSend?: boolean;
   cannotSendReason?: string | null;
@@ -119,7 +118,7 @@ const isOutSendError = (s: OutboundSendStatus): s is Extract<OutboundSendStatus,
   s.kind === "failed" || s.kind === "too-long" || s.kind === "detect-failed";
 
 export const Composer = memo(function Composer({
-  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
+  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
@@ -1030,7 +1029,7 @@ export const Composer = memo(function Composer({
           sendBlockedReason={view.sendBlockedReason}
           sendLabel={sendLabel}
           sendShort={sendShort}
-          inflight={inflight}
+          fanId={fanId}
           disabled={disabled}
           onUploadFiles={uploads.add}
           onVault={vault}

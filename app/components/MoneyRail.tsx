@@ -34,9 +34,9 @@ export function MoneyRailRestoreButton() {
 export function MoneyRail() {
   const surface = surfaceOf(usePathname());
   const narrow = useMediaQuery(onMessagesProSurface(surface) ? BELOW_LG : PHONE);
-  const [settings, commit] = useRailSettings();
+  const [settings] = useRailSettings();
   const show = !narrow && !!settings && railVisibleOn(settings, surface);
   const panel = useLazyModule(railPanel, show);
   if (!settings || !show || !panel) return null;
-  return <panel.MoneyRailPanel surface={surface} settings={settings} onSettingsChange={commit} />;
+  return <panel.MoneyRailPanel surface={surface} settings={settings} />;
 }

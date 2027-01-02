@@ -155,7 +155,7 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     expect(q.get("fit")).toBe("cover");
   });
 
-  it("applyPosts keeps main post media at thumbWidth(480) while shrinking blurred media-bg to thumbWidth(48) cover", () => {
+  it("applyPosts gives a post photo and its blurred copy one URL at thumbWidth(480)", () => {
     const doc = loadPage("profile/index");
     applyPosts(
       doc,
@@ -165,8 +165,6 @@ describe("OF mirror media/data/stats/profile/story proxyImage width params", () 
     const main = doc.querySelector<HTMLImageElement>("[data-oi-post='77'] .post_media img.b-post__media__img");
     const bg = doc.querySelector<HTMLImageElement>("[data-oi-post='77'] .post_media .b-post__media-bg img");
     expect(imgParams(main?.getAttribute("src") ?? null).get("w")).toBe(String(thumbWidth(480)));
-    const bgQ = imgParams(bg?.getAttribute("src") ?? null);
-    expect(bgQ.get("w")).toBe(String(thumbWidth(48)));
-    expect(bgQ.get("fit")).toBe("cover");
+    expect(bg?.getAttribute("src")).toBe(main?.getAttribute("src"));
   });
 });

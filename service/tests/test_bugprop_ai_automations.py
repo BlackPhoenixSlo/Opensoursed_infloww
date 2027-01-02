@@ -213,7 +213,7 @@ def case_1ee6a021e2_wcfi_signals_stop_due_and_thresholded():
         due = wcfi_signals._due_set(ppv, minor=True)
         assert wcfi_signals.STOP in due
         probs = {wcfi_signals.STOP: {"true": p_stop}}
-        sig = wcfi_signals._signal(ppv, True, probs, "ok")
+        sig = wcfi_signals._signal(ppv, True, probs, "ok", rows=[])
         assert sig.stop is (p_stop >= wcfi_signals.THRESHOLDS[wcfi_signals.STOP_BAR])
 
     prop()

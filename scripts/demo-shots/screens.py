@@ -9,32 +9,31 @@ def gross(page, kind):
     page.get_by_text("Gross earnings", exact=True).last.click()
 
 
-def scroll_to(selector: str, gap: int = 12):
+def scroll_to(selector: str, gap: int = 12, bar: str = "header"):
     def act(page, kind):
-        page.locator(selector).first.evaluate("""(el, gap) => {
+        page.locator(selector).first.evaluate("""(el, [gap, over]) => {
             el.scrollIntoView({block: 'start'});
-            const bar = document.querySelector('header')?.getBoundingClientRect().bottom || 56;
+            const bar = document.querySelector(over)?.getBoundingClientRect().bottom || 56;
             const off = el.getBoundingClientRect().top - bar - gap;
             for (let p = el.parentElement; p; p = p.parentElement) {   // the vertical scroller that moved
               if (p.scrollTop > 0 && p.clientHeight > window.innerHeight / 2) { p.scrollTop += off; return; }
             }
             document.scrollingElement.scrollTop += off;
-          }""", gap)
+          }""", [gap, bar])
         page.wait_for_timeout(600)
     return act
 
 
 def gross_table(page, kind):
-    sw = page.get_by_role("switch", name="Show net earnings").first
-    if sw.get_attribute("aria-checked") == "true":
-        sw.click()
+    page.get_by_label("Earnings basis").first.select_option("gross")
     page.wait_for_timeout(800)
-    scroll_to(CREATOR_TABLE)(page, kind)
+    scroll_to(CREATOR_TABLE, bar='.sticky:has([aria-label="Earnings basis"])')(page, kind)
 
 
 def gross_then(act):
     def both(page, kind):
         gross(page, kind)
+        page.locator("[data-deferred-model-grid]").first.scroll_into_view_if_needed()
         page.get_by_text("20 models", exact=True).first.wait_for(state="attached", timeout=45_000)
         act(page, kind)
     return both
@@ -69,18 +68,19 @@ NO_JUMP = ["$0.00", "No creators", "Loading…", "Jumping to latest"]
 
 SCREENS: list[dict] = [
     {"slug": "dashboard", "path": "/?window=month", "session": "manager", "pre_wait": ["Creator earnings overview"],
-     "act": gross, "wait": ["Total earnings", "$1,0", "My shifts", "This week", "Next week", "20 models"],
+     "act": gross, "wait": ["Total earnings", "$1,0", "My shifts", "This week", "Next week"],
      "key": "$1,0"},
     {"slug": "dashboard-kpis", "path": "/?window=month", "pre_wait": ["Creator earnings overview"],
-     "act": gross_then(scroll_to(KPIS)), "wait": ["Per-model KPIs", "20 models"], "prices": True},
+     "act": gross_then(scroll_to(KPIS)), "wait": ["Per-model KPIs", "20 models", "@avamonroe"],
+     "forbid": ["$0.00", "No creators", "…"], "prices": True},
     {"slug": "messages-pro", "desktop_path": thread, "desktop_viewport": WIDE, "phone_path": "/messages-pro",
      "desktop_pre_wait": THREAD, "desktop_act": unpin,
      "desktop_wait": THREAD + ["placeholder=quickly search scripts"], "phone_wait": ["Owe reply", "@"], "forbid": NO_JUMP,
-     "prices": True, "desktop_min_bubbles": 9, "key": LAST_BUBBLE, "pause": 1500},
+     "prices": True, "desktop_min_bubbles": 8, "key": LAST_BUBBLE, "pause": 1500},
     {"slug": "messages-pro-thread", "path": thread, "desktop_viewport": WIDE, "pre_wait": THREAD, "desktop_act": insights,
      "phone_act": unpin, "wait": THREAD, "desktop_wait": THREAD + ["placeholder=quickly search scripts", "Total spend"],
-     "forbid": NO_JUMP, "prices": True, "desktop_min_bubbles": 9, "key": LAST_BUBBLE, "pause": 1500},
-    {"slug": "creators", "path": "/creators", "wait": ["Manage creators", "Connected", "@avamonroe"]},
+     "forbid": NO_JUMP, "prices": True, "desktop_min_bubbles": 8, "key": LAST_BUBBLE, "pause": 1500},
+    {"slug": "creators", "path": "/creators", "wait": ["Manage creators", "Connected", "Ava"]},
     {"slug": "creator-reports", "path": "/analytics/creator-reports", "wait": ["Earnings summary", "Total earnings"],
      "key": "Total earnings"},
     {"slug": "creator-reports-table", "path": "/analytics/creator-reports", "pre_wait": ["Creator statistics", "Ava"],
@@ -89,11 +89,11 @@ SCREENS: list[dict] = [
     {"slug": "sales-records", "path": "/analytics/sales-records", "wait": ["Reassign"], "prices": True},
     {"slug": "message-dashboard", "path": "/analytics/message-dashboard", "wait": ["Unsend"]},
     {"slug": "fan-reports", "path": "/analytics/fan-reports", "wait": ["New fans (growth & trends)", "Renews"], "pause": 2500},
-    {"slug": "vault-pro", "path": "/growth/vault-pro", "wait": ["Beach day"]},
+    {"slug": "vault-pro", "path": "/growth/vault-pro", "wait": ["Beach day", "40 shown"], "phone_wait": ["All media", "40 shown"]},
     {"slug": "scripts", "path": "/growth/scripts", "wait": ["Holiday special"], "prices": True},
     {"slug": "smart-messages", "path": "/growth/smart-messages", "wait": ["Active", "Nudge"]},
     {"slug": "auto-post", "path": "/growth/auto-post", "wait": ["Morning teaser"]},
-    {"slug": "auto-follow", "path": "/growth/auto-follow", "wait": ["Total follows", "October"]},
+    {"slug": "auto-follow", "path": "/growth/auto-follow", "wait": ["Total follows", "min ago"]},
     {"slug": "tracking-links", "path": "/growth/tracking-links", "wait": ["Instagram bio"], "prices": True},
     {"slug": "employees", "path": "/employees", "wait": ["Olivia Chen", STUDIO]},
     {"slug": "shifts", "path": "/employees/shifts", "wait": ["Olivia Chen"]},

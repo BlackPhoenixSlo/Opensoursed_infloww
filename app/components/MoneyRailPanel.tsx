@@ -19,11 +19,9 @@ import { distinctPayers, payerIdOf, useMoneyRailFeed } from "./useMoneyRailFeed"
 export function MoneyRailPanel({
   surface,
   settings,
-  onSettingsChange,
 }: {
   surface: Surface;
   settings: RailSettings;
-  onSettingsChange: (next: RailSettings) => void;
 }) {
   const activeAccounts = useActiveAccounts();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -170,7 +168,6 @@ export function MoneyRailPanel({
           <SettingsPanel
             settings={settings}
             accounts={activeAccounts}
-            onChange={onSettingsChange}
             maxHeight={settingsMaxH}
           />
         )}

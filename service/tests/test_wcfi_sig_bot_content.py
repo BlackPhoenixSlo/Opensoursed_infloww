@@ -152,6 +152,36 @@ async def case_content_yes_closes_early_and_offers():
     assert c.offer is None, c.offer
 
 
+async def case_content_yes_is_vetoed_by_an_off_platform_line():
+    for text in ("send me ur snap", "can i see you tonight"):
+        f, c = _new(), _first(text)
+        assert _said(await _one(f, c, Jev(content=.95))) == (False, False, None), text
+        assert wcfi_signals.content_at(c) is None and _snap(c, f).early_n is None, text
+        f, c = _open(), _cand(text)
+        await _one(f, c, Jev(content=.95))
+        await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
+        assert c.offer is None, (text, c.offer)
+        with patch.object(wcfi_signals, "_ask", Jev(content=.95)):
+            s = await wcfi_signals.ask_unsaved("x", _first(text), _new(), S, keys=True, now=NOW, paid=False)
+        assert _said(s) == (False, False, None), (text, s)
+    f, jev = _new(), Jev(content=.95)
+    for _ in range(2):
+        s = await _one(f, _first("send me ur snap"), jev)
+        assert _said(s) == (False, False, None) and len(jev.calls) == 1, (s, jev.calls)
+        assert fan_state(f, KEY)["probs"][CONTENT]["true"] == .95
+    f, c = _new(), _first("let me see those tits")
+    assert _said(await _one(f, c, Jev(content=.95))) == (False, True, None)
+    assert wcfi_signals.content_at(c) == 1
+    f, c = _open(), _cand("let me see those tits")
+    await _one(f, c, Jev(content=.95))
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
+    assert c.offer is not None and c.offer.trigger == "content", c.offer
+    with patch.object(wcfi_signals, "_ask", Jev(content=.95)):
+        s = await wcfi_signals.ask_unsaved("x", _first("let me see those tits"), _new(), S, keys=True, now=NOW,
+                                           paid=False)
+    assert _said(s) == (False, True, None), s
+
+
 async def case_jev_none_no_bot_or_content_trigger():
     exits = [
         ("timeout", {}, {}, Jev(bot=.9, content=.9, error="read timed out")),

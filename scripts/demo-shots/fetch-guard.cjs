@@ -7,6 +7,8 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const log = (via, target) => {
   try { fs.appendFileSync(LOG, JSON.stringify({ process: "next", via, target, refused: true }) + "\n"); } catch {}
 };
+// The layout inlines /auth/me, rosters and chats from the relay into the HTML, past the browser's fixtures; refused, the page fetches them itself.
+const NO_INLINE = process.env.DEMO_SHOTS_NO_INLINE && process.env.RELAY_URL ? new URL(process.env.RELAY_URL).origin : null;
 const realFetch = globalThis.fetch;
 if (realFetch) {
   globalThis.fetch = function guardedFetch(input, init) {
@@ -16,6 +18,7 @@ if (realFetch) {
       log("fetch", url.origin + url.pathname);
       return Promise.reject(new TypeError("demo-shots: off-host fetch refused: " + url.origin));
     }
+    if (url && url.origin === NO_INLINE) return Promise.reject(new TypeError("demo-shots: inline boot off"));
     return realFetch.call(this, input, init);
   };
 }

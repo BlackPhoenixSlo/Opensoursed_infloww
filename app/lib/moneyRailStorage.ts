@@ -86,7 +86,8 @@ const stored = createStoredValue<RailSettings | null>(SETTINGS_KEY, SETTINGS_EVE
 
 export const readSettings = () => stored.read() ?? DEFAULT_SETTINGS;
 export const { set: writeSettings, use: useRailSettings } = stored;
-export const setRailOn = (surface: Surface, on: boolean) => stored.update((cur) => withRailOn(cur ?? DEFAULT_SETTINGS, surface, on));
+export const updateSettings = (fn: (cur: RailSettings) => RailSettings) => stored.update((cur) => fn(cur ?? DEFAULT_SETTINGS));
+export const setRailOn = (surface: Surface, on: boolean) => updateSettings((cur) => withRailOn(cur, surface, on));
 
 export function resolveRailAccounts(
   settings: RailSettings,

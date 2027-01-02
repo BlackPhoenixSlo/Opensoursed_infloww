@@ -264,8 +264,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                  ["early close", f"he asks for a pic/video from message "
                                                  f"{wcfi_early.window_start(cfg.max_fan_messages, s)} on "
                                                  f"(Jev wants_content on his new messages, p(true) ≥ "
-                                                 f"{ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}, checked first; no TypeSafe "
-                                                 "key, error, timeout or WCFI_JEV_SIGNALS=0: off that turn)",
+                                                 f"{ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}, checked first; an off-platform "
+                                                 "line in them (contact, app, meetup) = no; no TypeSafe key, error, "
+                                                 "timeout or WCFI_JEV_SIGNALS=0: off that turn)",
                                   f"tease {s.early_tease_turns} turn(s), then the closing PPV (reason early_ask)"],
                                  ["gathered", "no question line left after the extract", "closing PPV, then graduate"],
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
@@ -327,8 +328,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 "(the real % the discount PPV will give; it never costs more than that quote); needs the "
                                 "pic screening keys; he buys before it lands: not sent; the first line lands: counts as "
                                 "the ask"],
-                               ["he asks for more content after the PPV (\"send me more\", \"i want it\", \"show me "
-                                f"more\"; Jev wants_content, p(true) ≥ {ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}; no TypeSafe "
+                               ["he asks for more content after the PPV (\"send me more\", \"send me more pics\", \"show me "
+                                f"more\"; Jev wants_content, p(true) ≥ {ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}; an off-platform "
+                                "line in the same new messages (contact, app, meetup) = no; no TypeSafe "
                                 "key, error, timeout or WCFI_JEV_SIGNALS=0: off), "
                                 "same conditions as the haggle offer, no "
                                 "haggle that turn (a haggle wins)",

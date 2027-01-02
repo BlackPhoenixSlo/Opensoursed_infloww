@@ -83,8 +83,7 @@ function postRows(doc: Document, tpl: Element, posts: MirrorPost[], img: MirrorI
     }
     const still = stillUrl(visibleMedia(p)[0]);
     if (still) {
-      for (const pic of el.querySelectorAll(".post_media img.b-post__media__img")) pic.setAttribute("src", img(still, 480));
-      for (const pic of el.querySelectorAll(".post_media .b-post__media-bg img")) pic.setAttribute("src", img(still, 48, "cover"));
+      for (const pic of el.querySelectorAll(".post_media img.b-post__media__img, .post_media .b-post__media-bg img")) pic.setAttribute("src", img(still, 480));
       el.querySelector(".post_media__loading")?.remove();
     } else {
       el.querySelector(".post_media")?.remove();

@@ -22,6 +22,7 @@ module is present.
 """
 from __future__ import annotations
 
+import functools
 import importlib
 import itertools
 from dataclasses import dataclass
@@ -35,10 +36,10 @@ def _transcoder_drops_1_in_10() -> None:
     real = event_transcoder.transcode
     n = itertools.count(1)
 
-    async def lossy(event):
+    async def lossy(event, *a, **k):
         if isinstance(event, dict) and "api2_chat_message" in event and next(n) % 10 == 0:
             return None
-        return await real(event)
+        return await real(event, *a, **k)
 
     event_transcoder.transcode = lossy
 
@@ -53,7 +54,7 @@ def _sse_fanout_reorders_within_thread() -> None:
 
     import events
     real = events.broadcast
-    held: dict[tuple, dict] = {}
+    held: dict[tuple, Callable] = {}
     n = itertools.count(1)
 
     def thread_of(event) -> tuple | None:
@@ -64,22 +65,22 @@ def _sse_fanout_reorders_within_thread() -> None:
 
     def flush(key) -> None:
         if key in held:
-            asyncio.ensure_future(real(held.pop(key)))
+            asyncio.ensure_future(held.pop(key)())
 
-    async def reordering(event):
+    async def reordering(event, *a, **k):
         key = thread_of(event)
         if key is None:
-            return await real(event)
+            return await real(event, *a, **k)
         if key in held:
             first = held.pop(key)
-            delivered = await real(event)
-            await real(first)
+            delivered = await real(event, *a, **k)
+            await first()
             return delivered
         if next(n) % 5 == 0:
-            held[key] = event
+            held[key] = functools.partial(real, event, *a, **k)
             asyncio.get_running_loop().call_later(3.0, flush, key)
             return 1
-        return await real(event)
+        return await real(event, *a, **k)
 
     events.broadcast = reordering
 
@@ -477,11 +478,14 @@ def _session_dead_claim_not_atomic() -> None:
     import account_health
     from account_health import AccountHealth, _announce, get_session
 
-    async def mark_session_dead(account_id: str, reason: str) -> bool:
+    async def mark_session_dead(account_id: str, reason: str, *, current: Callable[[], bool] | None = None) -> bool:
+        current = current or (lambda: True)
         now = datetime.utcnow()
         async with get_session() as s:
             row = (await s.execute(select(AccountHealth).where(AccountHealth.account_id == account_id)
                                    )).scalar_one_or_none()
+            if not current():
+                return False
             newly = row is None or row.session_dead_at is None
             if row is None:
                 s.add(AccountHealth(account_id=account_id, session_dead_at=now, session_dead_reason=reason))
@@ -489,7 +493,7 @@ def _session_dead_claim_not_atomic() -> None:
                 row.session_dead_at, row.session_dead_reason, row.last_probe_at = now, reason, None
             if newly:
                 _announce(s, "session_dead", account_id, dead=True, reason=reason)
-        if newly:
+        if newly and current():
             from notifications_api import notify_session_dead
             await notify_session_dead(account_id, reason, now)
         return newly
@@ -1047,9 +1051,9 @@ def _of_counter_drops_errors() -> None:
     import of_call_counter
     real = of_call_counter.record
 
-    def only_ok(account_id, method, url, status):
+    def only_ok(account_id, method, url, status, **kw):
         if isinstance(status, int) and 200 <= status < 300:
-            real(account_id, method, url, status)
+            real(account_id, method, url, status, **kw)
 
     of_call_counter.record = only_ok
 

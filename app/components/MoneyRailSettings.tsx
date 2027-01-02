@@ -5,8 +5,9 @@ import {
   BIG_ROW_CHOICES,
   SMALL_ROW_CHOICES,
   SURFACE_VALUES,
-  parseSurfaces,
   railVisibleOn,
+  setRailOn,
+  updateSettings,
   type RailSettings,
   type Surface,
 } from "@/lib/moneyRailStorage";
@@ -23,38 +24,24 @@ const SURFACE_CHOICES = SURFACE_VALUES.map((key) => ({ key, label: SURFACE_LABEL
 export function SettingsPanel({
   settings,
   accounts,
-  onChange,
   maxHeight,
 }: {
   settings: RailSettings;
   accounts: readonly { id: string; nickname?: string | null }[];
-  onChange: (s: RailSettings) => void;
   maxHeight?: number;
 }) {
   const picked = settings.accounts;
   const isOn = (id: string) => (picked ? picked.includes(id) : true);
 
-  const toggleAccount = (id: string) => {
-    const current = picked ?? accounts.map((a) => a.id);
-    const next = current.includes(id)
-      ? current.filter((x) => x !== id)
-      : [...current, id];
+  const toggleAccount = (id: string, on: boolean) => updateSettings((cur) => {
+    const all = accounts.map((a) => a.id);
+    const rest = (cur.accounts ?? all).filter((x) => x !== id);
+    const next = on ? [...rest, id] : rest;
     // Unticking the last model would blank the rail forever: read as back to all.
-    if (next.length === 0 || next.length === accounts.length) {
-      onChange({ ...settings, accounts: null });
-      return;
-    }
-    onChange({ ...settings, accounts: next });
-  };
+    return { ...cur, accounts: next.length === 0 || all.every((x) => next.includes(x)) ? null : next };
+  });
 
   const surfaceOn = (s: Surface) => railVisibleOn(settings, s);
-  const toggleSurface = (s: Surface) => {
-    const current = settings.surfaces ?? SURFACE_CHOICES.map((c) => c.key);
-    const next = current.includes(s)
-      ? current.filter((x) => x !== s)
-      : [...current, s];
-    onChange({ ...settings, surfaces: parseSurfaces(next) });
-  };
 
   return (
     <div
@@ -81,7 +68,7 @@ export function SettingsPanel({
                 <input
                   type="checkbox"
                   checked={checked}
-                  onChange={() => toggleSurface(s.key)}
+                  onChange={() => setRailOn(s.key, !checked)}
                   className="accent-accent size-3"
                 />
                 <span>{s.label}</span>
@@ -101,7 +88,10 @@ export function SettingsPanel({
           <select
             id="rail-small"
             value={settings.smallRows}
-            onChange={(e) => onChange({ ...settings, smallRows: Number(e.target.value) })}
+            onChange={(e) => {
+              const smallRows = Number(e.target.value);
+              updateSettings((cur) => ({ ...cur, smallRows }));
+            }}
             className="h-7 rounded-[6px] border border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-pane,var(--color-bg))] px-2 text-[11.5px] text-fg outline-none hover:border-accent focus:border-accent transition-colors"
           >
             {SMALL_ROW_CHOICES.map((n) => (
@@ -115,7 +105,10 @@ export function SettingsPanel({
           <select
             id="rail-big"
             value={settings.bigRows}
-            onChange={(e) => onChange({ ...settings, bigRows: Number(e.target.value) })}
+            onChange={(e) => {
+              const bigRows = Number(e.target.value);
+              updateSettings((cur) => ({ ...cur, bigRows }));
+            }}
             className="h-7 rounded-[6px] border border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-pane,var(--color-bg))] px-2 text-[11.5px] text-fg outline-none hover:border-accent focus:border-accent transition-colors"
           >
             {BIG_ROW_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
@@ -144,7 +137,7 @@ export function SettingsPanel({
                 <input
                   type="checkbox"
                   checked={on}
-                  onChange={() => toggleAccount(a.id)}
+                  onChange={() => toggleAccount(a.id, !on)}
                   className="accent-accent size-3 shrink-0"
                 />
                 <span className="truncate">{a.nickname || a.id}</span>

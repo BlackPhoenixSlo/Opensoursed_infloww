@@ -11,7 +11,7 @@ _BOT = re.compile(rf"\b(?:(?:are|r)\s+)?(?:you|u|ya|ur|youre|you'?re|this|talkin
                   rf"\s+{_ENT}(?=\s*(?:$|[?!.,)]|or\b|lol\b))|^\s*(?:an?\s+)?(?:bots?|ai|chat ?gpt)\s*\?+\s*$", re.I | re.M)
 _CONTENT = re.compile(r"(?<!don't )(?<!dont )\bsend\s+(?:me\s+)?(?:(?:a|some|ur|your|more)\s+)?(?:\w+\s+)?"
                       r"(?:pics?|nudes?|vids?|videos?|photos?)\b|\b(?:show\s+me|can\s+i\s+see|let\s+me\s+see)\b|"
-                      r"(?<!don't )(?<!dont )\bsend\s+me\s+more(?:\s+pls)?\s*$|\bi\s+(?:really\s+)?want\s+it\b(?!\s+to)",
+                      r"(?<!don't )(?<!dont )\bsend\s+me\s+more(?:\s+pls)?\s*$",
                       re.I | re.M)
 _STOP = re.compile(r"\bstop (?:messaging|texting)\b|\bleave me alone\b", re.I)
 _FORBIDS = re.compile(r"never (?:admit|reveal|say)|don'?t ever say|not a chatbot|never something you admit|"

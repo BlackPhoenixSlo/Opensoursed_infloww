@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
@@ -55,6 +55,29 @@ let nextPlaceholderId = -1_000_000_000;
 const PREV_WAIT_MS = 3_000;
 interface ChatPost { opId: string; afterOp?: string; ready: Promise<void>; quietWait?: Promise<void>; dispatched: Promise<void>; done: Promise<void> }
 const chatPosts = new Map<string, ChatPost[]>();
+const chatPostListeners = new Set<() => void>();
+
+function chatPostKey(accountId: string, fanId: FanId): string {
+  return JSON.stringify([accountId, String(fanId)]);
+}
+
+function subscribeChatPosts(listener: () => void): () => void {
+  chatPostListeners.add(listener);
+  return () => { chatPostListeners.delete(listener); };
+}
+
+function notifyChatPosts(): void {
+  chatPostListeners.forEach((listener) => listener());
+}
+
+export function useSendInflight(accountId: string | null | undefined, fanId: FanId | null | undefined): number {
+  const key = accountId && fanId != null ? chatPostKey(accountId, fanId) : null;
+  return useSyncExternalStore(
+    subscribeChatPosts,
+    () => (key ? chatPosts.get(key)?.length ?? 0 : 0),
+    () => 0,
+  );
+}
 const orderedAccounts = new Map<string, boolean>();
 let identityGen = 0;
 registerIdentityReset(() => { identityGen++; });
@@ -196,7 +219,6 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const { current: currentEmployee } = useEmployee();
   const employeeId = currentEmployee?.id ?? null;
 
-  const [inflight, setInflight] = useState(0);
   const roster = useRosterRef();
 
   const report = useCallback((ending: Promise<SendSettled | undefined>) => {
@@ -211,8 +233,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       tempId: number, body: SendMessageBody, entry: StashEntry, capturedAccountId: string, capturedFanId: FanId,
       perf: SendPerf, initiallyQueued = false,
     ): Promise<SendFailure | null> => {
-      setInflight((n) => n + 1);
-      const key = JSON.stringify([capturedAccountId, String(capturedFanId)]);
+      const key = chatPostKey(capturedAccountId, capturedFanId);
       const line = chatPosts.get(key) ?? [];
       chatPosts.set(key, line);
       const previous = line.at(-1);
@@ -224,6 +245,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       const done = new Promise<void>((resolve) => { finish = resolve; });
       const mine: ChatPost = { opId: entry.opId, ready, dispatched, done };
       line.push(mine);
+      notifyChatPosts();
       let capTimer: ReturnType<typeof setTimeout> | undefined;
       let late = false;
       let queued = initiallyQueued;
@@ -385,9 +407,10 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         markReady();
         dispatch();
         finish();
-        line.splice(line.indexOf(mine), 1);
+        const idx = line.indexOf(mine);
+        if (idx >= 0) line.splice(idx, 1);
         if (line.length === 0 && chatPosts.get(key) === line) chatPosts.delete(key);
-        setInflight((n) => n - 1);
+        notifyChatPosts();
       }
     },
     [dropLocal, failLocal, reconcileLocal, qc, employeeId, roster],
@@ -642,7 +665,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     [dropLocal],
   );
 
-  return { send, retry, cancelOptimistic, inflight };
+  return { send, retry, cancelOptimistic };
 }
 
 function recordVaultSends(

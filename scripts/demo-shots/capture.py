@@ -10,7 +10,7 @@ import sys
 import time
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -157,6 +157,9 @@ class Router:
                 and (RELAY_WRITES.fullmatch(f"{request.method} {p}")
                      or account in self.send_accounts and RELAY_SENDS.fullmatch(f"{request.method} {p}"))):
             return route.continue_()
+        # An empty bundle sends the app to the single reads, which the fixtures answer.
+        if p.startswith("/admin/screens/") and not self.relay_accounts:
+            return route.fulfill(status=200, content_type="application/json", body='{"answers": []}')
         body = self.fx.answer(request.method, p, q, account)
         if self.relay_accounts and p == "/health" and q.get("all_accounts"):
             live = [r for r in route.fetch().json().get("accounts", []) if r.get("account_id") in self.relay_accounts]
@@ -171,6 +174,10 @@ class Router:
             real = (res.json() or {}).get("rules", []) if res.ok else []
             kinds = {r.get("kind") for r in real}
             body = {"rules": real + [r for r in body["rules"] if r["kind"] not in kinds]}
+        if p == "/admin/stats/per-model" and request.method == "GET" and not self.relay_accounts and q.pop("cards", None):
+            # Without the stored snapshot each card reads its fan counts and avatar itself, from the fixtures.
+            self._answered(request, p, None, None, True)
+            return route.continue_(url=u._replace(query=urlencode(q, doseq=True)).geturl())
         if p == "/admin/accounts/roster-counts" and request.method == "GET" and isinstance(body, dict):
             res = route.fetch()
             body = self.fx.with_watch(body, res.json() if res.ok else {})
@@ -192,7 +199,7 @@ class Router:
 
 
 def new_context(browser, router: Router, viewport: dict, state: dict | None, now):
-    scale = 2 if viewport["width"] <= DESKTOP["width"] else 2 * DESKTOP["width"] / viewport["width"]
+    scale = 3 if viewport == PHONE else 2 * DESKTOP["width"] / max(viewport["width"], DESKTOP["width"])
     ctx = browser.new_context(viewport=viewport, device_scale_factor=scale, service_workers="block",
                               storage_state=state, timezone_id="UTC", locale="en-US", color_scheme="light")
     ctx.clock.install(time=now)
@@ -453,7 +460,8 @@ def encode(slug: str, desktop: Path | None, phone: Path | None) -> list[Path]:
             webp(desktop, OUT / name, size)
             out.append(OUT / name)
     if phone:
-        for name, size in ((f"{slug}-phone.webp", "390x844"), (f"{slug}-phone-780.webp", "780x1688")):
+        for name, size in ((f"{slug}-phone.webp", "390x844"), (f"{slug}-phone-780.webp", "780x1688"),
+                           (f"{slug}-phone-1170.webp", "1170x2532")):
             webp(phone, OUT / name, size)
             out.append(OUT / name)
     if desktop and phone:

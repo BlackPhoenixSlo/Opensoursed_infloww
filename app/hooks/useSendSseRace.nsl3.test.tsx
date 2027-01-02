@@ -313,7 +313,7 @@ describe("NSL3 SSE-before-HTTP-ack & poll-race reconciliation guards", () => {
       });
       await out?.settled;
     });
-    expect(ids(result.current.chat.data)).toEqual([9001]);
+    await waitFor(() => expect(ids(result.current.chat.data)).toEqual([9001]));
 
     ready = true;
     for (let i = 0; i < 4; i++) await act(async () => { await result.current.chat.refetch(); });

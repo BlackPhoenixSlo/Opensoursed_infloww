@@ -780,7 +780,7 @@ async def case_a_bought_ppv_and_a_content_payer_read_as_paid():
     assert "OUT  scheduled_send  $45.00  PURCHASED" in user, user
     assert "CONTENT payer: YES" in user, user
     assert "1 x ppv_message $45.00" in user, user
-    assert "- welcome_sent: 2026-" in user, user
+    assert f"- welcome_sent: {t0:%Y-%m-%d}" in user, user
     assert "followup_state: phase sent, cycle 2, completed=False" in user, user
     assert "muted-creator hard skip: YES" in user, user
     assert "AI standing" not in user, user

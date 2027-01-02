@@ -6,7 +6,8 @@ import { clearChatDrafts, readChatDraft } from "@/lib/chatDrafts";
 
 const sendMock = vi.fn(async () => ({ ok: true }));
 vi.mock("@/hooks/useSendMessage", () => ({
-  useSendMessage: () => ({ send: sendMock, inflight: 0 }),
+  useSendMessage: () => ({ send: sendMock }),
+  useSendInflight: () => 0,
 }));
 vi.mock("@/hooks/useChatMessages", () => ({
   useChatMessages: () => ({ data: [], isLoading: false, isError: false, error: null, refresh: vi.fn() }),

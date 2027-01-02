@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const counts = vi.hoisted(() => ({ fanDrawer: 0, header: 0, messageList: 0 }));
+const counts = vi.hoisted(() => ({ fanDrawer: 0, header: 0, messageList: 0, composer: 0, toolbar: 0 }));
 
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
@@ -48,6 +48,26 @@ vi.mock("./MessageList", async (orig) => {
     return <actual.MessageList {...props} />;
   });
   return { ...actual, MessageList: Wrapped };
+});
+vi.mock("./Composer", async (orig) => {
+  const actual = await orig<typeof import("./Composer")>();
+  const { memo } = await import("react");
+  const Inner = (actual.Composer as unknown as { type: (props: React.ComponentProps<typeof actual.Composer>) => React.ReactNode }).type;
+  const Wrapped = memo(function CountedComposer(props: React.ComponentProps<typeof actual.Composer>) {
+    counts.composer++;
+    return Inner(props);
+  });
+  return { ...actual, Composer: Wrapped };
+});
+vi.mock("./ComposerToolbar", async (orig) => {
+  const actual = await orig<typeof import("./ComposerToolbar")>();
+  const { memo } = await import("react");
+  const Inner = (actual.ComposerToolbar as unknown as { type: (props: React.ComponentProps<typeof actual.ComposerToolbar>) => React.ReactNode }).type;
+  const Wrapped = memo(function CountedComposerToolbar(props: React.ComponentProps<typeof actual.ComposerToolbar>) {
+    counts.toolbar++;
+    return Inner(props);
+  });
+  return { ...actual, ComposerToolbar: Wrapped };
 });
 vi.mock("@/contexts/UserContext", async (orig) => {
   const actual = await orig<typeof import("@/contexts/UserContext")>();
@@ -96,6 +116,8 @@ beforeEach(() => {
   counts.fanDrawer = 0;
   counts.header = 0;
   counts.messageList = 0;
+  counts.composer = 0;
+  counts.toolbar = 0;
   routeRelayExact("/admin/accounts", () => ({ accounts: [{ id: ACCT, platform: "onlyfans" }] }));
   routeRelay(`/api/of/v2/chats/${FAN}/messages`, () => ({
     list: [
@@ -172,6 +194,139 @@ describe("NKP guard: ChatSurface send/switch render and layout isolation", () =>
 
     expect(counts.fanDrawer).toBe(0);
     expect(counts.header).toBe(0);
+  });
+
+  it("inflight send count updates only the leaf badge: send settle does not re-render Composer or ComposerToolbar", async () => {
+    let resolveSend: ((v: unknown) => void) | null = null;
+    let nextId = 999;
+    relayPost.mockImplementation((path: string) =>
+      path === `/api/of/v2/chats/${FAN}/messages`
+        ? new Promise((r) => { resolveSend = r; })
+        : Promise.resolve({}));
+
+    const qc = makeTestQueryClient();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ChatSurface key={`${ACCT}:${FAN}`} accountId={ACCT} fanId={FAN} chat={CHAT} insightsOpenAtStart={false} />,
+      qc,
+    );
+    await screen.findByText("hello");
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    const ta = screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts');
+    const measureSend = async (text: string) => {
+      await user.type(ta, text);
+      await user.keyboard("{Enter}");
+      await screen.findByText("1 sending…");
+
+      counts.composer = 0;
+      counts.toolbar = 0;
+      await act(async () => {
+        resolveSend?.({ id: nextId++, text, fromUser: { id: Number(ACCT), name: "Creator" }, createdAt: new Date().toISOString(), media: [] });
+        resolveSend = null;
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(screen.queryByText(/sending…/)).toBeNull();
+      return { composer: counts.composer, toolbar: counts.toolbar };
+    };
+
+    try {
+      const first = await measureSend("first");
+      const second = await measureSend("second");
+
+      expect({ first, second }).toEqual({
+        first: { composer: 0, toolbar: 0 },
+        second: { composer: 0, toolbar: 0 },
+      });
+    } finally {
+      if (resolveSend) {
+        await act(async () => {
+          resolveSend?.({ id: nextId++, text: "cleanup", fromUser: { id: Number(ACCT), name: "Creator" }, createdAt: new Date().toISOString(), media: [] });
+          resolveSend = null;
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      }
+    }
+  });
+
+  it("inflight badge stays scoped per chat, counts concurrent sends, survives fan switch, and clears on error", async () => {
+    const FAN2 = 200000002;
+    const CHAT2 = {
+      __accountId: ACCT,
+      withUser: { id: FAN2, name: "Fan Two", username: "fantwo", avatar: null },
+      hasUnread: false, unreadMessagesCount: 0, isOnline: false,
+      canSendMessage: true, canNotSendReason: null,
+    } as unknown as OFChatItem;
+    routeRelay(`/api/of/v2/chats/${FAN2}/messages`, () => ({
+      list: [{ id: 201, text: "hey two", fromUser: { id: FAN2, name: "Fan Two" }, createdAt: "2026-12-10T10:00:00Z", media: [] }],
+      hasMore: false,
+    }));
+
+    let cleaning = false;
+    let msgPosts = 0;
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    relayPost.mockImplementation((path: string) => {
+      if (path === `/api/of/v2/chats/${FAN}/messages`) {
+        if (cleaning) return Promise.reject(new Error("cleanup"));
+        msgPosts++;
+        return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+      }
+      return Promise.resolve({});
+    });
+
+    const qc = makeTestQueryClient();
+    const user = userEvent.setup();
+    const view = renderWithProviders(
+      <ChatSurface key={`${ACCT}:${FAN}`} accountId={ACCT} fanId={FAN} chat={CHAT} insightsOpenAtStart={false} />,
+      qc,
+    );
+    await screen.findByText("hello");
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    try {
+      const ta = screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts');
+      await user.type(ta, "one{Enter}");
+      await screen.findByText("1 sending…");
+
+      await user.type(ta, "two{Enter}");
+      await screen.findByText("2 sending…");
+      expect(msgPosts).toBe(1);
+
+      view.rerender(
+        <ChatSurface key={`${ACCT}:${FAN2}`} accountId={ACCT} fanId={FAN2} chat={CHAT2} insightsOpenAtStart={false} />,
+      );
+      await screen.findByText("hey two");
+      expect(screen.queryByText(/sending…/)).toBeNull();
+
+      view.rerender(
+        <ChatSurface key={`${ACCT}:${FAN}`} accountId={ACCT} fanId={FAN} chat={CHAT} insightsOpenAtStart={false} />,
+      );
+      await screen.findByText("2 sending…");
+
+      expect(pending).toHaveLength(1);
+      await act(async () => {
+        pending.shift()!.resolve({ id: 991, text: "one", fromUser: { id: Number(ACCT), name: "Creator" }, createdAt: new Date().toISOString(), media: [] });
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      await screen.findByText("1 sending…");
+      expect(msgPosts).toBe(2);
+
+      expect(pending).toHaveLength(1);
+      await act(async () => {
+        pending.shift()!.reject(new Error("boom"));
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(screen.queryByText(/sending…/)).toBeNull();
+      expect(msgPosts).toBe(2);
+    } finally {
+      cleaning = true;
+      if (pending.length > 0) {
+        await act(async () => {
+          while (pending.length > 0) pending.shift()?.reject(new Error("cleanup"));
+          await new Promise((r) => setTimeout(r, 30));
+        });
+      }
+    }
   });
 
   it("useThreadPin skips scrollHeight reads on scrolled-up same-length updates and still re-pins when at bottom", async () => {

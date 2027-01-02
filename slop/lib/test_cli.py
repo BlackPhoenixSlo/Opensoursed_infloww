@@ -629,6 +629,62 @@ def test_stack_that_fails_to_start_charges_startup_and_its_cleanup(monkeypatch, 
             "waits (s/polls): relay 5.0s/6; gate wait -") in (_run / "summary.txt").read_text().splitlines()
 
 
+@pytest.mark.parametrize("unwritable", [False, True])
+def test_stack_failure_leaves_its_traceback(monkeypatch, tmp_path, capsys, unwritable):
+    def enter(_stack, _clock):
+        if unwritable:
+            (ev / "s-run" / "stack-traceback.txt").mkdir()
+        raise SystemExit("slop: relay exited during startup")
+    ev, _clock = _phased(monkeypatch, tmp_path, None, enter=enter)
+    assert cli.main() == 3
+    run_, m, _ph = _phases_of(ev)
+    assert "stack: slop: relay exited during startup" in m["infra"]
+    checks = json.loads((run_ / "invariants.json").read_text())
+    assert [c["ok"] for c in checks if c["name"] == "stack started"] == [False]
+    warns = [x for x in capsys.readouterr().out.splitlines() if x.startswith("slop: WARN stack-traceback.txt")]
+    if unwritable:
+        assert len(warns) == 1
+    else:
+        text = (run_ / "stack-traceback.txt").read_text()
+        assert not warns and "SystemExit: slop: relay exited during startup" in text and "in enter" in text
+
+
+def test_traceback_with_a_lone_surrogate_is_written(tmp_path):
+    cli._save_traceback(tmp_path / "t.txt", "caf\u00e9 \udcff")
+    assert (tmp_path / "t.txt").read_bytes() == "caf\u00e9 \\udcff\n".encode()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_timeout_traceback_shows_where_the_run_hung(monkeypatch, tmp_path, busy):
+    async def stuck_here():
+        end = time.monotonic() + 4
+        while busy and time.monotonic() < end:
+            pass
+        await asyncio.sleep(30)
+
+    async def run(ctx):
+        await stuck_here()
+    ev, _clock = _phased(monkeypatch, tmp_path, run, argv=("s", "--timeout=1"))
+    assert cli.main() == 3
+    run_, m, _ph = _phases_of(ev)
+    text = (run_ / "stack-traceback.txt").read_text()
+    assert "timed out after 1s" in m["infra"] and "ScenarioTimeout" in text and "in stuck_here" in text
+
+
+def test_timeout_keeps_the_traceback_of_a_teardown_that_failed(monkeypatch, tmp_path):
+    async def run(ctx):
+        await asyncio.sleep(30)
+
+    def broken_teardown(*_a):
+        raise OSError("teardown broke")
+    ev, _clock = _phased(monkeypatch, tmp_path, run, argv=("s", "--timeout=1"))
+    monkeypatch.setattr(cli, "_client_fault_applied", broken_teardown)
+    assert cli.main() == 3
+    run_, m, _ph = _phases_of(ev)
+    text = (run_ / "stack-traceback.txt").read_text()
+    assert "timed out after 1s" in m["infra"] and "OSError: teardown broke" in text and "ScenarioTimeout" in text
+
+
 def test_scenario_that_fails_to_load_records_every_phase_null(monkeypatch, tmp_path):
     ev, _clock = _phased(monkeypatch, tmp_path, None)
 

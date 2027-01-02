@@ -687,7 +687,6 @@ export const ChatSurface = memo(function ChatSurface({
           detectionFailed={detectionFailed}
           onSend={onComposerSend}
           priorSend={priorSend}
-          inflight={sender.inflight}
           canSend={
             // canSend uses liveChat because the click-time prop can keep the composer locked after a scope switch.
             liveChat ? liveChat.canSendMessage !== false : true

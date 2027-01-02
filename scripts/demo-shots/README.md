@@ -29,11 +29,12 @@ Environment:
 - `DEMO_SHOTS_PROBE='<js expression>'` prints its value per shot (debugging).
 
 Outputs per screen in `web/public/img/`: `<slug>.webp` 1280x800, `-640`
-640x400, `-phone` 390x844, `-phone-780` 780x1688, `-combo` 1440x900 (the phone
-at ~24% width over the desktop's bottom-right, 5px dark ring, rounded corners,
-soft shadow, solid page background) and `-combo-720` 720x450. Captured at
-device scale 2 and encoded with `cwebp -q 80 -m 6 -sharp_yuv` after a Lanczos
-resize.
+640x400, `-phone` 390x844, `-phone-780` 780x1688, `-phone-1170` 1170x2532,
+`-combo` 1440x900 (the phone at ~24% width over the desktop's bottom-right, 5px
+dark ring, rounded corners, soft shadow, solid page background) and
+`-combo-720` 720x450. The site shows a combo from 640 px up and `-phone-780` /
+`-phone-1170` alone below that. Captured at device scale 2 (phone: 3) and
+encoded with `cwebp -q 80 -m 6 -sharp_yuv` after a Lanczos resize.
 
 ## Files
 
@@ -42,7 +43,7 @@ resize.
 | `run.sh` | Starts the throwaway stack in a temp dir, seeds it, runs capture.py, tears down and restores `app/tsconfig.json` and `app/next-env.d.ts` (which `next dev` rewrites). |
 | `relay_guarded.py` | The relay on a temp SQLite DB with network guards and the secret store and `sessions/` redirected into the temp dir (same model as `scripts/ui-shots.sh`). |
 | `net_guard.py` | Socket, curl_cffi and dotenv guards shared by relay and bio launchers. With `DEMO_SHOTS_CURL_GUARD=1` (set by `run.sh`; of-live-proof's live mode leaves it off) curl refuses off-host URLs (except exact `DEMO_SHOTS_ALLOW_HOSTS` names) and explicit proxies, ignores environment proxies, and leaves redirects unfollowed. `DEMO_SHOTS_PROCESS` labels network log rows (`relay` by default). Both launchers use `loop=asyncio` because uvloop connects past the socket guards. |
-| `fetch-guard.cjs` | Preloaded into `next dev`: refuses any non-loopback request and logs it. |
+| `fetch-guard.cjs` | Preloaded into `next dev`: refuses any non-loopback request and logs it. Capture mode sets `DEMO_SHOTS_NO_INLINE`, which also refuses server-side fetches to the relay, so the page reads through the browser's fixtures; `serve` leaves it off. |
 | `dataset.py` | The synthetic agency, built from a fixed seed relative to the anchor. |
 | `seed.py` | Writes the dataset into the relay's DB and API (sales, messages, shifts, clock events, scripts, posts, links, roles, employees). |
 | `fixtures.py` | Answers, from the same dataset, what the relay would fetch live from OnlyFans (`/api/of/*`) plus the few `/admin/*` reads that depend on OF or on the real clock (health, auto-follow stats, automation rules, OF tracking links, S4S discover, errors, roster counts, referrals, and the manager's `/admin/shifts/me`), so totals agree across pages. |
@@ -72,7 +73,7 @@ upward trend, and there are 150,437 messages. Also included: 14 scripts,
 8 vault folders with 40 photos, 18 posts, 5 auto posts, 47 tracking links,
 7 smart messages, 12 S4S partners and roles. The Messages Pro thread (Ava and
 Carlos K.) has 12 short fan and creator lines with a photo, a paid $45 PPV
-and a $50 tip; its desktop shots use a 1600x1000 viewport so 9 or more
+and a $50 tip; its desktop shots use a 1600x1000 viewport so 8 or more
 bubbles fit. Every name, handle,
 id, amount and message is generated.
 

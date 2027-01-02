@@ -260,6 +260,36 @@ describe("showing the rail on this page", () => {
     fireEvent.click(screen.getByRole(role, { name }));
     expect(JSON.parse(window.localStorage.getItem(SETTINGS_KEY)!)).toMatchObject({ smallRows: 4, surfaces: ["inbox", "popup"] });
   });
+
+  const pickRows = (name: string, value: string) => () => fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  const tick = (name: string) => () => fireEvent.click(screen.getByRole("checkbox", { name }));
+  const other: RailSettings = { smallRows: 4, bigRows: 8, accounts: ["1002", "1003"], surfaces: ["inbox", "popup"] };
+  it.each([
+    ["small rows", pickRows("Rows when small", "2"), other, { ...other, smallRows: 2 }],
+    ["big rows", pickRows("Rows when big", "5"), other, { ...other, bigRows: 5 }],
+    ["a surface tick", tick(SURFACE_LABELS.other), other, { ...other, surfaces: ["inbox", "popup", "other"] }],
+    ["a model untick", tick("mia"), other, { ...other, accounts: ["1003"] }],
+    ["a model untick the other window already did", tick("ava"), other, other],
+    ["a model untick that leaves none", tick("mia"), { ...other, accounts: ["1002"] }, { ...other, accounts: null }],
+  ] as const)("the panel's %s keeps a pick another window stored whose storage event is still on its way", async (_, change, theirs, want) => {
+    renderWithProviders(<MoneyRail />);
+    fireEvent.click(await screen.findByTitle("Rail settings"));
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(theirs));
+    change();
+    expect(JSON.parse(window.localStorage.getItem(SETTINGS_KEY)!)).toEqual(want);
+  });
+
+  it.each([
+    ["the last missing model means all, even with an id no longer on the list", ["1002", "1003"], null],
+    ["a model the other window already added is not doubled", ["1001", "1003"], ["1003", "1001"]],
+  ] as const)("ticking %s", async (_, theirs, want) => {
+    writeSettings({ ...DEFAULT_SETTINGS, accounts: ["1002", "1003"] });
+    renderWithProviders(<MoneyRail />);
+    fireEvent.click(await screen.findByTitle("Rail settings"));
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, accounts: theirs }));
+    tick("ava")();
+    expect(JSON.parse(window.localStorage.getItem(SETTINGS_KEY)!).accounts).toEqual(want);
+  });
 });
 
 describe("MoneyRail OF call budget", () => {

@@ -9,7 +9,7 @@ const sendOpts = vi.fn();
 const thread: { data?: Array<{ id: number; _tempId?: number; _pending?: boolean }> } = {};
 vi.mock("@/hooks/useChatMessages", () => ({ useChatMessages: () => thread }));
 vi.mock("@/hooks/useSendMessage", () => ({
-  useSendMessage: (o: unknown) => { sendOpts(o); return { send, cancelOptimistic, retry, inflight: 0 }; },
+  useSendMessage: (o: unknown) => { sendOpts(o); return { send, cancelOptimistic, retry }; },
 }));
 vi.mock("@/lib/relay", () => ({ relay: { get: async () => ({ id: 77, name: "Ava" }) } }));
 

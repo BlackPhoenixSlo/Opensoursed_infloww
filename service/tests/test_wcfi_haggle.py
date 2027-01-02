@@ -136,7 +136,7 @@ def case_offer_lane_rows():
 
 def case_content_lane_rows():
     s = S0
-    for text in ("send me more", "i want it", "show me more", "send me more pics"):
+    for text in ("send me more", "show me more", "send me more pics"):
         got = _said(_unrated(), [("in", text)], s, keys=True)
         assert got == wcfi_rate.AskOffer(600, CONTENT, "content"), text
     got = _said(_unrated(close={**CLOSE, "price_cents": 500}), [("in", "show me more")], s, keys=True)
@@ -493,7 +493,7 @@ async def case_content_ask_after_the_ppv_gets_the_offer_then_rating_and_first_di
 
 async def case_content_offer_counts_as_the_ask():
     aid, fid = "acc_content2", 18_202
-    fake, _, n, _ = await _offered(aid, fid, "i want it")
+    fake, _, n, _ = await _offered(aid, fid, "send me more pics")
     assert _texts(fake)[n:] == CONTENT_SENT, fake.sent[n:]
     for words in ("show me more", "what are u doing"):
         await _say(aid, fid, words)

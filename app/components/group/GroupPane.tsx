@@ -10,7 +10,7 @@ import { useAccountPlatform } from "@/hooks/useCan";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useAccountCan } from "@/hooks/useAccountRow";
 import { ofUserNameQuery } from "@/hooks/useOFUser";
-import { useSendMessage } from "@/hooks/useSendMessage";
+import { useSendInflight, useSendMessage } from "@/hooks/useSendMessage";
 import { describeLoadError, relay, type OFMessage } from "@/lib/relay";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -63,6 +63,7 @@ export function GroupPane({
     fromUserName: meQ.data?.name ?? meQ.data?.username ?? "you",
     hookHandle: handle,
   });
+  const inflight = useSendInflight(accountId, fanId);
 
   const paneKey = `${accountId}:${fanId}`;
   const markedRef = useRef<string | null>(null);
@@ -225,7 +226,7 @@ export function GroupPane({
             "disabled:opacity-40 disabled:cursor-not-allowed",
           )}
         >
-          {sender.inflight > 0 ? "…" : "send"}
+          {inflight > 0 ? "…" : "send"}
         </button>
       </form>
       <div className="px-2 py-0.5 text-[9px] text-fg-dim bg-panel border-t border-border/40 flex items-center justify-between">
